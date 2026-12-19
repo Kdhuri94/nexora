@@ -1104,3 +1104,13 @@ footer{color:var(--text-3)}
 #aiAnswer h3{margin:18px 0 8px}
 #aiAnswer p{font-variant-numeric:tabular-nums;line-height:1.7}
 #aiAnswer ul{line-height:1.9}
+/* Design 2: Bento grid, dark bg */
+body{background:#050709}
+.panel,.kpi-card,.card{border-radius:20px;background:linear-gradient(160deg,#101820,#0a0f14);border:1px solid #1e2a36}
+.kpi-grid,.d3-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.kpi-card{padding:22px}
+.kpi-card:first-child{grid-column:span 2;background:linear-gradient(140deg,#12324a,#0a1622)}
+.nav.active{background:linear-gradient(90deg,rgba(94,214,165,.18),rgba(140,200,255,.12));border-radius:12px}
+button.primary{background:linear-gradient(90deg,#5ed6a5,#8cc8ff);color:#04121c;border-radius:999px}
+h2{letter-spacing:-.02em}
+@media(max-width:900px){.kpi-grid,.d3-grid{grid-template-columns:repeat(2,1fr)}.kpi-card:first-child{grid-column:span 2}}
