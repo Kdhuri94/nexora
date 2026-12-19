@@ -3,21 +3,22 @@
    /auth/login requires a Bearer JWT; permission checked per endpoint;
    company access checked per request (IDOR guard). */
 const http = require("node:http");
+const crypto = require("node:crypto");
 const { HttpError, POLICY, PERMISSIONS, uid, validatePassword, hashPassword,
   verifyPassword, signJwt, verifyJwt, postJournal, reverseVoucher, reports,
   verifyAuditChain } = require("./core");
 const { migrateExport } = require("./migrate");
 
-function createUser(store, actor, { email, name, password, role, companyIds = [] }) {
+function createUser(store, actor, { email, name, password, role, companyIds = [], mustChangePassword = false }) {
   validatePassword(password);
   if (store.users.some((u) => u.email === email)) throw new HttpError(409, "Email already exists");
   const user = { id: uid(), email, name, passwordHash: hashPassword(password),
-    role, companyIds, failedLogins: 0, lockedUntil: null, active: true };
+    role, companyIds, failedLogins: 0, lockedUntil: null, active: true, mustChangePassword };
   store.users.push(user);
   store.audit(actor, "user.create", "user", user.id, null, { email, role });
   return user;
 }
-const ALLOWED_ORIGIN = process.env.CORS_ORIGIN || "https://kdhuri94.github.io";
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || process.env.CORS_ORIGIN || "https://kdhuri94.github.io";
 function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
   if (!secret) throw new Error("JWT_SECRET env var is required (never hard-code secrets)");
   let corsHeaders = {};
@@ -54,12 +55,27 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
         if (origin !== ALLOWED_ORIGIN) throw new HttpError(403, "CORS: origin not allowed");
         corsHeaders = { "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
           "Access-Control-Allow-Credentials": "true", "Vary": "Origin",
-          "Access-Control-Allow-Headers": "Content-Type",
+          "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token",
           "Access-Control-Allow-Methods": "GET,POST,OPTIONS" };
       }
       if (req.method === "OPTIONS") { res.writeHead(204, corsHeaders); return res.end(); }
       const url = new URL(req.url, "http://x"), path = url.pathname;
       const body = req.method === "POST" ? await readBody(req) : {};
+      // CSRF (double-submit): SameSite=None cross-site cookie => every
+      // mutating cookie-authenticated request must echo the nexora_csrf
+      // cookie value in X-CSRF-Token. Bearer-only clients are exempt
+      // (no ambient cookie authority to abuse).
+      if (req.method === "POST" && path !== "/auth/login") {
+        const cookies = Object.fromEntries((req.headers.cookie || "").split(";")
+          .map((c) => c.trim().split(/=(.*)/s).slice(0, 2)).filter((c) => c[0]));
+        if (cookies.nexora_session) {
+          const sent = req.headers["x-csrf-token"] || "";
+          const expected = cookies.nexora_csrf ? decodeURIComponent(cookies.nexora_csrf) : "";
+          const a = Buffer.from(sent), b = Buffer.from(expected);
+          if (!expected || a.length !== b.length || !crypto.timingSafeEqual(a, b))
+            throw new HttpError(403, "CSRF token missing or invalid");
+        }
+      }
       if (path === "/health") return send(res, 200, { ok: true, service: "nexora-server" });
       if (path === "/auth/login" && req.method === "POST") {
         const user = store.users.find((u) => u.email === body.email && u.active);
@@ -76,9 +92,24 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
         user.failedLogins = 0; user.lockedUntil = null;
         store.audit(user, "auth.login", "user", user.id, null, null);
         const token = signJwt({ sub: user.id, role: user.role }, secret);
+        const csrf = crypto.randomBytes(32).toString("hex");
         // Session ONLY in HttpOnly+Secure+SameSite cookie, never localStorage.
-        return send(res, 200, { user: { id: user.id, email: user.email, role: user.role } },
-          { "Set-Cookie": `nexora_session=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${POLICY.sessionHours * 3600}` });
+        // CSRF cookie is readable by JS by design (double-submit pattern).
+        return send(res, 200, { user: { id: user.id, email: user.email, role: user.role,
+            mustChangePassword: !!user.mustChangePassword }, csrfToken: csrf },
+          { "Set-Cookie": [
+            `nexora_session=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${POLICY.sessionHours * 3600}`,
+            `nexora_csrf=${csrf}; Secure; SameSite=None; Path=/; Max-Age=${POLICY.sessionHours * 3600}`] });
+      }
+      if (path === "/auth/change-password" && req.method === "POST") {
+        const user = auth(req);
+        if (!verifyPassword(body.currentPassword || "", user.passwordHash))
+          throw new HttpError(401, "Current password incorrect");
+        validatePassword(body.newPassword);
+        user.passwordHash = hashPassword(body.newPassword);
+        user.mustChangePassword = false;
+        store.audit(user, "auth.password.change", "user", user.id, null, null);
+        return send(res, 200, { ok: true });
       }
       if (path === "/vouchers" && req.method === "POST") {
         const user = auth(req, "voucher:create"); companyAccess(user, body.companyId);

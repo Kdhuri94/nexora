@@ -1,1 +1,20 @@
-{"description":"Nexora Finance API: auth/RBAC, central posting engine, hash-chained audit trail (PostgreSQL schema in db/schema.sql)","engines":{"node":">=20"},"main":"index.js","name":"nexora-server","optionalDependencies":{"pg":"^8.0.0"},"private":true,"scripts":{"migrate":"node migrate-localstorage.js","start":"node index.js","test":"node test.js","verify-audit":"node verify-audit-chain.js"},"version":"6.2.0"}
+{
+  "description": "Nexora Finance API: auth/RBAC, central posting engine, hash-chained audit trail (PostgreSQL schema in db/schema.sql)",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "index.js",
+  "name": "nexora-server",
+  "private": true,
+  "scripts": {
+    "start": "node index.js",
+    "migrate": "node migrate-schema.js",
+    "migrate:data": "node migrate-localstorage.js",
+    "test": "node test.js",
+    "verify-audit": "node verify-audit-chain.js"
+  },
+  "version": "6.2.0",
+  "dependencies": {
+    "pg": "^8.0.0"
+  }
+}

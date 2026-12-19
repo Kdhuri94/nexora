@@ -13,7 +13,7 @@ are test-proven against the in-memory adapter.
 - Still open: other 20 findings (F-07..F-23, F-26..F-28) — untouched per scope.
 - New: 0.
 
-## Test evidence (node server/test.js — 32 passed, 0 failed)
+## Test evidence (node server/test.js — 36 passed, 0 failed; +4 CSRF/log-redaction)
 - Migration: before TB Dr/Cr 59,200,000/59,200,000 paise (₹5,92,000) =
   after 59,200,000/59,200,000, diff all 0; BS assets 36,633,600 paise = L+E+R.
 - No token: HTTP 401. Maker on /audit: 403. IDOR other company: 404.
@@ -27,16 +27,49 @@ are test-proven against the in-memory adapter.
 - Control-ledger manual block, locked period, float-paise rejection,
   idempotency, checker master approval: pass.
 
-## NOT VERIFIED — direct SQL trigger rejection (no PostgreSQL/docker in env)
-Run locally:
-  docker run -d --name nexora-pg -e POSTGRES_PASSWORD=test -p 5432:5432 postgres:16
-  psql "postgres://postgres:test@localhost:5432/postgres" -f server/db/schema.sql
-  psql "postgres://postgres:test@localhost:5432/postgres" -c "INSERT INTO companies(code,name) VALUES('T','Test') RETURNING id;"
-  -- insert a ledger+voucher+line, then:
-  psql ... -c "UPDATE journal_lines SET debit_paise=1;"   -- expect ERROR: immutable
-  psql ... -c "DELETE FROM journal_lines;"                 -- expect ERROR: immutable
-  psql ... -c "DELETE FROM audit_log;"                     -- expect ERROR: immutable
-Capture the raw ERROR text as evidence; until then this item is NOT VERIFIED.
+## Step 0 VERIFIED — direct SQL trigger rejection (PostgreSQL 16.16, 2026-12-19)
+Local cluster (apt postgresql), schema.sql applied, seeded company/ledgers/
+Posted voucher RV-1 with Dr=Cr 59,200,000 paise (₹5,92,000), 1 audit row,
+app role `nexora_app` (SELECT/INSERT only on journal_lines/audit_log).
+Raw errors verbatim:
+
+Superuser (postgres):
+```
+UPDATE journal_lines SET debit_paise=1;
+ERROR:  immutable: UPDATE on journal_lines is forbidden; use a reversal voucher
+CONTEXT:  PL/pgSQL function forbid_mutation() line 2 at RAISE
+DELETE FROM journal_lines;
+ERROR:  immutable: DELETE on journal_lines is forbidden; use a reversal voucher
+UPDATE vouchers SET number=99 WHERE status='Posted';
+ERROR:  immutable: posted voucher fields cannot change
+DELETE FROM vouchers WHERE status='Posted';
+ERROR:  immutable: posted voucher cannot be deleted
+DELETE FROM audit_log;  /  UPDATE audit_log SET action='x';
+ERROR:  immutable: DELETE on audit_log is forbidden; use a reversal voucher
+ERROR:  immutable: UPDATE on audit_log is forbidden; use a reversal voucher
+```
+App role (nexora_app, non-superuser):
+```
+UPDATE/DELETE journal_lines -> ERROR:  permission denied for table journal_lines
+DELETE/UPDATE audit_log     -> ERROR:  permission denied for table audit_log
+DELETE posted voucher       -> ERROR:  permission denied for table vouchers
+UPDATE posted voucher       -> ERROR:  immutable: posted voucher fields cannot change
+```
+Constraints:
+```
+both-sided line -> ERROR: new row for relation "journal_lines" violates check constraint "journal_lines_check" (100, 100)
+both-zero line  -> ERROR: ... violates check constraint "journal_lines_check1" (0, 0)
+negative        -> ERROR: ... violates check constraint "journal_lines_debit_paise_check" (-5, 0)
+duplicate voucher -> ERROR: duplicate key value violates unique constraint "vouchers_company_id_series_number_fy_key"
+```
+Whole-DB: `SELECT sum(debit_paise), sum(credit_paise), diff FROM journal_lines`
+= 59200000 | 59200000 | 0. Assets net Dr 59,200,000; Income net Cr 59,200,000.
+CSRF: mutating POST without/with wrong X-CSRF-Token -> 403
+{"error":"CSRF token missing or invalid"}; login issues csrfToken + cookie.
+Log redaction: no password/token/secret values or driver error text logged.
+Deploy prep: render.yaml blueprint + DEPLOY.md (Steps 1-6); ADMIN_BOOTSTRAP_PASSWORD
+with forced change on first login. Backend NOT deployed yet (needs owner account),
+so F-01 remains Fixed-in-code / Still open on live.
 
 ## Go-live checklist (backend)
 1. Private PostgreSQL (not public), apply schema.sql, app role without

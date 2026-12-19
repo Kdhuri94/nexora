@@ -1,0 +1,79 @@
+# Nexora backend deploy (Render + PostgreSQL)
+
+F-01 counts **Fixed (live)** only after Step 6 passes on the deployed site.
+Until then: Fixed-in-code / Still open on live.
+
+## Step 0 — local trigger test (DONE 2026-12-19, PostgreSQL 16.16)
+Schema + seed applied; direct SQL rejected for superuser (trigger) and
+app role `nexora_app` (permission denied). Raw errors in
+`audit/AUDIT_REPORT_ROUND2.md`. Re-run anywhere:
+`psql "$DATABASE_URL" -f server/db/schema.sql` then try
+`UPDATE journal_lines SET debit_paise=1;` / `DELETE FROM journal_lines;`.
+
+## Step 1 — Render PostgreSQL
+New → PostgreSQL, region **Singapore** (closest to India). Paid plan +
+automatic backups for real books (free DB expires, backup limits — check
+current Render pricing). Backend uses the **Internal** Database URL;
+External URL only for your own admin `psql`.
+
+## Step 2 — Backend web service
+New → Web Service (or Blueprint with `render.yaml` in repo root), connect
+GitHub repo `Kdhuri94/erp-finance-dashboard`:
+- Root directory: `server`
+- Build: `npm install` · Start: `node index.js` · Health check: `/health`
+- Env vars in Render dashboard only (never commit `.env`):
+
+| Var | Value |
+|---|---|
+| `DATABASE_URL` | Internal Database URL |
+| `SESSION_SECRET` | `openssl rand -hex 32` output |
+| `ALLOWED_ORIGIN` | `https://kdhuri94.github.io` (origin only, no path) |
+| `NODE_ENV` | `production` |
+| `ADMIN_EMAIL` | your admin email |
+| `ADMIN_BOOTSTRAP_PASSWORD` | first login only; forced change, then delete from env |
+
+## Step 3 — Migration and data
+1. Render Shell (or local with External URL): `cd server && npm run migrate`
+   (applies `db/schema.sql` incl. immutability triggers; expects 3 triggers).
+2. Re-run the trigger test on **production** DB via `psql` (External URL):
+   local pass ≠ prod pass.
+3. Export localStorage JSON from the site; import:
+   `npm run migrate:data -- export.json` — never push real data to the repo.
+4. TB after import must match: **Dr ₹5,92,000 = Cr ₹5,92,000** (diff 0 paise).
+5. Login as bootstrap admin → password change is forced
+   (`POST /auth/change-password`) → remove `ADMIN_BOOTSTRAP_PASSWORD` from
+   env → create Maker/Checker/Approver/Auditor users.
+
+## Step 4 — Cookie / CSRF (cross-site)
+`github.io` → `onrender.com` is cross-site, so the session cookie is
+`HttpOnly; Secure; SameSite=None` and **CSRF double-submit is mandatory
+and implemented**: login sets a `nexora_csrf` cookie + returns `csrfToken`;
+every mutating cookie-authenticated request must send header
+`X-CSRF-Token: <same value>` (frontend `fetch(..., {credentials:'include'})`).
+Best long-term: own domain (`app.` + `api.` subdomains = same site,
+`SameSite=Lax`). Some browsers block third-party cookies — if login does
+not stick, the domain option is the fix.
+
+## Step 5 — Frontend switch
+Set API base URL in the app to the Render URL, stop using localStorage for
+books (UI prefs only), redeploy GitHub Pages.
+
+## Step 6 — Live verification (all must pass before F-01 = Fixed live)
+- `curl -i https://<api>/vouchers` → 401
+- Maker on `/audit` → 403; other Origin → CORS 403
+- Mutating POST without `X-CSRF-Token` → 403
+- DevTools localStorage edit + reload → books unchanged
+- Cookie flags in DevTools → Application: HttpOnly, Secure, SameSite
+- Direct SQL UPDATE/DELETE on prod → raw `ERROR: immutable...`
+- `npm run verify-audit` on prod rows → pass; tamper a copy → fail
+- Whole-DB: `SELECT sum(debit_paise), sum(credit_paise) FROM journal_lines;` equal
+- Backup → restore into copy DB → TB matches again
+
+## Operations
+- Paid web instance (free sleeps; first request slow). HTTPS is Render
+  default; keep DB off public internet (internal URL only for the app).
+- Logs never contain passwords/tokens/secrets (redaction test in
+  `server/test.js`); driver errors are logged without details.
+- Admin recovery: keep `ADMIN_EMAIL` access; if the admin password is
+  lost, reset via DB `users.password_hash` (scrypt) with the External URL,
+  then audit-log the reset. Document who holds the Render account.

@@ -1,0 +1,34 @@
+# Render Blueprint for Nexora backend. Deploy: Render dashboard ->
+# New -> Blueprint -> connect this repo. Secrets are set in the dashboard
+# (sync: false), never committed. See DEPLOY.md.
+databases:
+  - name: nexora-db
+    databaseName: nexora
+    user: nexora_app
+    region: singapore
+    plan: basic-256mb   # paid plan: free DB expires / limited backups; verify current pricing
+services:
+  - type: web
+    name: nexora-api
+    runtime: node
+    region: singapore
+    plan: starter       # paid instance: free web service sleeps, first request slow
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: nexora-db
+          property: connectionString   # INTERNAL url (same region/private)
+      - key: SESSION_SECRET
+        sync: false      # openssl rand -hex 32, paste in dashboard only
+      - key: ALLOWED_ORIGIN
+        value: https://kdhuri94.github.io
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_BOOTSTRAP_PASSWORD
+        sync: false      # first login only; forced change; then delete from env

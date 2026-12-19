@@ -85,18 +85,24 @@ async function main() {
   const server = createApp(store, { secret: "test-secret" });
   await new Promise((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const call = async (method, path, { cookie, body, origin } = {}) => {
+  const call = async (method, path, { cookie, body, origin, csrf } = {}) => {
+    const csrfFromCookie = cookie && (cookie.match(/nexora_csrf=([^;]+)/) || [])[1];
     const res = await fetch(base + path, { method,
       headers: { "Content-Type": "application/json",
-        ...(cookie ? { Cookie: cookie } : {}), ...(origin ? { Origin: origin } : {}) },
+        ...(cookie ? { Cookie: cookie } : {}), ...(origin ? { Origin: origin } : {}),
+        ...(csrf === false ? {} : csrf ? { "X-CSRF-Token": csrf }
+          : csrfFromCookie ? { "X-CSRF-Token": csrfFromCookie } : {}) },
       body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, json: await res.json().catch(() => ({})),
-      setCookie: res.headers.get("set-cookie"), acao: res.headers.get("access-control-allow-origin") };
+      setCookie: (res.headers.getSetCookie ? res.headers.getSetCookie().join("\n")
+        : res.headers.get("set-cookie")),
+      acao: res.headers.get("access-control-allow-origin") };
   };
   const login = async (email, password = pw) => {
     const r = await call("POST", "/auth/login", { body: { email, password },
       origin: "https://kdhuri94.github.io" });
-    return { ...r, cookie: (r.setCookie || "").split(";")[0] }; };
+    return { ...r, cookie: (r.setCookie || "").split("\n")
+      .map((c) => c.split(";")[0]).join("; ") }; };
 
   /* 3. 401 / 403 / IDOR / CORS / cookie flags */
   let r = await call("GET", "/reports/trial-balance?companyId=co1");
@@ -117,6 +123,17 @@ async function main() {
   r = await call("GET", "/reports/trial-balance?companyId=co2", { cookie: makerLogin.cookie });
   console.log("EVIDENCE IDOR other company:", r.status, JSON.stringify(r.json));
   ok("IDOR other company blocked 404", r.status === 404);
+
+  /* CSRF double-submit (SameSite=None cross-site cookie) */
+  r = await call("POST", "/vouchers", { cookie: makerLogin.cookie, csrf: false,
+    body: { companyId: "co1", date: "2026-06-15", series: "RV", type: "Receipt", lines: [] } });
+  console.log("EVIDENCE CSRF missing header:", r.status, JSON.stringify(r.json));
+  ok("CSRF: mutating POST without token = 403", r.status === 403 && /CSRF/.test(r.json.error));
+  r = await call("POST", "/vouchers", { cookie: makerLogin.cookie, csrf: "wrong-token",
+    body: { companyId: "co1", date: "2026-06-15", series: "RV", type: "Receipt", lines: [] } });
+  ok("CSRF: wrong token = 403", r.status === 403 && /CSRF/.test(r.json.error));
+  ok("login issues csrfToken + nexora_csrf cookie", !!makerLogin.json.csrfToken
+    && /nexora_csrf=/.test(makerLogin.setCookie));
 
   /* voucher create (draft) -> maker own approve rejected -> approver approves */
   const lines = [{ ledgerId: "bank", debitPaise: 118000, creditPaise: 0 },
@@ -206,12 +223,17 @@ async function main() {
     rep.trialBalance.totalCreditPaise, "| BS assets vs L+E+R:",
     rep.balanceSheet.assetsPaise, rep.balanceSheet.liabilitiesEquityRetainedPaise);
   ok("whole-DB Dr = Cr", rep.trialBalance.totalDebitPaise === rep.trialBalance.totalCreditPaise);
+  const serverSrc = ["index.js", "src/http.js", "src/core.js"]
+    .map((f) => require("node:fs").readFileSync(require("node:path").join(__dirname, f), "utf8")).join("\n");
+  ok("log redaction: no password/token/secret values logged",
+    !/console\.(log|error)\([^)]*(\$\{[^}]*(password|token|secret)|,\s*(password|token|secret|process\.env))/i.test(serverSrc)
+    && !/console\.(log|error)\([^)]*e\.message/.test(serverSrc));
   ok("A = L + E + retained", rep.balanceSheet.assetsPaise
     === rep.balanceSheet.liabilitiesEquityRetainedPaise);
   ok("XSS escape + CSV formula guard", escapeHtml("<script>") === "&lt;script&gt;"
     && csvCell("=SUM(A1)") === "'=SUM(A1)");
   server.close();
   console.log(`\n${pass} passed, 0 failed`);
-  console.log("NOT VERIFIED: direct-SQL trigger rejection (no PostgreSQL/docker in env).");
+  console.log("Direct-SQL trigger rejection: verified separately on PostgreSQL 16 (see audit/AUDIT_REPORT_ROUND2.md Step 0).");
 }
 main().catch((e) => { console.error("FAIL", e); process.exit(1); });
