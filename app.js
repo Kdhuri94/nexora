@@ -2326,7 +2326,36 @@ async function checkAiStatus() {
     status.textContent = r.ok ? "MCP server is live ✓ (free tier may take ~1 minute to wake)" : "MCP server not responding";
   } catch { status.textContent = "MCP server not responding (it may be waking up — try again)"; }
 }
+function aiAnswer(q) {
+  const s = q.toLowerCase().trim(), out = $("#aiAnswer");
+  if (!s) { out.textContent = "Question liha."; return; }
+  const bal = ledgerBalances(true);
+  const rows = [];
+  if (/trial|balance sheet|tb\b/.test(s)) {
+    let dr = 0, cr = 0;
+    state.ledgers.filter((l) => !l.deleted).forEach((l) => { const b = bal.get(l.id) || 0; if (b > 0) dr += b; else cr -= b; if (b) rows.push(`${l.name}: ${money(Math.abs(b))} ${b > 0 ? "Dr" : "Cr"}`); });
+    rows.push(`Total Dr ${money(dr)} = Cr ${money(cr)}`);
+  } else if (/cash|bank/.test(s)) {
+    state.ledgers.filter((l) => /cash|bank/i.test(l.name)).forEach((l) => rows.push(`${l.name}: ${money(bal.get(l.id) || 0)}`));
+  } else if (/gst|tds/.test(s)) {
+    const t = taxSummary(); rows.push(`Output GST ${money(t.output)}`, `Input GST ${money(t.input)}`, `Net GST ${money(t.net)}`, `TDS Payable ${money(t.tdsPayable)}`, `TDS Receivable ${money(t.tdsReceivable)}`);
+  } else if (/compan/.test(s)) {
+    state.companies.forEach((c) => rows.push(c.name || JSON.stringify(c)));
+  } else {
+    const words = s.replace(/voucher|search|show|find/g, "").trim();
+    state.vouchers.filter((v) => JSON.stringify(v).toLowerCase().includes(words)).slice(0, 20)
+      .forEach((v) => rows.push(`${v.date || ""} ${v.number || v.id} ${v.type || ""} ${v.narration || ""} ${money(v.amount || 0)}`));
+    state.ledgers.filter((l) => l.name.toLowerCase().includes(words)).forEach((l) => rows.push(`Ledger ${l.name}: ${money(bal.get(l.id) || 0)}`));
+  }
+  out.innerHTML = "";
+  const ul = document.createElement("ul");
+  (rows.length ? rows : ["Nothing found in local books. Try: trial balance, cash, GST, or a voucher word."]).forEach((r) => { const li = document.createElement("li"); li.textContent = r; ul.append(li); });
+  out.append(ul);
+}
 function initAi() {
+  const ask = $("#aiAsk"), q = $("#aiQuestion");
+  if (ask) ask.addEventListener("click", () => aiAnswer(q.value));
+  if (q) q.addEventListener("keydown", (e) => { if (e.key === "Enter") aiAnswer(q.value); });
   const copy = $("#aiCopy"), check = $("#aiCheck");
   if (check) check.addEventListener("click", checkAiStatus);
   if (copy) copy.addEventListener("click", async () => {
