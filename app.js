@@ -2296,7 +2296,7 @@ function exportCsv() {
 
 /* ---------- events ---------- */
 
-const VIEWS = ["dashboard", "executive", "controller", "approvals", "companies", "projects", "vouchers", "purchase", "finance", "ledgers", "reports", "users", "data"];
+const VIEWS = ["dashboard", "executive", "controller", "approvals", "companies", "projects", "vouchers", "purchase", "finance", "ledgers", "reports", "users", "ai", "data"];
 function showView(name) {
   const view = VIEWS.includes(name) ? name : "dashboard";
   document.querySelectorAll("[data-view-panel]").forEach((panel) => {
@@ -2306,7 +2306,7 @@ function showView(name) {
   if (crumb) crumb.textContent = { dashboard: "Dashboard", executive: "Executive",
     controller: "Finance Controller", approvals: "Approvals / Audit",
     companies: "Companies", projects: "Projects",
-    vouchers: "Vouchers", purchase: "Purchase", finance: "Finance", ledgers: "Ledgers", reports: "Reports", users: "Users", data: "Backup & Data" }[view] || "Dashboard";
+    vouchers: "Vouchers", purchase: "Purchase", finance: "Finance", ledgers: "Ledgers", reports: "Reports", users: "Users", ai: "AI Assistant", data: "Backup & Data" }[view] || "Dashboard";
   document.querySelectorAll(".nav[data-view]").forEach((link) => {
     const active = link.dataset.view === view;
     link.classList.toggle("active", active);
@@ -2314,7 +2314,26 @@ function showView(name) {
     else link.removeAttribute("aria-current");
   });
   if (typeof D3_KINDS !== "undefined" && D3_KINDS.includes(view)) loadD3(view);
+  if (view === "ai") checkAiStatus();
   return view;
+}
+async function checkAiStatus() {
+  const status = $("#aiStatus");
+  if (!status) return;
+  status.textContent = "Checking status…";
+  try {
+    const r = await fetch("https://erp-finance-dashboard.onrender.com/health");
+    status.textContent = r.ok ? "MCP server is live ✓ (free tier may take ~1 minute to wake)" : "MCP server not responding";
+  } catch { status.textContent = "MCP server not responding (it may be waking up — try again)"; }
+}
+function initAi() {
+  const copy = $("#aiCopy"), check = $("#aiCheck");
+  if (check) check.addEventListener("click", checkAiStatus);
+  if (copy) copy.addEventListener("click", async () => {
+    const url = $("#aiUrl").textContent.trim();
+    try { await navigator.clipboard.writeText(url); $("#aiCopyMsg").textContent = "Copied ✓"; }
+    catch { $("#aiCopyMsg").textContent = url; }
+  });
 }
 function viewFromHash() {
   return showView(window.location.hash.replace(/^#/, ""));
@@ -2322,6 +2341,7 @@ function viewFromHash() {
 
 function init() {
   initD3();
+  initAi();
   const groupSelect = $("#ledgerGroup");
   GROUPS.forEach((group) => {
     const option = el("option", "", group);

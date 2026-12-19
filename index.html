@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=7.2">
+  <link rel="stylesheet" href="styles.css?v=7.3">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -39,6 +39,7 @@
       <a class="nav" href="#purchase" data-view="purchase"><span aria-hidden="true">🛒</span> Purchase</a>
       <p class="nav-label">CONTROL</p>
       <a class="nav" href="#users" data-view="users"><span aria-hidden="true">♟</span> Users</a>
+      <a class="nav" href="#ai" data-view="ai"><span aria-hidden="true">✦</span> AI Assistant</a>
     </nav>
     <div class="sidebar-foot">
       <a class="nav" href="#data" data-view="data"><span aria-hidden="true">⤓</span> Backup &amp; Data</a>
@@ -216,6 +217,29 @@
       </section>
       <div id="approvalsBody" aria-live="polite"></div>
       <p class="d3-footer muted" id="approvalsFooter"></p>
+    </section>
+
+    <section class="view" id="ai" data-view-panel="ai" hidden>
+      <div class="view-head"><p class="eyebrow">CONTROL / AI ASSISTANT</p><h2>AI Assistant (MCP)</h2><p class="muted">Search your Nexora books by asking Claude. Read-only — the AI can never change your data.</p></div>
+      <section class="panel">
+        <div class="panel-heading wrap"><div><h2>Connector</h2><p class="muted" id="aiStatus">Checking status…</p></div>
+        <button class="secondary" type="button" id="aiCheck">Check status</button></div>
+        <p class="muted">MCP server URL (add this in Claude → Settings → Connectors → Add custom connector):</p>
+        <p><code id="aiUrl">https://erp-finance-dashboard.onrender.com/mcp</code>
+        <button class="secondary" type="button" id="aiCopy">Copy URL</button></p>
+        <p class="muted small-note" id="aiCopyMsg" aria-live="polite"></p>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><h2>Ask Claude</h2><p class="muted">After connecting, type any of these in Claude chat:</p></div></div>
+        <ul>
+          <li>Use Nexora tools. Show my companies and books status.</li>
+          <li>Use Nexora tools. Show the trial balance.</li>
+          <li>Use Nexora tools. What is our cash position and net debt?</li>
+          <li>Use Nexora tools. Search vouchers for salary.</li>
+          <li>Use Nexora tools. Show receivables ageing.</li>
+        </ul>
+        <p class="muted small-note">25 read-only tools: trial balance, P&amp;L, balance sheet, cash flow, KPIs, ledger, day book, ageing, GST/TDS summary, voucher search. Your role decides what you can see — Maker/Checker see only their own vouchers. Books status: NOT AUDIT-READY.</p>
+      </section>
     </section>
 
     <section class="view" id="vouchers" data-view-panel="vouchers" hidden>
@@ -527,6 +551,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=7.2"></script>
+  <script src="app.js?v=7.3"></script>
 </body>
 </html>
