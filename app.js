@@ -2422,6 +2422,7 @@ function init() {
 
   $("#newVoucherBtn").addEventListener("click", () => openVoucherDialog(null));
   $("#newVoucherBtn2").addEventListener("click", () => openVoucherDialog(null));
+  document.querySelectorAll("[data-entry-type]").forEach(b=>b.addEventListener("click",e=>{e.preventDefault();openVoucherDialog(null,b.dataset.entryType)}));
   $("#closeDialog").addEventListener("click", () => $("#voucherDialog").close());
   $("#newLedgerBtn").addEventListener("click", () => openLedgerDialog(null));
   $("#closeLedgerDialog").addEventListener("click", () => $("#ledgerDialog").close());
@@ -5020,4 +5021,3 @@ window.LedgerFlow = window.Nexora;
   });
 })();
 
-document.querySelectorAll("[data-entry-type]").forEach(b=>b.addEventListener("click",e=>{e.preventDefault();openVoucherDialog(null,b.dataset.entryType)}));
