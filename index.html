@@ -5,33 +5,39 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Nexora — a free, browser-based ERP finance dashboard with ledgers, vouchers, GST/TDS summaries, trial balance and profit & loss reports.">
   <title>Nexora | ERP Finance Dashboard</title>
-  <meta name="theme-color" content="#000000">
-  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=4">
-  <link rel="shortcut icon" href="assets/favicon.svg?v=4">
-  <link rel="apple-touch-icon" href="assets/favicon.svg?v=4">
-  <link rel="stylesheet" href="styles.css?v=6.3">
+  <meta name="theme-color" content="#050709">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=6">
+  <link rel="icon" type="image/x-icon" href="assets/favicon.ico?v=6" sizes="16x16 32x32 48x48">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=6">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta property="og:title" content="Nexora | ERP Finance">
+  <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
+  <meta property="og:image" content="assets/social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=7.1">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <div class="shell">
   <aside class="sidebar">
-    <div class="brand"><img class="brand-logo" src="assets/logo.svg?v=4" alt="" width="42" height="42"><span class="brand-text"><strong>NEXORA</strong><small>ERP Finance Dashboard</small></span></div>
-    <p class="nav-label">WORKSPACE</p>
+    <div class="brand"><img class="brand-logo" src="assets/logo.svg?v=5" alt="" width="42" height="42"><span class="brand-text"><strong>NEXORA</strong><small>ERP Finance</small></span></div>
     <nav aria-label="Main">
+      <p class="nav-label">WORKSPACE</p>
       <a class="nav active" href="#dashboard" data-view="dashboard"><span aria-hidden="true">▦</span> Dashboard</a>
       <a class="nav" href="#companies" data-view="companies"><span aria-hidden="true">▣</span> Companies</a>
       <a class="nav" href="#projects" data-view="projects"><span aria-hidden="true">⌂</span> Projects</a>
+      <p class="nav-label">ACCOUNTING</p>
       <a class="nav" href="#vouchers" data-view="vouchers"><span aria-hidden="true">⇄</span> Vouchers</a>
-      <a class="nav" href="#purchase" data-view="purchase"><span aria-hidden="true">🛒</span> Purchase</a>
       <a class="nav" href="#finance" data-view="finance"><span aria-hidden="true">₹</span> Finance</a>
       <a class="nav" href="#ledgers" data-view="ledgers"><span aria-hidden="true">☰</span> Ledgers</a>
       <a class="nav" href="#reports" data-view="reports"><span aria-hidden="true">▤</span> Reports</a>
+      <p class="nav-label">PROCUREMENT</p>
+      <a class="nav" href="#purchase" data-view="purchase"><span aria-hidden="true">🛒</span> Purchase</a>
+      <p class="nav-label">CONTROL</p>
       <a class="nav" href="#users" data-view="users"><span aria-hidden="true">♟</span> Users</a>
-      <a class="nav" href="#data" data-view="data"><span aria-hidden="true">⤓</span> Backup &amp; Data</a>
     </nav>
-    <div class="sidebar-links">
-      <a class="nav" href="#data"><span aria-hidden="true">⚙</span> Settings</a>
-      <a class="nav" href="#data"><span aria-hidden="true">⤓</span> Backup</a>
+    <div class="sidebar-foot">
+      <a class="nav" href="#data" data-view="data"><span aria-hidden="true">⤓</span> Backup &amp; Data</a>
     </div>
     <div class="sidebar-note">
       <strong>Local-first</strong>
@@ -44,56 +50,63 @@
     <header class="app-topbar">
       <nav class="breadcrumb" aria-label="Breadcrumb">
         <a href="#dashboard">⌂ Home</a><span aria-hidden="true">/</span>
-        <span id="crumbView" aria-current="page">Dashboard</span><span aria-hidden="true">/</span>
-        <span class="crumb-date">▦ <span id="crumbDate"></span></span>
+        <span id="crumbView" aria-current="page">Dashboard</span>
       </nav>
       <div class="app-topbar-right">
-        <a class="member-pill" href="#users" aria-label="Add user">
-          <span class="avatar-stack" aria-hidden="true"><span class="mini-avatar a1">K</span><span class="mini-avatar a2">A</span><span class="mini-avatar plus">＋</span></span>
-          <span>Add user</span>
-        </a>
         <button class="circle-btn" id="topSearchBtn" type="button" aria-label="Search vouchers">⌕</button>
-        <button class="circle-btn bell" id="topBellBtn" type="button" aria-label="Notifications">♩<span class="bell-dot" aria-hidden="true"></span></button>
-        <div class="avatar top-avatar" aria-hidden="true">KD</div>
+        <details class="user-menu">
+          <summary aria-label="User menu"><span class="avatar top-avatar" aria-hidden="true">KD</span></summary>
+          <div class="user-menu-panel">
+            <p class="user-menu-name">Finance User<small>Administrator</small></p>
+            <a href="#users">Users &amp; roles</a>
+            <a href="#data">Backup &amp; Data</a>
+            <button type="button" id="themeToggleBtn">Switch theme</button>
+          </div>
+        </details>
       </div>
     </header>
     <section class="view" id="dashboard" data-view-panel="dashboard">
+      <header class="dash-header">
+        <div>
+          <h1>Dashboard</h1>
+          <p class="muted" id="dashSubtitle">All companies · All projects</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="secondary" id="sampleBtn" type="button" hidden data-demo-only>Load sample data</button>
+          <button class="primary" id="newVoucherBtn" type="button">＋ New voucher</button>
+        </div>
+      </header>
+
+      <section class="dash-filter-bar" aria-label="Dashboard filters">
+        <div class="filter-row">
+          <label class="filter-pill"><span>Company</span><select id="dashCompanyFilter" aria-label="Filter by company"></select></label>
+          <label class="filter-pill"><span>Project</span><select id="dashProjectFilter" aria-label="Filter by project"></select></label>
+          <label class="filter-pill"><span>Period</span><select id="dashPeriodFilter" aria-label="Filter by period">
+            <option value="all">All time</option>
+            <option value="fy">Current FY</option>
+            <option value="month">Current month</option>
+            <option value="asof">As of date…</option>
+          </select></label>
+          <label class="filter-pill" id="dashAsOfWrap" hidden><span>As of</span><input type="date" id="dashAsOfDate" aria-label="As of date"></label>
+        </div>
+        <p class="muted dash-filter-note" id="dashFilterNote">Showing all companies and projects.</p>
+      </section>
+
+      <section class="cards" aria-label="Key figures">
+        <article class="metric"><div class="metric-head"><span>Total income</span><span class="metric-icon green" aria-hidden="true">↗</span></div><strong id="incomeTotal">₹0</strong><small id="incomeDelta">Income ledgers (credit)</small><span class="spark" id="incomeSpark" role="img" aria-label="Income trend, last 6 months"></span></article>
+        <article class="metric"><div class="metric-head"><span>Total expenses</span><span class="metric-icon orange" aria-hidden="true">↘</span></div><strong id="expenseTotal">₹0</strong><small id="expenseDelta">Expense ledgers (debit)</small><span class="spark" id="expenseSpark" role="img" aria-label="Expenses trend, last 6 months"></span></article>
+        <article class="metric"><div class="metric-head"><span>Net profit / (loss)</span><span class="metric-icon blue" aria-hidden="true">＝</span></div><strong id="profitTotal">₹0</strong><small id="profitDelta">Income less expenses</small><span class="spark" id="profitSpark" role="img" aria-label="Net profit trend, last 6 months"></span></article>
+        <article class="metric"><div class="metric-head"><span>Cash &amp; bank</span><span class="metric-icon purple" aria-hidden="true">▤</span></div><strong id="cashBankTotal">₹0</strong><small class="muted" id="cashBankDetail">Opening + movements</small><span class="spark" id="cashSpark" role="img" aria-label="Cash and bank trend, last 6 months"></span></article>
+      </section>
+
+      <section class="cards cards-secondary" aria-label="Receivables and payables">
+        <article class="metric metric-sm"><div class="metric-head"><span>Receivables</span></div><strong id="receivablesTotal">₹0</strong><small id="receivablesDetail">Sundry Debtors balance</small></article>
+        <article class="metric metric-sm"><div class="metric-head"><span>Payables</span></div><strong id="payablesTotal">₹0</strong><small id="payablesDetail">Sundry Creditors balance</small></article>
+        <article class="metric metric-sm"><div class="metric-head"><span>Vouchers</span></div><strong id="voucherCount">0</strong><small id="ledgerCount">0 ledgers</small></article>
+      </section>
+
     <div class="dash-layout">
       <div class="dash-left">
-        <header class="topbar dash-hero">
-          <div>
-            <p class="eyebrow">OVERVIEW</p>
-            <h1>Welcome to Nexora</h1>
-            <p class="muted">Management and planning in a simple and attractive style will bring you success — ledgers, vouchers, GST/TDS and reports for your organisation.</p>
-          </div>
-        </header>
-
-        <section class="dash-pill-row" aria-label="Dashboard filters">
-          <div class="filter-row">
-            <label class="filter-pill"><span>Company</span><select id="dashCompanyFilter" aria-label="Filter by company"></select></label>
-            <label class="filter-pill"><span>Project</span><select id="dashProjectFilter" aria-label="Filter by project"></select></label>
-          </div>
-          <div class="topbar-actions">
-            <button class="secondary" id="sampleBtn" type="button">Load sample data</button>
-            <button class="primary" id="newVoucherBtn" type="button">＋ New voucher</button>
-          </div>
-          <p class="muted dash-filter-note" id="dashFilterNote">Showing all companies and projects.</p>
-        </section>
-
-        <section class="cards" aria-label="Key figures">
-          <article class="metric"><div class="metric-head"><span>Total income</span><span class="metric-icon green" aria-hidden="true">↗</span></div><strong id="incomeTotal">₹0</strong><small class="positive">Income ledgers (credit)</small></article>
-          <article class="metric"><div class="metric-head"><span>Total expenses</span><span class="metric-icon orange" aria-hidden="true">↘</span></div><strong id="expenseTotal">₹0</strong><small class="muted">Expense ledgers (debit)</small></article>
-          <article class="metric"><div class="metric-head"><span>Net profit / (loss)</span><span class="metric-icon blue" aria-hidden="true">＝</span></div><strong id="profitTotal">₹0</strong><small class="muted">Income less expenses</small></article>
-          <article class="metric"><div class="metric-head"><span>Cash &amp; bank</span><span class="metric-icon purple" aria-hidden="true">▤</span></div><strong id="cashBankTotal">₹0</strong><small class="muted" id="cashBankDetail">Opening + movements</small></article>
-        </section>
-
-        <section class="stat-strip" aria-label="Tax and record summary">
-          <div class="stat"><span>Net GST payable</span><strong id="gstNet">₹0</strong><small id="gstDetail">Output − input</small></div>
-          <div class="stat"><span>TDS payable</span><strong id="tdsPayable">₹0</strong><small>Deducted on payments</small></div>
-          <div class="stat"><span>TDS receivable</span><strong id="tdsReceivable">₹0</strong><small>Deducted on receipts</small></div>
-          <div class="stat"><span>Vouchers</span><strong id="voucherCount">0</strong><small id="ledgerCount">0 ledgers</small></div>
-        </section>
-
         <article class="panel dash-chart-card">
           <div class="panel-heading"><div><h2>Monthly cash flow</h2><p class="muted">Receipts vs payments, last 6 months</p></div>
             <div class="legend"><span class="dot green-dot"></span>Receipts <span class="dot orange-dot"></span>Payments</div>
@@ -134,7 +147,7 @@
         <section class="panel dash-activity">
           <div class="panel-heading wrap"><div><h2>Activity</h2><p class="muted">Recent vouchers across all types</p></div><a class="secondary button-link" href="#vouchers">View all</a></div>
           <div class="table-wrap"><table><thead><tr><th>DATE</th><th>VOUCHER</th><th>TYPE</th><th>COMPANY / PROJECT</th><th>DEBIT → CREDIT</th><th class="right">NET</th></tr></thead><tbody id="recentRows"></tbody></table>
-          <div id="recentEmpty" class="empty" hidden>No vouchers yet. Use New voucher or Load sample data.</div></div>
+          <div id="recentEmpty" class="empty" hidden>No vouchers in this period yet. Use New voucher to add one.</div></div>
         </section>
       </aside>
     </div>
@@ -324,7 +337,7 @@
         <button class="secondary" id="backupBtn" type="button">Download JSON backup</button>
         <label class="secondary file-label" for="restoreInput">Restore JSON backup</label>
         <input id="restoreInput" type="file" accept="application/json,.json" class="sr-only">
-        <button class="secondary" id="sampleBtn2" type="button">Load sample data</button>
+        <button class="secondary" id="sampleBtn2" type="button" hidden data-demo-only>Load sample data</button>
         <button class="danger-outline" id="resetBtn" type="button">Reset all data</button>
       </div>
       <p class="muted small-note">Restoring a backup or loading sample data replaces the current ledgers and vouchers. Download a backup first if you need the current data.</p>
@@ -449,6 +462,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=6.3"></script>
+  <script src="app.js?v=7.1"></script>
 </body>
 </html>

@@ -22,6 +22,6 @@ async function main() {
     if (Object.values(diff).some((d) => d !== 0)) { console.error("MIGRATION DIFF NON-ZERO"); process.exit(1); }
     console.log("MIGRATION OK: before = after to the paisa");
     if (process.env.DATABASE_URL) console.log("DATABASE_URL set: insert via pg adapter (see README); in-memory proof above must pass first.");
-  } catch (e) { console.error("MIGRATION REJECTED:", e.message, e.errors || ""); process.exit(1); }
+  } catch (e) { console.error("MIGRATION REJECTED (details redacted)", Array.isArray(e.errors) ? `${e.errors.length} validation errors` : ""); process.exit(1); }
 }
 if (require.main === module) main();

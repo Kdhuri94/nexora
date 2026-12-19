@@ -120,7 +120,7 @@ async function main() {
   r = await call("GET", "/audit", { cookie: makerLogin.cookie });
   console.log("EVIDENCE maker on /audit:", r.status, JSON.stringify(r.json));
   ok("low-privilege on admin/audit endpoint = 403", r.status === 403);
-  r = await call("GET", "/reports/trial-balance?companyId=co2", { cookie: makerLogin.cookie });
+  r = await call("GET", "/api/reports/ledger?companyId=co2", { cookie: makerLogin.cookie });
   console.log("EVIDENCE IDOR other company:", r.status, JSON.stringify(r.json));
   ok("IDOR other company blocked 404", r.status === 404);
 

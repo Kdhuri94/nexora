@@ -127,6 +127,13 @@ const rupees = (paise) => fromPaise(paise).toFixed(2);
 const money = (paise) => new Intl.NumberFormat("en-IN", {
   style: "currency", currency: "INR", maximumFractionDigits: 2
 }).format(fromPaise(paise));
+/* Tile short form: lakh/crore. Exact figure stays in title/detail. */
+const moneyShort = (paise) => {
+  const r = fromPaise(paise), abs = Math.abs(r);
+  if (abs >= 1e7) return `${r < 0 ? "−" : ""}₹${(abs / 1e7).toFixed(2)} Cr`;
+  if (abs >= 1e5) return `${r < 0 ? "−" : ""}₹${(abs / 1e5).toFixed(2)} L`;
+  return money(paise);
+};
 const uid = () => "id-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const fmtDate = (iso) => {
@@ -704,37 +711,133 @@ function renderFilterSelects() {
   $("#reportFilterNote").textContent = `Showing ${reportLabel}.`;
   $("#reportTitle").textContent = reportLabel;
 }
-function dashVouchers() { return vouchersFor($("#dashCompanyFilter").value, $("#dashProjectFilter").value); }
+/* V3 period selector: filters dashboard figures by voucher date.
+   "all" (default) preserves the pre-V3 figures exactly. FY = April-March.
+   "asof" = FY-to-date up to the chosen date. Previous period = same span
+   one FY/month earlier, used only for delta labels. */
+function isoOf(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function dashPeriod() {
+  const mode = $("#dashPeriodFilter")?.value || "all";
+  const now = new Date();
+  const fyStart = (d) => new Date(d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, 3, 1);
+  const fyLabel = (start) => `FY ${start.getFullYear()}-${String(start.getFullYear() + 1).slice(2)}`;
+  if (mode === "fy") {
+    const start = fyStart(now), prev = new Date(start.getFullYear() - 1, 3, 1);
+    return { mode, from: isoOf(start), to: isoOf(now), label: fyLabel(start),
+      prevFrom: isoOf(prev), prevTo: isoOf(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())) };
+  }
+  if (mode === "month") {
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return { mode, from: isoOf(start), to: isoOf(now),
+      label: now.toLocaleDateString("en-IN", { month: "long", year: "numeric" }),
+      prevFrom: isoOf(prev), prevTo: isoOf(new Date(now.getFullYear(), now.getMonth(), 0)) };
+  }
+  if (mode === "asof") {
+    const asOf = $("#dashAsOfDate")?.value || isoOf(now);
+    const end = new Date(asOf + "T00:00:00"), start = fyStart(end);
+    return { mode, from: isoOf(start), to: asOf, label: fyLabel(start),
+      prevFrom: isoOf(new Date(start.getFullYear() - 1, 3, 1)),
+      prevTo: isoOf(new Date(end.getFullYear() - 1, end.getMonth(), end.getDate())) };
+  }
+  return { mode: "all", from: "", to: "9999-12-31", label: "All time", prevFrom: "", prevTo: "" };
+}
+function dashBaseVouchers() { return vouchersFor($("#dashCompanyFilter").value, $("#dashProjectFilter").value); }
+function inRange(v, from, to) { return (!from || v.date >= from) && v.date <= to; }
+function dashVouchers() {
+  const per = dashPeriod();
+  return dashBaseVouchers().filter((v) => inRange(v, per.from, per.to));
+}
 function reportVouchers() { return vouchersFor($("#reportCompanyFilter").value, $("#reportProjectFilter").value); }
 
-function renderKpis() {
-  const vouchers = dashVouchers();
-  const filtered = Boolean($("#dashCompanyFilter").value || $("#dashProjectFilter").value);
-  const movements = ledgerBalances(false, vouchers);
-  const withOpening = ledgerBalances(!filtered, vouchers);
-  let income = 0, expenses = 0, cashBank = 0;
+function kpiFigures(vouchersInPeriod, vouchersToDate, filtered) {
+  const movements = ledgerBalances(false, vouchersInPeriod);
+  const withOpening = ledgerBalances(!filtered, vouchersToDate);
+  let income = 0, expenses = 0, cashBank = 0, cash = 0, bank = 0, receivables = 0, payables = 0;
   state.ledgers.forEach((l) => {
     if (INCOME_GROUPS.has(l.group)) income += -movements.get(l.id);
     if (EXPENSE_GROUPS.has(l.group)) expenses += movements.get(l.id);
     if (CASH_BANK_GROUPS.has(l.group)) cashBank += withOpening.get(l.id);
+    if (l.group === "Cash-in-Hand") cash += withOpening.get(l.id);
+    if (l.group === "Bank Accounts") bank += withOpening.get(l.id);
+    if (l.group === "Sundry Debtors") receivables += withOpening.get(l.id);
+    if (l.group === "Sundry Creditors") payables += -withOpening.get(l.id);
   });
   income = round2(income); expenses = round2(expenses);
-  $("#incomeTotal").textContent = money(income);
-  $("#expenseTotal").textContent = money(expenses);
-  const profit = round2(income - expenses);
-  $("#profitTotal").textContent = money(profit);
-  $("#cashBankTotal").textContent = money(cashBank);
-  const cash = state.ledgers.filter((l) => l.group === "Cash-in-Hand")
-    .reduce((s, l) => s + withOpening.get(l.id), 0);
-  const bank = state.ledgers.filter((l) => l.group === "Bank Accounts")
-    .reduce((s, l) => s + withOpening.get(l.id), 0);
-  $("#cashBankDetail").textContent = `Cash ${money(cash)} · Bank ${money(bank)}`;
+  return { income, expenses, profit: round2(income - expenses),
+    cashBank: round2(cashBank), cash: round2(cash), bank: round2(bank),
+    receivables: round2(receivables), payables: round2(payables) };
+}
+function deltaLabel(current, previous, per) {
+  if (per.mode === "all") return "Select FY / month for comparison";
+  const diff = round2(current - previous);
+  const arrow = diff > 0 ? "▲" : diff < 0 ? "▼" : "＝";
+  const pct = previous !== 0 ? ` (${diff >= 0 ? "+" : "−"}${Math.abs(diff / previous * 100).toFixed(1)}%)` : "";
+  return `${arrow} ${money(Math.abs(diff))}${pct} vs previous period`;
+}
+function sparkline(id, values, label) {
+  const host = $(id); if (!host) return;
+  const max = Math.max(...values), min = Math.min(...values), span = (max - min) || 1;
+  const pts = values.map((v, i) =>
+    `${(i / (values.length - 1) * 96 + 2).toFixed(1)},${(26 - (v - min) / span * 22).toFixed(1)}`).join(" ");
+  host.innerHTML = `<svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+  host.setAttribute("aria-label", `${label}: ${values.map((v) => money(v)).join(", ")}`);
+}
+function renderKpis() {
+  const per = dashPeriod();
+  const base = dashBaseVouchers();
+  const vouchers = base.filter((v) => inRange(v, per.from, per.to));
+  const filtered = Boolean($("#dashCompanyFilter").value || $("#dashProjectFilter").value);
+  const fig = kpiFigures(vouchers, base.filter((v) => v.date <= per.to), filtered);
+  const prev = per.mode === "all" ? null : kpiFigures(
+    base.filter((v) => inRange(v, per.prevFrom, per.prevTo)),
+    base.filter((v) => v.date <= per.prevTo), filtered);
+
+  const setTile = (id, value) => { const n = $(id); n.textContent = moneyShort(value); n.title = money(value); };
+  setTile("#incomeTotal", fig.income);
+  setTile("#expenseTotal", fig.expenses);
+  setTile("#profitTotal", fig.profit);
+  setTile("#cashBankTotal", fig.cashBank);
+  setTile("#receivablesTotal", fig.receivables);
+  setTile("#payablesTotal", fig.payables);
+  const margin = fig.income !== 0 ? ` · margin ${(fig.profit / fig.income * 100).toFixed(1)}%` : "";
+  $("#incomeDelta").textContent = prev ? deltaLabel(fig.income, prev.income, per) : deltaLabel(0, 0, per);
+  $("#expenseDelta").textContent = prev ? deltaLabel(fig.expenses, prev.expenses, per) : deltaLabel(0, 0, per);
+  $("#profitDelta").textContent = (prev ? deltaLabel(fig.profit, prev.profit, per) : "Income less expenses") + margin;
+  $("#cashBankDetail").textContent = `Cash ${money(fig.cash)} · Bank ${money(fig.bank)}`;
+  $("#receivablesDetail").textContent = prev
+    ? deltaLabel(fig.receivables, prev.receivables, per) : "Sundry Debtors balance";
+  $("#payablesDetail").textContent = prev
+    ? deltaLabel(fig.payables, prev.payables, per) : "Sundry Creditors balance";
+
+  /* Sparklines: last 6 months ending at the period end month. */
+  const endRef = per.mode === "all" ? new Date() : new Date(per.to + "T00:00:00");
+  const monthKeys = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(endRef.getFullYear(), endRef.getMonth() - i, 1);
+    monthKeys.push({ key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`,
+      end: isoOf(new Date(d.getFullYear(), d.getMonth() + 1, 0)) });
+  }
+  const series = { income: [], expenses: [], profit: [], cashBank: [] };
+  monthKeys.forEach(({ key, end }) => {
+    const m = kpiFigures(base.filter((v) => String(v.date).slice(0, 7) === key),
+      base.filter((v) => v.date <= end), filtered);
+    series.income.push(m.income); series.expenses.push(m.expenses);
+    series.profit.push(m.profit); series.cashBank.push(m.cashBank);
+  });
+  sparkline("#incomeSpark", series.income, "Income trend, last 6 months");
+  sparkline("#expenseSpark", series.expenses, "Expenses trend, last 6 months");
+  sparkline("#profitSpark", series.profit, "Net profit trend, last 6 months");
+  sparkline("#cashSpark", series.cashBank, "Cash and bank trend, last 6 months");
+
+  const label = filterLabel($("#dashCompanyFilter").value, $("#dashProjectFilter").value);
+  const asOf = per.mode === "all" ? fmtDate(todayISO()) : fmtDate(per.to);
+  $("#dashSubtitle").textContent = `${per.label} · ${label} · as of ${asOf}`;
+  $("#dashFilterNote").textContent = per.mode === "all"
+    ? `Showing ${label}, all time.`
+    : `Showing ${label}, ${per.label} (${fmtDate(per.from)} to ${fmtDate(per.to)}). Balances are as of ${fmtDate(per.to)}.`;
 
   const tax = taxSummary(vouchers);
-  $("#gstNet").textContent = money(tax.net);
-  $("#gstDetail").textContent = `Output ${money(tax.output)} − input ${money(tax.input)}`;
-  $("#tdsPayable").textContent = money(tax.tdsPayable);
-  $("#tdsReceivable").textContent = money(tax.tdsReceivable);
   $("#voucherCount").textContent = vouchers.length;
   $("#ledgerCount").textContent = `${state.ledgers.length} ledgers · ${state.companies.length} companies · ${state.projects.length} projects`;
   $("#gstOutput").textContent = money(tax.output);
@@ -743,12 +846,12 @@ function renderKpis() {
   $("#tdsPayable2").textContent = money(tax.tdsPayable);
   $("#tdsReceivable2").textContent = money(tax.tdsReceivable);
 }
-
 function renderChart() {
   const chart = $("#chart");
   chart.innerHTML = "";
   const months = [];
-  const now = new Date();
+  const per = dashPeriod();
+  const now = per.mode === "all" ? new Date() : new Date(per.to + "T00:00:00");
   for (let i = 5; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
     months.push({
@@ -1682,6 +1785,11 @@ function init() {
   ["#dashCompanyFilter", "#dashProjectFilter", "#voucherCompanyFilter", "#voucherProjectFilter",
    "#reportCompanyFilter", "#reportProjectFilter"].forEach((sel) =>
     $(sel).addEventListener("change", render));
+  $("#dashPeriodFilter")?.addEventListener("change", () => {
+    $("#dashAsOfWrap").hidden = $("#dashPeriodFilter").value !== "asof";
+    render();
+  });
+  $("#dashAsOfDate")?.addEventListener("change", render);
   $("#companySearch").addEventListener("input", renderCompanies);
   $("#projectSearch").addEventListener("input", renderProjects);
   $("#projectCompanyFilter").addEventListener("change", renderProjects);
@@ -1848,6 +1956,10 @@ function init() {
     save(); render();
     toast("Sample data loaded.");
   };
+  // V2: sample data is demo-only — hidden unless ?demo=1 or UI pref nexora-demo=1
+  if (new URLSearchParams(location.search).get("demo") === "1" || localStorage.getItem("nexora-demo") === "1") {
+    document.querySelectorAll("[data-demo-only]").forEach((el) => { el.hidden = false; });
+  }
   $("#sampleBtn").addEventListener("click", loadSample);
   $("#sampleBtn2").addEventListener("click", loadSample);
 
@@ -1886,13 +1998,20 @@ function init() {
     }).catch(() => toast("Could not read that backup file."));
   });
 
-  const crumbDate = $("#crumbDate");
-  if (crumbDate) crumbDate.textContent = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  /* Theme is a UI preference only (never books data). */
+  try {
+    const savedTheme = localStorage.getItem("nexora-theme");
+    if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+  } catch { /* storage blocked */ }
+  $("#themeToggleBtn")?.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("nexora-theme", next); } catch { /* storage blocked */ }
+  });
   $("#topSearchBtn")?.addEventListener("click", () => {
     window.location.hash = "#vouchers";
     setTimeout(() => $("#searchInput")?.focus(), 60);
   });
-  $("#topBellBtn")?.addEventListener("click", () => toast("No new notifications."));
   window.addEventListener("hashchange", viewFromHash);
   viewFromHash();
 

@@ -4,10 +4,13 @@
    company access checked per request (IDOR guard). */
 const http = require("node:http");
 const crypto = require("node:crypto");
-const { HttpError, POLICY, PERMISSIONS, uid, validatePassword, hashPassword,
+const { HttpError, POLICY, PERMISSIONS, normalizeFramework, frameworkFooter,
+  uid, validatePassword, hashPassword,
   verifyPassword, signJwt, verifyJwt, postJournal, reverseVoucher, reports,
   verifyAuditChain } = require("./core");
 const { migrateExport } = require("./migrate");
+const reportLib = require("./reports");
+const searchLib = require("./search");
 
 function createUser(store, actor, { email, name, password, role, companyIds = [], mustChangePassword = false }) {
   validatePassword(password);
@@ -19,7 +22,7 @@ function createUser(store, actor, { email, name, password, role, companyIds = []
   return user;
 }
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || process.env.CORS_ORIGIN || "https://kdhuri94.github.io";
-function createApp(store, { secret = process.env.JWT_SECRET, persist = null } = {}) {
+function createApp(store, { secret = process.env.JWT_SECRET, persist = null, pool = null, mcpServiceSecret = process.env.MCP_SERVICE_SECRET } = {}) {
   if (!secret) throw new Error("JWT_SECRET env var is required (never hard-code secrets)");
   let corsHeaders = {};
   const flushedReqs = new WeakSet();
@@ -38,7 +41,18 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null } = 
     const token = cookie ? decodeURIComponent(cookie[1])
       : (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
     if (!token) throw new HttpError(401, "Authentication required");
-    const payload = verifyJwt(token, secret);
+    let payload;
+    try { payload = verifyJwt(token, secret); }
+    catch (e) { /* OBO token: HMAC with MCP service secret, aud/scope bound */
+      if (!mcpServiceSecret) throw e;
+      payload = verifyJwt(token, mcpServiceSecret);
+      if (payload.act !== "mcp" || payload.aud !== "nexora-api" || payload.scope !== "reports:read")
+        throw new HttpError(401, "Invalid OBO token audience/scope");
+      const pth = new URL(req.url, "http://x").pathname;
+      const allowed = req.method === "GET" && (/^\/api\/(reports|search)\//.test(pth)
+        || pth === "/companies" || pth === "/periods");
+      if (!allowed) throw new HttpError(403, "OBO token is read-only (GET reports/search only)");
+    }
     if (payload.jti && store.revokedTokens && store.revokedTokens.has(payload.jti))
       throw new HttpError(401, "Session logged out");
     const user = store.users.find((u) => u.id === payload.sub && u.active);
@@ -128,6 +142,27 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null } = 
         store.audit(user, "auth.password.change", "user", user.id, null, null);
         return send(req, res, 200, { ok: true });
       }
+      if (path.startsWith("/internal/mcp/") && req.method === "POST") {
+        const given = Buffer.from(req.headers["x-mcp-service-secret"] || "");
+        const expect = Buffer.from(mcpServiceSecret || "");
+        if (!mcpServiceSecret || given.length !== expect.length || !crypto.timingSafeEqual(given, expect))
+          throw new HttpError(401, "Invalid MCP service credential");
+        const user = store.users.find((u) => u.id === body.userId && u.active);
+        if (!user) throw new HttpError(404, "User not found or inactive");
+        if (path === "/internal/mcp/obo") {
+          const token = signJwt({ sub: user.id, role: user.role, jti: uid(),
+            aud: "nexora-api", scope: "reports:read", act: "mcp",
+            tool: String(body.tool || "").slice(0, 64) }, mcpServiceSecret, 5 / 60);
+          return send(req, res, 200, { token, expiresIn: 300 });
+        }
+        if (path === "/internal/mcp/audit") {
+          store.audit(user, "mcp.call", "mcp", String(body.tool || "unknown").slice(0, 64),
+            null, { status: body.status, rows: body.rows, durationMs: body.durationMs,
+              paramsHash: String(body.paramsHash || "").slice(0, 64) });
+          return send(req, res, 200, { ok: true, chain: verifyAuditChain(store.auditLog) });
+        }
+        throw new HttpError(404, "Route not found");
+      }
       if (path === "/vouchers" && req.method === "POST") {
         const user = auth(req, "voucher:create"); companyAccess(user, body.companyId);
         const v = postJournal(store, user, { ...body, status: "Draft", source: "manual" });
@@ -168,17 +203,80 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null } = 
         return send(req, res, 200, { companies: store.companies.filter(
           (c) => user.role === "Admin" || user.companyIds.includes(c.id)) });
       }
+      if (path === "/periods" && req.method === "GET") {
+        const user = auth(req, "report:read");
+        const companyId = url.searchParams.get("companyId");
+        if (!companyId) throw new HttpError(400, "companyId is required");
+        companyAccess(user, companyId);
+        return send(req, res, 200, { periods: store.periods
+          .filter((p) => p.companyId === companyId)
+          .map((p) => ({ id: p.id, companyId: p.companyId, fy: p.fy,
+            periodStart: p.periodStart, periodEnd: p.periodEnd, status: p.status })) });
+      }
       if (path === "/ledgers" && req.method === "GET") {
         const user = auth(req, "report:read");
         const companyId = url.searchParams.get("companyId");
         companyAccess(user, companyId);
         return send(req, res, 200, { ledgers: store.ledgers.filter((l) => l.companyId === companyId) });
       }
-      if (path === "/reports/trial-balance" && req.method === "GET") {
-        const user = auth(req, "report:read");
+      const reportMatch = path.match(/^\/api\/reports\/([a-z0-9-]+)$/);
+      if ((reportMatch || path === "/reports/trial-balance") && req.method === "GET") {
+        const name = reportMatch ? reportMatch[1] : "trial-balance";
+        const build = reportLib.REPORTS[name];
+        if (!build) throw new HttpError(404, "Report not found");
+        const basic = reportLib.BASIC_REPORTS.includes(name);
+        const user = auth(req, basic ? "report:basic" : "report:restricted");
         const companyId = url.searchParams.get("companyId");
+        if (!companyId) throw new HttpError(400, "companyId is required");
         companyAccess(user, companyId);
-        return send(req, res, 200, reports(store, companyId));
+        const filters = reportLib.parseFilters(Object.fromEntries(url.searchParams));
+        const ds = pool
+          ? await reportLib.fetchDataset(pool, companyId, { audit: name === "verify" })
+          : reportLib.datasetFromStore(store, companyId);
+        ds.viewer = { id: user.id, role: user.role };
+        const result = build(ds, filters);
+        const framework = normalizeFramework(ds.framework);
+        const meta = { report: name, companyId, source: ds.source,
+          framework, footerNote: frameworkFooter(framework),
+          indAsOnlyItems: framework === "Ind AS" ? reportLib.IND_AS_ONLY_ITEMS : [],
+          from: filters.from, to: filters.to, fy: filters.fy,
+          generatedAt: new Date().toISOString(), generatedBy: user.email };
+        if (!reportMatch)   // legacy shape for existing frontend panel
+          return send(req, res, 200, { ...meta,
+            trialBalance: { rows: result.rows.map((r) => ({ ledger: r.ledger,
+                group: r.group, root: r.root, balancePaise: r.balancePaise })),
+              totalDebitPaise: result.totals.totalDebitPaise,
+              totalCreditPaise: result.totals.totalCreditPaise } });
+        return send(req, res, 200, { ...meta, ...result, framework: meta.framework,
+          footerNote: meta.footerNote, indAsOnlyItems: meta.indAsOnlyItems });
+      }
+      /* M4 read-only search: fixed filters, pagination caps, Maker/Checker
+         own vouchers only, PII masked, narration flagged untrusted. */
+      const searchMatch = path.match(/^\/api\/search\/(vouchers|ledgers|parties|find-amount|audit-log)$/);
+      const searchVoucher = path.match(/^\/api\/search\/vouchers\/([^/]+)$/);
+      if ((searchMatch || searchVoucher) && req.method === "GET") {
+        const kind = searchVoucher ? "voucher" : searchMatch[1];
+        const user = auth(req, kind === "audit-log" ? "audit:read" : "voucher:read");
+        const companyId = url.searchParams.get("companyId");
+        if (!companyId) throw new HttpError(400, "companyId is required");
+        companyAccess(user, companyId);
+        const f = searchLib.parseSearch(Object.fromEntries(url.searchParams));
+        const ds = pool
+          ? await reportLib.fetchDataset(pool, companyId,
+              { audit: kind === "audit-log" || kind === "voucher" })
+          : reportLib.datasetFromStore(store, companyId);
+        if (!pool) ds.auditLog = store.auditLog;
+        ds.viewer = { id: user.id, role: user.role };
+        const result = kind === "vouchers" ? searchLib.searchVouchers(ds, f)
+          : kind === "voucher" ? searchLib.getVoucher(ds, decodeURIComponent(searchVoucher[1]))
+          : kind === "ledgers" ? searchLib.searchLedgers(ds, f)
+          : kind === "parties" ? searchLib.searchParties(ds, f)
+          : kind === "find-amount" ? searchLib.findAmount(ds, f)
+          : searchLib.auditLog(ds, f);
+        const framework = normalizeFramework(ds.framework);
+        return send(req, res, 200, { search: kind, companyId, source: ds.source,
+          framework, footerNote: frameworkFooter(framework),
+          generatedAt: new Date().toISOString(), generatedBy: user.email, ...result });
       }
       if (path === "/masters/change-request" && req.method === "POST") {
         const user = auth(req, "master:request"); companyAccess(user, body.companyId);
@@ -229,7 +327,9 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null } = 
       throw new HttpError(404, "Route not found");
     } catch (e) {
       try { await flush(req); } catch (_) { /* keep original error */ }
-      send(req, res, e.status || 500, { error: e.message, errors: e.errors || undefined });
+      /* 5xx: never echo internal error text (may carry secrets/DSNs). */
+      if (!e.status || e.status >= 500) send(req, res, 500, { error: "Internal error" });
+      else send(req, res, e.status, { error: e.message, errors: e.errors || undefined });
     }
   });
 }

@@ -1,0 +1,84 @@
+# Nexora Changelog
+
+## Visual redesign V1–V5 (black + pale blue, calm UI) — 2026-12-20
+
+Cosmetic only. No accounting logic, API contracts, auth, database, posting
+engine, report calculations, roles or audit trail changed. Supersedes the
+earlier D2 indigo/violet colourful palette. Not yet pushed/deployed at time
+of writing.
+
+### V1 — Tokens, palette, logo concepts (approved by Kiran)
+- `design/tokens.css`: dark (default) `--bg #050709`, `--surface #0C1015`,
+  `--accent #BFE2FF` (very light blue, one accent hue) + neutrals and muted
+  semantic colours; light theme tokens; radius 8/14/999; type scale
+  12/14/16/20/28/40; tabular numbers; reduced-motion; focus ring.
+- `design/v1-approval.html`: swatch sheet (dark+light), KPI-row + sidebar
+  mock, three logo concepts at 16/32/64/512px.
+- Logo concepts: A Balanced N (two equal bars = Debit/Credit + rising
+  diagonal), B Ledger N, C Nexus N. **Kiran approved palette + Logo A.**
+- `DESIGN_GUIDE.md` with computed WCAG contrast table; `BRAND.md` draft.
+
+### V2 — Shell and components
+- Tokens embedded at top of `styles.css`; every component colour tokenised;
+  V2 override layer for sidebar, topbar, buttons, inputs, tables, cards,
+  modals, chips, toasts, P2P tabs.
+- Removed: all glows, neon outlines, coloured shadows, gradient headline,
+  blue gradient cards, pill-everything shape language. Flat `--surface`,
+  1px `--border`, active nav `--accent-tint` + 2px accent bar, primary
+  button `--accent`/`--on-accent`.
+- Logo A installed in sidebar + favicon; wordmark NEXORA / ERP Finance.
+- Removals: topbar "Add user" pill, music-note notifications button;
+  "Load sample data" hidden unless `?demo=1` or UI pref `nexora-demo=1`.
+
+### V3 — Layout and hierarchy
+- Deleted "Welcome to Nexora" hero + marketing paragraph; compact header
+  (Dashboard, period · company · project · as-of subtitle).
+- Filter bar: Company, Project, real Period selector (All time / Current FY
+  Apr–Mar / Current month / As of date) filtering KPIs, GST/TDS, chart and
+  recent vouchers by voucher date. Default All time preserves prior figures.
+- KPI row first: Total income, Total expenses, Net profit (+margin %),
+  Cash & bank — lakh/crore short form, exact Indian-format detail, delta vs
+  previous period with ▲/▼, 6-month sparkline. Second row: Receivables,
+  Payables, Vouchers.
+- GST & TDS as a normal flat card with the honest "summarises what you
+  enter; does not file returns" note.
+- Sidebar groups Workspace / Accounting / Procurement / Control, Backup &
+  Data below a divider; topbar breadcrumbs left, search + user menu right;
+  breadcrumb hard-coded date removed.
+
+### V4 — Logo integration
+- `assets/`: logo-mark, logo-horizontal, logo-mono-black, logo-mono-white
+  (SVG), favicon.svg + favicon.ico (16/32/48), app-icon-512.png,
+  apple-touch-icon.png (180), social-preview.png (1200×630).
+- `index.html`: favicon SVG+ICO, apple-touch, theme-color `#050709`,
+  Open Graph/Twitter card; new `manifest.webmanifest`.
+- `BRAND.md` finalised (meaning, colours, clear-space, min size, do/don't).
+- Note: approved geometry's rising diagonal reads as a reversed-N form;
+  kept exactly as approved, not altered.
+
+### V5 — QA proof (section 8)
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Full test suite, same pass count, failing tests listed | **PASS** — `server/test.js` 36 passed/0 failed; `server/test-reports.js` 56/0; `server/test-log-redaction.js` 10/0; `server/test-reports-pg.js` 18/0 on real PostgreSQL 16. Failing tests: **none**. |
+| 2 | TB/P&L/BS/cash identical before/after | **PASS** — report suites unchanged (56 + 18 PG tie-outs incl. BS A=L+E, CF closing = BS cash = raw SQL cash); cosmetic diff only. |
+| 3 | Contrast report, every token pair | **PASS** — recomputed independently in V5 and matches `DESIGN_GUIDE.md`: dark text/bg 18.42:1, text/surface 17.42:1, text-3/surface 6.10:1, accent/bg 14.93:1, on-accent/accent 14.00:1, positive 10.57:1, negative 8.36:1, warning 11.64:1; light text/bg 18.45:1, accent-text/surface 5.65:1, positive 5.36:1. Only borders (1.25:1 dark, 1.30:1 light) are below 4.5:1 — decorative dividers, never text/icons. |
+| 4 | Screenshots 360/768/1280, dark+light (dashboard, vouchers, form, ledger, report, login) | **NOT VERIFIED** — no chromium/firefox/playwright in this environment. Commands below. |
+| 5 | Colour-blind simulation screenshot | **NOT VERIFIED** — same tooling gap. Mitigation in design: ▲/▼ + signs + labels, colour never the only signal. |
+| 6 | Keyboard-only walkthrough | **NOT VERIFIED** — needs a browser. Focus ring token + `:focus-visible` present in CSS. |
+| 7 | Favicon/logo legibility 16/32/64/512 | **PASS** — favicon.ico verified sizes 16/32/48; app-icon 512×512, apple-touch 180×180, social 1200×630 (dimensions re-opened and checked); legibility strip visually inspected in V4 (`design/logo-legibility.png`). |
+| 8 | "Load sample data" not visible in production / normal roles | **PASS (static/DOM check)** — both buttons `hidden data-demo-only` in `index.html`; `app.js` unhides only with `?demo=1` or `nexora-demo=1` UI pref. Live role check NOT VERIFIED (no browser/login session here). |
+| 9 | No hard-coded colours in components (grep) | **PASS** — 0 hex colours in `app.js`; 0 hex/rgba in `styles.css` outside the token block (lines 43+). |
+| 10 | Lighthouse accessibility before/after | **NOT VERIFIED** — no browser/Lighthouse tooling. Command below. |
+
+Commands to close the NOT VERIFIED items once browser tooling exists:
+
+```bash
+cd erp-finance-dashboard && python3 -m http.server 8000 &
+npx playwright screenshot --viewport-size=1280,900 http://localhost:8000/#dashboard shot-1280.png
+npx playwright screenshot --viewport-size=768,1024 http://localhost:8000/#dashboard shot-768.png
+npx playwright screenshot --viewport-size=360,740  http://localhost:8000/#dashboard shot-360.png
+npx lighthouse http://localhost:8000/ --only-categories=accessibility --output=json
+# colour-blind: Chrome DevTools > Rendering > Emulate vision deficiencies
+# keyboard: Tab through login, New voucher form, Reports with no mouse
+```

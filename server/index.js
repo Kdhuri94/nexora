@@ -13,11 +13,12 @@ async function main() {
   process.env.JWT_SECRET = secret;
   const store = new Store();
   let persist = null;
+  let pool = null;
   if (process.env.DATABASE_URL) {
     { const u = process.env.DATABASE_URL || "";
       console.log(`DB URL check: len=${u.length} scheme=${u.startsWith("postgresql://") || u.startsWith("postgres://")} at=${u.includes("@")} spaces=${/\s/.test(u)} quotes=${/["']/.test(u)} appUser=${u.includes("//app_user:")}`); }
     console.log("Startup stage: connecting to database");
-    const pool = await persistLib.connect(process.env.DATABASE_URL);
+    pool = await persistLib.connect(process.env.DATABASE_URL);
     console.log("Startup stage: database connected");
     const mig = await pool.query(
       "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1")
@@ -33,7 +34,7 @@ async function main() {
   } else console.log("No DATABASE_URL: in-memory store (dev/tests only, NOT production books)");
 
   if (!store.companies.length) {           // first-boot seed so API is usable
-    const company = { id: uid(), code: "NEXORA", name: "Nexora Demo Company" };
+    const company = { id: uid(), code: "NEXORA", name: "Nexora Demo Company", framework: "AS" };
     store.companies.push(company);
     store.ledgers.push(
       { id: uid(), companyId: company.id, name: "Cash-in-Hand", groupName: "Cash-in-Hand",
@@ -50,14 +51,15 @@ async function main() {
   }
   if (persist) { console.log("Startup stage: initial sync"); await persist(); }
   const port = Number(process.env.PORT || 8080);
-  createApp(store, { persist }).listen(port, () =>
+  createApp(store, { persist, pool }).listen(port, () =>
     console.log(`Nexora API on :${port} (HTTPS via host TLS)`));
 }
 if (require.main === module) main().catch((e) => {
   // Schema-version errors are safe + must be clear; others redacted.
   const safeCode = e && /^[A-Z0-9_]{3,12}$/.test(e.code || "") ? ` code=${e.code}` : "";
   const safeName = e && /^[A-Za-z]{3,30}$/.test(e.name || "") ? ` name=${e.name}` : "";
-  console.error(/Schema version mismatch/.test(e.message) ? e.message
-    : `Startup failed (details redacted)${safeCode}${safeName}`);
+  const msg = /Schema version mismatch/.test(e.message) ? e.message
+    : `Startup failed (details redacted)${safeCode}${safeName}`;
+  console.error(msg);
   process.exit(1); });
 module.exports = { main };

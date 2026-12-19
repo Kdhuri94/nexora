@@ -10,12 +10,27 @@ const ROLES = ["Maker", "Checker", "Approver", "Auditor", "Admin"];
    Approver approve vouchers, Auditor read-only, Admin all except approve own.
    Session 8h; password >=10 upper/lower/digit/special; lockout 5 fails/15min. */
 const POLICY = { sessionHours: 8, lockoutFails: 5, lockoutMinutes: 15 };
+/* Per-company accounting framework setting (Kiran decision 2026-12-20):
+   default "AS"; "Ind AS" only when the company's listing status / net
+   worth requires it. Ind AS-only presentation items (Ind AS 115 contract
+   assets, Ind AS 116 leases, Ind AS 12 deferred tax) stay behind this
+   setting and are never enabled when framework is "AS". */
+const FRAMEWORKS = ["AS", "Ind AS"];
+const DEFAULT_FRAMEWORK = "AS";
+const normalizeFramework = (v) => FRAMEWORKS.includes(v) ? v : DEFAULT_FRAMEWORK;
+const frameworkFooter = (v) => `Framework: ${normalizeFramework(v)}. Presentation only; ` +
+  "verify applicability (listing status, net worth) with the company's statutory auditor.";
 const PERMISSIONS = {
   "voucher:create": ["Maker", "Approver", "Admin"],
   "voucher:approve": ["Approver", "Admin"],
   "voucher:reverse": ["Approver", "Admin"],
   "voucher:read": ROLES,
   "report:read": ROLES,
+  /* Maker/Checker: Ledger, Day Book, Ageing only. Approver/Auditor/Admin:
+     full read (all other reports incl. TB/P&L/BS/CF/group/GST/TDS/P2P/
+     verify/control-reconciliation). */
+  "report:basic": ROLES,
+  "report:restricted": ["Approver", "Auditor", "Admin"],
   "master:request": ["Maker", "Checker", "Admin"],
   "master:approve": ["Checker", "Admin"],
   "audit:read": ["Auditor", "Admin"],
@@ -97,6 +112,10 @@ class Store {
     this.companies = []; this.users = []; this.ledgers = []; this.periods = [];
     this.vouchers = []; this.journalLines = []; this.changeRequests = [];
     this.masters = []; this.auditLog = []; this.revokedTokens = new Set();
+  }
+  addCompany(company) {
+    company.framework = normalizeFramework(company.framework);
+    this.companies.push(company); return company;
   }
   transaction(fn) {                       // one DB transaction equivalent
     const snapshot = structuredClone({ companies: this.companies, users: this.users,
@@ -221,6 +240,7 @@ function reports(store, companyId) {
       retainedPaise: income - expenses,
       liabilitiesEquityRetainedPaise: liabilities + equity + (income - expenses) } };
 }
-module.exports = { ROLES, POLICY, PERMISSIONS, CONTROL_NAMES, GROUP_ROOT, HttpError,
+module.exports = { ROLES, POLICY, PERMISSIONS, FRAMEWORKS, DEFAULT_FRAMEWORK,
+  normalizeFramework, frameworkFooter, CONTROL_NAMES, GROUP_ROOT, HttpError,
   uid, fyOf, escapeHtml, csvCell, validatePassword, hashPassword, verifyPassword,
   signJwt, verifyJwt, Store, verifyAuditChain, postJournal, reverseVoucher, reports };

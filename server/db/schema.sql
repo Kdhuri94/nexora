@@ -4,7 +4,7 @@ BEGIN;
 -- Migration bookkeeping: applied by MIGRATE_DATABASE_URL (owner) only.
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
-INSERT INTO schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES (1),(2) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS revoked_tokens (
   jti text PRIMARY KEY, revoked_at timestamptz NOT NULL DEFAULT now());
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -13,8 +13,15 @@ CREATE TABLE IF NOT EXISTS companies (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   code text NOT NULL UNIQUE, name text NOT NULL,
   gstin text, pan text, state text,
+  framework text NOT NULL DEFAULT 'AS' CHECK (framework IN ('AS','Ind AS')),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Idempotent upgrade for pre-v2 databases (owner migration only).
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS framework text NOT NULL DEFAULT 'AS';
+DO $$ BEGIN
+  ALTER TABLE companies ADD CONSTRAINT companies_framework_check
+    CHECK (framework IN ('AS','Ind AS'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE TABLE IF NOT EXISTS users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email text NOT NULL UNIQUE, name text NOT NULL,

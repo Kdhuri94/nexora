@@ -36,6 +36,7 @@ async function ensureSchema(pool) {
   const sql = fs.readFileSync(path.join(__dirname, "..", "db", "schema.sql"), "utf8");
   await pool.query(sql);   // idempotent: IF NOT EXISTS / OR REPLACE / DROP TRIGGER IF EXISTS
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false");
+  await pool.query("ALTER TABLE companies ADD COLUMN IF NOT EXISTS framework text NOT NULL DEFAULT 'AS'");
 }
 
 /* Called only by migrate-schema.js (owner): create/rotate the
@@ -58,7 +59,8 @@ async function ensureAppRole(pool, pw) {
 async function loadState(pool, store) {
   const q = async (sql) => (await pool.query(sql)).rows;
   store.companies = (await q("SELECT * FROM companies")).map((r) =>
-    ({ id: r.id, code: r.code, name: r.name, gstin: r.gstin, pan: r.pan, state: r.state }));
+    ({ id: r.id, code: r.code, name: r.name, gstin: r.gstin, pan: r.pan, state: r.state,
+       framework: r.framework === 'Ind AS' ? 'Ind AS' : 'AS' }));
   store.users = (await q("SELECT * FROM users")).map((r) =>
     ({ id: r.id, email: r.email, name: r.name, passwordHash: r.password_hash, role: r.role,
        companyIds: r.company_ids || [], failedLogins: r.failed_logins,
@@ -109,10 +111,11 @@ async function syncOnce(pool, store) {
     await client.query("BEGIN");
     for (const c of store.companies)
       await client.query(
-        `INSERT INTO companies(id,code,name,gstin,pan,state) VALUES($1,$2,$3,$4,$5,$6)
+        `INSERT INTO companies(id,code,name,gstin,pan,state,framework) VALUES($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT(id) DO UPDATE SET code=EXCLUDED.code,name=EXCLUDED.name,
-           gstin=EXCLUDED.gstin,pan=EXCLUDED.pan,state=EXCLUDED.state`,
-        [uuidify(c.id), c.code || c.id, c.name, c.gstin || null, c.pan || null, c.state || null]);
+           gstin=EXCLUDED.gstin,pan=EXCLUDED.pan,state=EXCLUDED.state,framework=EXCLUDED.framework`,
+        [uuidify(c.id), c.code || c.id, c.name, c.gstin || null, c.pan || null, c.state || null,
+         c.framework === 'Ind AS' ? 'Ind AS' : 'AS']);
     for (const u of store.users)
       await client.query(
         `INSERT INTO users(id,email,name,password_hash,role,company_ids,failed_logins,
@@ -192,5 +195,5 @@ async function syncOnce(pool, store) {
   } finally { client.release(); }
 }
 
-const EXPECTED_SCHEMA_VERSION = 1;
+const EXPECTED_SCHEMA_VERSION = 2;
 module.exports = { connect, ensureSchema, ensureAppRole, loadState, makeSync, uuidify, EXPECTED_SCHEMA_VERSION };

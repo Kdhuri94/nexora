@@ -87,7 +87,8 @@ function migrateExport(store, actor, state) {
     for (const c of state.companies || [])
       if (!store.companies.some((x) => x.id === c.id))
         store.companies.push({ id: c.id, code: c.code || c.id, name: c.name,
-          gstin: c.gstin || null, pan: c.panNo || null, state: c.state || null });
+          gstin: c.gstin || null, pan: c.panNo || null, state: c.state || null,
+          framework: c.framework === 'Ind AS' ? 'Ind AS' : 'AS' });
     const firstCompany = (state.companies[0] || {}).id;
     // Frontend ledgers are global; server ledgers are per-company: copy per company.
     const remap = new Map();

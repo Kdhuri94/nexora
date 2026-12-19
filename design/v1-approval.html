@@ -1,0 +1,70 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nexora V1 — palette & logo approval</title><link rel="stylesheet" href="tokens.css">
+<style>
+*{box-sizing:border-box}body{margin:0;padding:24px;font-size:14px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 12px}.sub{color:var(--text-2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.sw{border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface)}
+.sw i{display:block;height:56px}.sw div{padding:8px 10px}.sw b{display:block}.sw span{color:var(--text-2);font-variant-numeric:tabular-nums}
+.light{background:#F7FAFC;color:#0B0E12;border-radius:14px;padding:16px}
+.shell{display:grid;grid-template-columns:210px 1fr;gap:16px;border:1px solid var(--border);border-radius:14px;overflow:hidden}
+aside{background:var(--surface);padding:16px;border-right:1px solid var(--border)}
+aside h3{font-size:11px;letter-spacing:.12em;color:var(--text-3);text-transform:uppercase;margin:16px 0 6px}
+aside a{display:block;color:var(--text-2);text-decoration:none;padding:7px 10px;border-radius:8px;border-left:2px solid transparent}
+aside a.on{background:var(--accent-tint);border-left-color:var(--accent);color:var(--text)}
+main{padding:20px;background:var(--bg)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px}
+.kpi label{color:var(--text-2);font-size:12px}.kpi .v{font-size:30px;font-weight:600;font-variant-numeric:tabular-nums;margin:6px 0}
+.up{color:var(--positive)}.down{color:var(--negative)}
+table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+th{background:var(--surface-2);color:var(--text-2);text-align:left;padding:10px 14px}
+td{padding:10px 14px;border-top:1px solid var(--border)}td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.btn{background:var(--accent);color:var(--on-accent);border:0;border-radius:8px;padding:9px 16px;font-weight:600;cursor:pointer}
+.btn2{background:transparent;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px 16px;cursor:pointer}
+.chip{border-radius:999px;padding:3px 10px;font-size:12px;border:1px solid var(--border)}
+.pend{color:var(--warning)}.ok{color:var(--positive)}.rev{color:var(--text-3)}.over{color:var(--negative)}
+.logos{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.logo{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px}
+.logo .row{display:flex;align-items:flex-end;gap:18px;margin:12px 0}
+@media(max-width:640px){.shell{grid-template-columns:1fr}}
+</style></head><body>
+<h1>Nexora V1 — black + pale blue</h1><p class="sub">Palette, logo concepts, mocked KPI row + sidebar. Approval gate: no shell changes until approved.</p>
+
+<h2>Dark tokens (default)</h2><div class="grid" id="dark"></div>
+<h2>Light tokens</h2><div class="light"><div class="grid" id="light"></div></div>
+
+<h2>Logo concepts — 16 / 32 / 64 / 512 px</h2><div class="logos" id="logos"></div>
+
+<h2>Mock: sidebar + KPI row</h2>
+<div class="shell"><aside>
+<b style="letter-spacing:.18em">NEXORA</b><div class="sub" style="font-size:12px">ERP Finance</div>
+<h3>Workspace</h3><a class="on" href="#">Dashboard</a><a href="#">Companies</a><a href="#">Projects</a>
+<h3>Accounting</h3><a href="#">Vouchers</a><a href="#">Ledgers</a><a href="#">Reports</a>
+<h3>Procurement</h3><a href="#">Purchase</a><a href="#">Vendors</a>
+<h3>Control</h3><a href="#">Approvals</a><a href="#">Audit</a><a href="#">Users</a>
+</aside><main>
+<b style="font-size:20px">Dashboard</b><div class="sub">FY 2026-27 · All companies · All projects · as of 20 Dec 2026</div>
+<div class="kpis" style="margin-top:16px">
+<div class="kpi"><label>Total income</label><div class="v">₹3.44 L</div><span class="up">▲ +12.4%</span> <span class="sub">vs prev period</span><svg width="100%" height="28"><polyline points="0,22 30,18 60,20 90,12 120,14 150,6" fill="none" stroke="var(--accent)" stroke-width="2"/></svg></div>
+<div class="kpi"><label>Total expenses</label><div class="v">₹1.66 L</div><span class="down">▼ +4.1%</span> <span class="sub">vs prev period</span><svg width="100%" height="28"><polyline points="0,14 30,16 60,12 90,15 120,11 150,13" fill="none" stroke="var(--chart-neutral-1)" stroke-width="2"/></svg></div>
+<div class="kpi"><label>Net profit · 51.8% margin</label><div class="v">₹1.78 L</div><span class="up">▲ +18.9%</span> <span class="sub">vs prev period</span><svg width="100%" height="28"><polyline points="0,24 30,20 60,21 90,14 120,10 150,5" fill="none" stroke="var(--positive)" stroke-width="2"/></svg></div>
+<div class="kpi"><label>Cash and bank</label><div class="v">₹88,800</div><span class="sub">— no change</span><svg width="100%" height="28"><polyline points="0,14 50,14 100,13 150,14" fill="none" stroke="var(--accent-strong)" stroke-width="2"/></svg></div>
+</div>
+<p><button class="btn">New voucher</button> <button class="btn2">Export</button></p>
+<table><tr><th>Voucher</th><th>Status</th><th class="num">Debit</th><th class="num">Credit</th></tr>
+<tr><td>JV-2 · Plant &amp; Machinery</td><td><span class="chip ok">✓ Approved</span></td><td class="num">₹50,000.00 Dr</td><td class="num">₹50,000.00 Cr</td></tr>
+<tr><td>PV-7 · Vendor payment</td><td><span class="chip pend">◷ Pending</span></td><td class="num">₹12,34,567.00 Dr</td><td class="num">₹12,34,567.00 Cr</td></tr>
+<tr><td>RV-3 · Customer receipt</td><td><span class="chip rev">↩ Reversed</span></td><td class="num">₹3,44,000.00 Dr</td><td class="num">₹3,44,000.00 Cr</td></tr>
+<tr><td>PV-9 · Overdue payable</td><td><span class="chip over">! Overdue</span></td><td class="num">₹99,999.99 Dr</td><td class="num">₹99,999.99 Cr</td></tr></table>
+</main></div>
+<script>
+const dark=[["--bg","#050709"],["--surface","#0C1015"],["--surface-2","#121820"],["--border","#1E2630"],["--text","#F1F5F9"],["--text-2","#A7B3C0"],["--text-3","#8793A1"],["--accent","#BFE2FF"],["--accent-strong","#8CC8FF"],["--positive","#5ED6A5"],["--negative","#FF8A80"],["--warning","#F5C26B"]];
+const light=[["--bg","#F7FAFC"],["--surface","#FFFFFF"],["--surface-2","#EEF4FA"],["--border","#D9E3EE"],["--text","#0B0E12"],["--text-2","#44505C"],["--accent-fill","#DCEEFF"],["--accent-text","#1A6AAE"],["--positive","#0E7A4F"],["--negative","#B3261E"],["--warning","#8A5A00"]];
+const sw=a=>a.map(([n,c])=>`<div class="sw"><i style="background:${c}"></i><div><b>${n}</b><span>${c}</span></div></div>`).join("");
+document.getElementById("dark").innerHTML=sw(dark);document.getElementById("light").innerHTML=sw(light);
+const concepts=[["A. Balanced N (recommended)","logo-concept-a.svg","Debit and Credit bars in balance, diagonal = growth."],
+["B. Ledger N","logo-concept-b.svg","Books of account, order, clarity."],
+["C. Nexus N","logo-concept-c.svg","Modules connected into one system."]];
+document.getElementById("logos").innerHTML=concepts.map(([t,f,m])=>`<div class="logo"><b>${t}</b><div class="row">${[16,32,64].map(s=>`<img src="${f}" width="${s}" height="${s}" alt="${t} ${s}px">`).join("")}</div><img src="${f}" width="512" style="max-width:100%" alt="${t} 512px"><p class="sub">${m}</p></div>`).join("");
+</script></body></html>
