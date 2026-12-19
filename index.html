@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=8.5">
+  <link rel="stylesheet" href="styles.css?v=8.6">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -31,7 +31,7 @@
       <a class="nav" href="#companies" data-view="companies"><span aria-hidden="true">▣</span> Companies</a>
       <a class="nav" href="#projects" data-view="projects"><span aria-hidden="true">⌂</span> Projects</a>
       <p class="nav-label">ACCOUNTING</p>
-      <a class="nav" href="#vouchers" data-view="vouchers"><span aria-hidden="true">⇄</span> Vouchers</a>
+      <a class="nav" href="#vouchers" data-view="vouchers"><span aria-hidden="true">⇄</span> Accounts</a>
       <a class="nav" href="#finance" data-view="finance"><span aria-hidden="true">₹</span> Finance</a>
       <a class="nav" href="#ledgers" data-view="ledgers"><span aria-hidden="true">☰</span> Ledgers</a>
       <a class="nav" href="#reports" data-view="reports"><span aria-hidden="true">▤</span> Reports</a>
@@ -542,7 +542,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=8.5"></script>
+  <script src="app.js?v=8.6"></script>
 <div id="helpPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Help & Knowledge Base</h2>
 <h3>Dashboard</h3><p>Income, expenses, profit, cash & bank, receivables, payables. Company/Project/Period filter.</p>
 <h3>Executive / Finance Controller / Approvals</h3><p>KPI, EBITDA, Trial Balance, Balance Sheet, audit chain, NOT AUDIT-READY status.</p>
@@ -555,5 +555,10 @@
 <h3>Backup</h3><p>Data page: export CSV/JSON, restore all-or-nothing validation.</p></div>
 <div id="userPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>User Information</h2>
 <p><strong>Kiran Dhuri (KD)</strong></p><p>Role: Administrator / Finance User</p><p>Company: All companies access</p><p>Timezone: Asia/Kolkata</p><p>Permissions: Dashboard, Vouchers, Purchase, Finance, Reports, AI Assistant, Users & roles, Backup</p><p>Session: API login via Nexora backend when connected</p></div>
-<script>document.getElementById('helpBtn').onclick=()=>{document.getElementById('helpPanel').hidden=false};document.getElementById('kdBtn').onclick=()=>{document.getElementById('userPanel').hidden=false};</script></body>
+<script>document.getElementById('helpBtn').onclick=()=>{document.getElementById('helpPanel').hidden=false};document.getElementById('kdBtn').onclick=()=>{document.getElementById('userPanel').hidden=false};</script><div id="createMenu" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Create New — All Forms</h2>
+<h3>Accounts</h3><p><a href="#vouchers">Receipt Voucher</a> · <a href="#vouchers">Payment Voucher</a> · <a href="#vouchers">Journal Voucher</a> · <a href="#vouchers">Contra Voucher</a></p>
+<h3>Masters</h3><p><a href="#companies">Company</a> · <a href="#projects">Project</a> · <a href="#ledgers">Ledger</a> · <a href="#users">User</a></p>
+<h3>Purchase</h3><p><a href="#purchase">Vendor / Item / PR / PO / GRN / Invoice</a></p>
+<h3>Finance</h3><p><a href="#finance">COA / Period / BRS / GST / TDS / Fixed Asset / Accrual</a></p></div>
+<script>['newVoucherBtn','newVoucherBtn2'].forEach(id=>{let b=document.getElementById(id);if(b)b.onclick=e=>{e.preventDefault();document.getElementById('createMenu').hidden=false}});</script></body>
 </html>
