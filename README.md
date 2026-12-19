@@ -116,3 +116,24 @@ Loading sample data creates three demo users (passwords are stored only as SHA-2
 | `view` | `View@1234` | View |
 
 Sample data also includes two companies (Strategic Real Estate Ltd, Nexora Demo LLP) and three projects (Evio Project, Skyline Heights, ERP Implementation), with sample vouchers spread across them so company/project report filters show different totals.
+
+
+## Audit Round 1 remediation (v6.1)
+
+- **Money is integer paise everywhere** (state `moneyUnit: "paise"`, storage
+  `ledgerflow-state-v6`); pre-v6 rupee data migrates x100 exactly once.
+  Inputs/display/CSV are rupees with 2 decimals. Rounding policy:
+  round-half-up per line; residual difference up to ₹1 posts to the
+  **Rounding Difference** ledger.
+- **Posted vouchers are immutable**: no edit, no hard delete. Correction is
+  a linked reversal voucher (`REV-` gapless series) plus a fresh voucher.
+  Masters (company/project/user/ledger/vendor/item) soft-delete only.
+- **Control ledgers** (Trade Payables, GRNI, GST input/output, TDS, TCS,
+  Inventory, Vendor/Customer Advances) are blocked for manual journals;
+  only module posting through the central posting engine can post to them.
+- **Restore/import is all-or-nothing**: unbalanced, orphan, zero/negative
+  or both-sided lines are rejected with an error report; nothing is
+  silently dropped or coerced.
+- See `audit/REMEDIATION_LOG.md` and `audit/AUDIT_REPORT_ROUND1.md`.
+  Framework assumed AS (not Ind AS), multi-company. Nexora remains a
+  front-end demo: no server/auth/database (finding F-01 still open).
