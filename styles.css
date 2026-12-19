@@ -1129,3 +1129,9 @@ input,select,textarea{background:#0a141f;border:1px solid #21405a;border-radius:
 button.primary,.primary{background:linear-gradient(90deg,#10b981,#2563eb);color:#fff;border:0;border-radius:10px;box-shadow:0 6px 20px rgba(16,185,129,.35)}
 button.secondary,.secondary{background:#0d1b28;border:1px solid #21405a;border-radius:10px}
 .tag,.badge{border-radius:999px}
+/* Top header like Design 2 */
+.dash-header{display:flex;justify-content:space-between;align-items:center;padding:18px 4px}
+.dash-header h1{font-size:34px;margin:0}
+.greet-sub{color:#94a3b8;margin:4px 0 0}
+.topbar-actions button,.topbar-actions a{background:linear-gradient(90deg,#10b981,#2563eb);color:#fff;border-radius:10px;padding:10px 18px;font-weight:700}
+.app-topbar{background:#060b10;border-bottom:1px solid #162635}
