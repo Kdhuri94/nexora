@@ -180,7 +180,8 @@ function createHttpServer(opts = {}) {
         return send(res, 400, { error: "invalid_request",
           error_description: "Tokens must not be in URL query string" });
       const origin = req.headers.origin;
-      if (origin && !cfg.allowedOrigins.includes(origin))
+      const issuerOrigin = new URL(cfg.issuer).origin;
+      if (origin && origin !== issuerOrigin && !cfg.allowedOrigins.includes(origin))
         return send(res, 403, { error: "Origin not allowed" });
       if (path === "/health") return send(res, 200, { ok: true, service: "nexora-mcp", enabled: cfg.enabled });
       if (path === "/.well-known/oauth-protected-resource" ||
