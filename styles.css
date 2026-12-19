@@ -1052,3 +1052,49 @@ footer{color:var(--text-3)}
   .dash-header{align-items:flex-start}
 }
 @media print{.dash-filter-bar,.user-menu{display:none!important}}
+
+/* ===== D3 dashboards (Executive / Controller / Approvals-Audit) =====
+   Calm black + pale blue tokens only; no hard-coded colours. */
+.d3-banner{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;
+  background:var(--accent-tint);border:1px solid var(--border);
+  border-radius:var(--radius-card);padding:12px 16px;margin-bottom:16px;
+  color:var(--text);font-size:13px;line-height:1.55}
+.d3-banner strong{color:var(--warning);letter-spacing:.02em}
+.d3-banner a{color:var(--accent-strong)}
+.d3-toolbar{padding:14px 18px}
+.d3-toolbar .filter-row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.d3-toolbar label{display:flex;flex-direction:column;gap:5px;color:var(--text-3);font-size:12px}
+.d3-toolbar select{border:1px solid var(--border);border-radius:var(--radius-input);
+  padding:9px 11px;background:var(--surface-2);color:var(--text);font:inherit;font-size:13px}
+.d3-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:16px}
+.d3-grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:16px}
+.d3-card{background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius-card);padding:18px 20px;min-width:0}
+.d3-card .d3-label{color:var(--text-2);font-size:13px;display:flex;justify-content:space-between;gap:8px}
+.d3-card .d3-value{display:block;font-size:var(--kpi-value);color:var(--text);
+  letter-spacing:-.02em;margin:10px 0 4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.d3-card small{color:var(--text-3);font-size:12px;line-height:1.5;display:block}
+.d3-card .d3-delta{font-variant-numeric:tabular-nums}
+.d3-pos{color:var(--positive)} .d3-neg{color:var(--negative)} .d3-warn{color:var(--warning)}
+.d3-card a.d3-drill{color:var(--accent-strong);font-size:12px;text-decoration:none}
+.d3-card a.d3-drill:hover{text-decoration:underline}
+.d3-status{display:inline-block;padding:3px 10px;border-radius:var(--radius-chip);
+  border:1px solid var(--border);font-size:11px;font-weight:650;color:var(--text-2)}
+.d3-status.pass{color:var(--positive)} .d3-status.fail{color:var(--negative)}
+.d3-status.warn{color:var(--warning)}
+.d3-trend{display:flex;align-items:flex-end;gap:6px;height:150px;padding-top:12px}
+.d3-trend-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.d3-trend-bar{width:100%;max-width:44px;background:var(--chart-2);border-radius:4px 4px 0 0;min-height:2px}
+.d3-trend-bar.neg{background:var(--chart-neutral-2)}
+.d3-trend-label{color:var(--text-3);font-size:10px;white-space:nowrap}
+.d3-table td,.d3-table th{font-variant-numeric:tabular-nums}
+.d3-table .right{text-align:right}
+.d3-ledger-link{background:none;border:0;padding:0;font:inherit;color:var(--accent-strong);cursor:pointer;text-align:left}
+.d3-ledger-link:hover{text-decoration:underline}
+.d3-gate{text-align:left}
+.d3-gate h3{color:var(--text);margin:0 0 8px}
+.d3-footer{font-size:12px;line-height:1.6;margin:4px 0 20px}
+.d3-warnings{margin:0;padding-left:18px;color:var(--text-2);font-size:13px;line-height:1.6}
+@media(max-width:1100px){.d3-grid{grid-template-columns:repeat(2,1fr)}.d3-grid-3{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:680px){.d3-grid,.d3-grid-3{grid-template-columns:1fr}.d3-trend-label{font-size:9px}}
+@media print{.d3-toolbar{display:none!important}}

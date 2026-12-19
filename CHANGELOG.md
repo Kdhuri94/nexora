@@ -1,5 +1,16 @@
 # Nexora Changelog
 
+## D3 dashboards — Executive / Controller / Approvals-Audit — 2026-12-20
+
+Frontend only (`index.html`, `app.js`, `styles.css`); no server/report
+calculation changes. API-first via `/api/reports/dashboard|kpis|trend|verify`
+and `/api/search/audit-log` with the existing cookie session; Maker/Checker
+see a 403 gate (no KPI fetch). Not logged in = clearly labelled demo/local
+fallback. NOT AUDIT-READY banner + framework footer on all three.
+Approvals pending queue stays honest `available:false` (draft vouchers are
+not exposed by the read-only API). No P2P/Statutory/Project dashboards
+(F-29/F-30/F-31). Calm black + pale-blue tokens only, Logo A unchanged.
+
 ## Visual redesign V1–V5 (black + pale blue, calm UI) — 2026-12-20
 
 Cosmetic only. No accounting logic, API contracts, auth, database, posting

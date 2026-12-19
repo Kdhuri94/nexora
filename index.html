@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=7.1">
+  <link rel="stylesheet" href="styles.css?v=7.2">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -24,6 +24,10 @@
     <nav aria-label="Main">
       <p class="nav-label">WORKSPACE</p>
       <a class="nav active" href="#dashboard" data-view="dashboard"><span aria-hidden="true">▦</span> Dashboard</a>
+      <p class="nav-label">DASHBOARDS</p>
+      <a class="nav" href="#executive" data-view="executive"><span aria-hidden="true">◈</span> Executive</a>
+      <a class="nav" href="#controller" data-view="controller"><span aria-hidden="true">◎</span> Finance Controller</a>
+      <a class="nav" href="#approvals" data-view="approvals"><span aria-hidden="true">✓</span> Approvals / Audit</a>
       <a class="nav" href="#companies" data-view="companies"><span aria-hidden="true">▣</span> Companies</a>
       <a class="nav" href="#projects" data-view="projects"><span aria-hidden="true">⌂</span> Projects</a>
       <p class="nav-label">ACCOUNTING</p>
@@ -151,6 +155,67 @@
         </section>
       </aside>
     </div>
+    </section>
+
+
+    <section class="view d3-view" id="executive" data-view-panel="executive" hidden>
+      <div class="view-head"><p class="eyebrow">DASHBOARDS / EXECUTIVE</p><h2>Executive dashboard</h2><p class="muted">Revenue, EBITDA, cash, working capital and trend — drill down to reports and ledgers.</p></div>
+      <div class="d3-banner" id="executiveBanner" role="note"></div>
+      <section class="panel d3-toolbar" aria-label="Executive filters">
+        <div class="filter-row">
+          <label>Company<select id="executiveCompany"></select></label>
+          <label>Period<select id="executivePeriod">
+            <option value="fy">Current FY to date</option>
+            <option value="prevfy">Previous FY</option>
+            <option value="all">All time</option>
+          </select></label>
+          <button class="secondary" type="button" id="executiveRefresh">Refresh</button>
+          <span class="tag" id="executiveSource">Local demo data</span>
+        </div>
+        <p class="muted small-note" id="executiveMeta"></p>
+      </section>
+      <div id="executiveBody" aria-live="polite"></div>
+      <p class="d3-footer muted" id="executiveFooter"></p>
+    </section>
+
+    <section class="view d3-view" id="controller" data-view-panel="controller" hidden>
+      <div class="view-head"><p class="eyebrow">DASHBOARDS / FINANCE CONTROLLER</p><h2>Finance Controller dashboard</h2><p class="muted">Books integrity: trial balance, balance sheet, control reconciliation and open findings.</p></div>
+      <div class="d3-banner" id="controllerBanner" role="note"></div>
+      <section class="panel d3-toolbar" aria-label="Finance Controller filters">
+        <div class="filter-row">
+          <label>Company<select id="controllerCompany"></select></label>
+          <label>Period<select id="controllerPeriod">
+            <option value="fy">Current FY to date</option>
+            <option value="prevfy">Previous FY</option>
+            <option value="all">All time</option>
+          </select></label>
+          <button class="secondary" type="button" id="controllerRefresh">Refresh</button>
+          <span class="tag" id="controllerSource">Local demo data</span>
+        </div>
+        <p class="muted small-note" id="controllerMeta"></p>
+      </section>
+      <div id="controllerBody" aria-live="polite"></div>
+      <p class="d3-footer muted" id="controllerFooter"></p>
+    </section>
+
+    <section class="view d3-view" id="approvals" data-view-panel="approvals" hidden>
+      <div class="view-head"><p class="eyebrow">DASHBOARDS / APPROVALS / AUDIT</p><h2>Approvals / Audit dashboard</h2><p class="muted">Pending approvals where the API exposes them, plus audit-chain status and recent audit activity.</p></div>
+      <div class="d3-banner" id="approvalsBanner" role="note"></div>
+      <section class="panel d3-toolbar" aria-label="Approvals / Audit filters">
+        <div class="filter-row">
+          <label>Company<select id="approvalsCompany"></select></label>
+          <label>Period<select id="approvalsPeriod">
+            <option value="fy">Current FY to date</option>
+            <option value="prevfy">Previous FY</option>
+            <option value="all">All time</option>
+          </select></label>
+          <button class="secondary" type="button" id="approvalsRefresh">Refresh</button>
+          <span class="tag" id="approvalsSource">Local demo data</span>
+        </div>
+        <p class="muted small-note" id="approvalsMeta"></p>
+      </section>
+      <div id="approvalsBody" aria-live="polite"></div>
+      <p class="d3-footer muted" id="approvalsFooter"></p>
     </section>
 
     <section class="view" id="vouchers" data-view-panel="vouchers" hidden>
@@ -462,6 +527,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=7.1"></script>
+  <script src="app.js?v=7.2"></script>
 </body>
 </html>

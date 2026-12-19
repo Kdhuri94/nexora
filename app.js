@@ -1184,6 +1184,551 @@ function renderLedgerStatement(ledgerId) {
   panel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+/* ---------- D3 dashboards: Executive / Controller / Approvals-Audit ----------
+   API-first: /api/reports/dashboard + kpis + trend + verify and
+   /api/search/audit-log (cookie session via window.NexoraApi).
+   Maker/Checker get no KPI dashboards (server report:restricted =
+   Approver/Auditor/Admin); the 403 is shown, never worked around.
+   When not logged into the API, figures come from local browser data
+   and are labelled demo/local on every panel. No P2P / Statutory /
+   Project dashboards here (F-29/F-30/F-31). */
+const D3_KINDS = ["executive", "controller", "approvals"];
+const d3Cache = { companies: null, probed: false, sessionLive: false };
+const d3Fmt = (paise) => paise === null || paise === undefined ? "—" : money(paise);
+function d3PeriodParams(kind) {
+  const mode = $("#" + kind + "Period")?.value || "fy";
+  const now = new Date();
+  const fyStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  if (mode === "prevfy") {
+    const y = fyStartYear - 1;
+    return { query: `fy=${y}-${String(y + 1).slice(2)}`,
+      from: `${y}-04-01`, to: `${y + 1}-03-31`, label: `FY ${y}-${String(y + 1).slice(2)}` };
+  }
+  if (mode === "all")
+    return { query: "from=0001-01-01&to=9999-12-31", from: "", to: "9999-12-31", label: "All time" };
+  return { query: `fy=${fyStartYear}-${String(fyStartYear + 1).slice(2)}`,
+    from: `${fyStartYear}-04-01`, to: todayISO(),
+    label: `FY ${fyStartYear}-${String(fyStartYear + 1).slice(2)} to date` };
+}
+function d3Banner(kind, mode, extra) {
+  const node = $("#" + kind + "Banner");
+  if (!node) return;
+  node.innerHTML = "";
+  node.append(el("strong", "", "NOT AUDIT-READY"));
+  node.append(el("span", "",
+    "Management information only — books are not yet audit-ready " +
+    "(open findings F-08 to F-12, F-19; P2P/project/TDS detail F-29/F-30/F-31). " +
+    (mode === "api"
+      ? "Figures are from the server books (PostgreSQL) via the report API."
+      : "You are not logged into the server API, so figures below are " +
+        "DEMO / LOCAL browser data — not server books. ") +
+    (extra || "")));
+  if (mode !== "api") {
+    const a = el("a", "", "Login to server books");
+    a.href = "#data";
+    node.append(a);
+  }
+  const src = $("#" + kind + "Source");
+  if (src) src.textContent = mode === "api" ? "Server books (API)" : "Demo / local data";
+}
+function d3Footer(kind, data) {
+  const node = $("#" + kind + "Footer");
+  if (!node) return;
+  node.textContent = (data && data.footerNote)
+    ? data.footerNote
+    : "Framework: AS (default; per-company setting on the server). Presentation only; " +
+      "verify applicability (listing status, net worth) with the company's statutory auditor. " +
+      "Figures are management information from books that are not yet audit-ready; " +
+      "statutory sign-off requires the company's statutory auditor.";
+}
+function d3Card(label, value, detail, drillHref, drillText) {
+  const card = el("article", "d3-card");
+  card.append(el("div", "d3-label", label));
+  const v = el("strong", "d3-value", value);
+  card.append(v);
+  if (detail) card.append(el("small", "", detail));
+  if (drillHref) {
+    const a = el("a", "d3-drill", drillText || "Drill down →");
+    a.href = drillHref;
+    card.append(a);
+  }
+  return card;
+}
+function d3Panel(title, sub) {
+  const panel = el("section", "panel");
+  const head = el("div", "panel-heading wrap");
+  const wrap = el("div");
+  wrap.append(el("h3", "", title));
+  if (sub) wrap.append(el("p", "muted", sub));
+  head.append(wrap);
+  panel.append(head);
+  return panel;
+}
+function d3Table(headers, rows, emptyText) {
+  const wrap = el("div", "table-wrap");
+  const table = el("table", "d3-table");
+  const thead = document.createElement("thead");
+  const htr = document.createElement("tr");
+  headers.forEach((h) => {
+    const th = el("th", h.right ? "right" : "", h.label);
+    htr.append(th);
+  });
+  thead.append(htr);
+  const tbody = document.createElement("tbody");
+  rows.forEach((row) => {
+    const tr = document.createElement("tr");
+    row.forEach((cell, i) => {
+      const td = el("td", headers[i] && headers[i].right ? "right" : "");
+      if (cell && typeof cell === "object" && cell.nodeType) td.append(cell);
+      else td.textContent = cell === null || cell === undefined ? "—" : String(cell);
+      tr.append(td);
+    });
+    tbody.append(tr);
+  });
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const td = el("td", "", emptyText || "No rows.");
+    td.colSpan = headers.length;
+    tr.append(td);
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  wrap.append(table);
+  return wrap;
+}
+function d3Status(text, cls) {
+  return el("span", "d3-status " + (cls || ""), text);
+}
+function d3LedgerLink(ledgerId, name) {
+  if (!ledgerId || !ledgerById(ledgerId)) return name || "—";
+  const btn = el("button", "d3-ledger-link", name);
+  btn.type = "button";
+  btn.title = "Open ledger statement in Reports";
+  btn.addEventListener("click", () => {
+    window.location.hash = "#reports";
+    showView("reports");
+    renderLedgerStatement(ledgerId);
+  });
+  return btn;
+}
+function d3Gate(kind, message) {
+  const body = $("#" + kind + "Body");
+  if (!body) return;
+  body.innerHTML = "";
+  const panel = d3Panel("403 — dashboard not available for your role",
+    "Maker/Checker roles can use Ledger, Day Book and Ageing only. " +
+    "Executive, Controller and Approvals/Audit dashboards need Approver, Auditor or Admin.");
+  panel.classList.add("d3-gate");
+  if (message) panel.append(el("p", "muted", message));
+  const links = el("p", "");
+  const a1 = el("a", "d3-drill", "Open Reports (Ledger / Day Book / Ageing) →");
+  a1.href = "#reports";
+  const a2 = el("a", "d3-drill", "  Server login →");
+  a2.href = "#data";
+  links.append(a1, a2);
+  panel.append(links);
+  body.append(panel);
+  d3Banner(kind, "api");
+  d3Footer(kind, null);
+}
+function d3WarningsPanel(warnings) {
+  if (!warnings || !warnings.length) return null;
+  const panel = d3Panel("Warnings", "Mapping / data-quality notes from the report engine — shown, not hidden.");
+  const ul = el("ul", "d3-warnings");
+  warnings.forEach((w) => ul.append(el("li", "", w)));
+  panel.append(ul);
+  return panel;
+}
+/* ----- local (demo) figures, same shapes the API renderers consume ----- */
+function d3LocalExecutive(kind) {
+  const per = d3PeriodParams(kind);
+  const companyId = $("#" + kind + "Company")?.value || "";
+  const base = vouchersFor(companyId, "");
+  const inPer = base.filter((v) => inRange(v, per.from, per.to));
+  const fig = kpiFigures(inPer, base.filter((v) => v.date <= per.to), Boolean(companyId));
+  const balances = ledgerBalances(!companyId, base.filter((v) => v.date <= per.to));
+  const movements = ledgerBalances(false, inPer);
+  let otherIncome = 0, finance = 0, depreciation = 0, debt = 0;
+  let currentAssets = 0, currentLiabilities = 0;
+  state.ledgers.forEach((l) => {
+    const bal = balances.get(l.id) || 0;
+    const mov = movements.get(l.id) || 0;
+    if (l.group === "Indirect Income") otherIncome += -mov;
+    if (/interest|finance cost/i.test(l.name)) finance += mov;
+    if (/deprecia/i.test(l.name) && EXPENSE_GROUPS.has(l.group)) depreciation += mov;
+    if (/loan/i.test(l.name) && bal < 0) debt += -bal;
+    if (["Cash-in-Hand", "Bank Accounts", "Sundry Debtors", "Current Assets"].includes(l.group))
+      currentAssets += bal;
+    if (["Sundry Creditors", "Current Liabilities", "Duties & Taxes"].includes(l.group))
+      currentLiabilities += -bal;
+  });
+  const ebitda = round2(fig.profit - otherIncome + finance + depreciation);
+  const kpi = (key, label, valuePaise, formula, formatted) =>
+    ({ key, label, valuePaise, formatted: formatted || money(valuePaise), formula });
+  const kpis = [
+    kpi("revenue", "Revenue (local income)", fig.income, "Local income ledgers in period"),
+    kpi("ebitda", "EBITDA (excl. other income)", ebitda,
+      "Local approx: profit - other income + finance + depreciation"),
+    kpi("ebitda_incl_other_income", "EBITDA (incl. other income)",
+      round2(ebitda + otherIncome), "Local approx: EBITDA excl. + other income"),
+    kpi("pat", "Net profit / (loss)", fig.profit, "Local income - expenses"),
+    kpi("netMarginPercent", "Net margin %", null, "Net profit / income x 100",
+      fig.income ? (fig.profit / fig.income * 100).toFixed(2) + "%" : "— (income zero)"),
+    kpi("cashAndBank", "Cash and bank", fig.cashBank, "Cash + bank closing (local)"),
+    kpi("receivables", "Receivables", fig.receivables, "Sundry Debtors (local)"),
+    kpi("payables", "Payables", fig.payables, "Sundry Creditors (local)"),
+    kpi("workingCapital", "Working capital", round2(currentAssets - currentLiabilities),
+      "Current assets - current liabilities (local groups)"),
+    kpi("currentRatio", "Current ratio", null, "Current assets / current liabilities (local)",
+      currentLiabilities ? (currentAssets / currentLiabilities).toFixed(2) : "— (no current liabilities)"),
+    kpi("netDebt", "Net debt", round2(debt - fig.cashBank), "Loan-name credit balances - cash & bank (local)"),
+  ];
+  const months = [];
+  const endRef = per.to === "9999-12-31" ? new Date() : new Date(per.to + "T00:00:00");
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(endRef.getFullYear(), endRef.getMonth() - i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    const mFig = kpiFigures(base.filter((v) => String(v.date).slice(0, 7) === key),
+      base.filter((v) => v.date <= isoOf(new Date(d.getFullYear(), d.getMonth() + 1, 0))),
+      Boolean(companyId));
+    months.push({ month: key, valuePaise: mFig.income, formatted: money(mFig.income) });
+  }
+  const tax = taxSummary(inPer);
+  return { kpis, trend: months,
+    ageingTotals: { receivablesPaise: fig.receivables, payablesPaise: fig.payables },
+    gst: { outputPaise: tax.output, inputPaise: tax.input, netPayablePaise: tax.net },
+    tds: { deductedPaise: tax.tdsPayable, depositedPaise: 0 },
+    warnings: ["Local demo computation: EBITDA/current-ratio/net-debt are approximations " +
+      "from browser data. Login to the server API for report-engine figures."] };
+}
+function d3RenderExecutive(kind, data, mode) {
+  const body = $("#" + kind + "Body");
+  body.innerHTML = "";
+  const byKey = Object.fromEntries((data.kpis || []).map((k) => [k.key, k]));
+  const pick = ["revenue", "ebitda", "ebitda_incl_other_income", "pat",
+    "netMarginPercent", "cashAndBank", "receivables", "payables",
+    "workingCapital", "currentRatio", "netDebt", "interestCover"];
+  const grid = el("div", "d3-grid");
+  pick.forEach((key) => {
+    const k = byKey[key];
+    if (!k) return;
+    let detail = k.formula || "";
+    if (k.comparative && k.comparative.changePercent !== null &&
+        k.comparative.changePercent !== undefined)
+      detail += ` · ${k.comparative.changePercent >= 0 ? "▲" : "▼"} ` +
+        `${Math.abs(k.comparative.changePercent)}% vs previous period`;
+    if (k.reason) detail += " · " + k.reason;
+    grid.append(d3Card(k.label, k.formatted || d3Fmt(k.valuePaise), detail,
+      "#reports", "Reports drill-down →"));
+  });
+  body.append(grid);
+  if (data.trend && data.trend.length) {
+    const panel = d3Panel("Revenue trend (monthly)",
+      mode === "api" ? "From /api/reports/trend?metric=revenue" : "Local monthly income, last 12 months");
+    const chart = el("div", "d3-trend");
+    chart.setAttribute("role", "img");
+    chart.setAttribute("aria-label", "Monthly revenue: " +
+      data.trend.map((t) => `${t.month} ${t.formatted || d3Fmt(t.valuePaise)}`).join(", "));
+    const max = Math.max(1, ...data.trend.map((t) => Math.abs(t.valuePaise || 0)));
+    data.trend.forEach((t) => {
+      const col = el("div", "d3-trend-col");
+      const bar = el("div", "d3-trend-bar" + ((t.valuePaise || 0) < 0 ? " neg" : ""));
+      bar.style.height = Math.max(2, Math.round(Math.abs(t.valuePaise || 0) / max * 120)) + "px";
+      bar.title = `${t.month}: ${t.formatted || d3Fmt(t.valuePaise)}`;
+      col.append(bar, el("span", "d3-trend-label", String(t.month).slice(2)));
+      chart.append(col);
+    });
+    panel.append(chart);
+    body.append(panel);
+  }
+  const age = data.ageingTotals || {};
+  const gst = data.gst || {}, tds = data.tds || {};
+  const grid2 = el("div", "d3-grid-3");
+  grid2.append(
+    d3Card("Receivables ageing total", d3Fmt(age.receivablesPaise),
+      "FIFO ageing total; buckets in Reports / ageing API", "#reports", "Ageing drill-down →"),
+    d3Card("Payables ageing total", d3Fmt(age.payablesPaise),
+      "Control-ledger balances are not party-aged (F-19/F-29)", "#reports", "Ageing drill-down →"),
+    d3Card("GST net payable (GL)", d3Fmt(gst.netPayablePaise),
+      `Output ${d3Fmt(gst.outputPaise)} - Input ${d3Fmt(gst.inputPaise)} · summary only, not a return`,
+      "#reports", "GST summary →"),
+    d3Card("TDS deducted (GL)", d3Fmt(tds.deductedPaise),
+      "Section-wise breakup unavailable server-side (F-31)", "#reports", "TDS summary →"));
+  body.append(grid2);
+  const warn = d3WarningsPanel(data.warnings);
+  if (warn) body.append(warn);
+}
+function d3RenderController(kind, data, mode) {
+  const body = $("#" + kind + "Body");
+  body.innerHTML = "";
+  const v = data.verify || {};
+  const grid = el("div", "d3-grid");
+  const checkCard = (label, ok, detail) => {
+    const card = d3Card(label, ok === null || ok === undefined ? "—" : ok ? "Balanced ✓" : "DIFFERENCE ✗",
+      detail, "#reports", "Reports drill-down →");
+    card.querySelector(".d3-value").classList.add(ok ? "d3-pos" : "d3-neg");
+    return card;
+  };
+  grid.append(
+    checkCard("Trial balance", v.trialBalance && v.trialBalance.balanced,
+      `Dr ${d3Fmt(v.trialBalance && v.trialBalance.totalDebitPaise)} = ` +
+      `Cr ${d3Fmt(v.trialBalance && v.trialBalance.totalCreditPaise)}`),
+    checkCard("Balance sheet (A = L + E)", v.balanceSheet && v.balanceSheet.balanced,
+      `Assets ${d3Fmt(v.balanceSheet && v.balanceSheet.assetsPaise)} · ` +
+      `L+E ${d3Fmt(v.balanceSheet && v.balanceSheet.liabilitiesEquityPaise)}`),
+    checkCard("Whole-DB gross Dr = Cr", v.wholeDb && v.wholeDb.balanced,
+      `Gross Dr ${d3Fmt(v.wholeDb && v.wholeDb.grossDebitPaise)} · ` +
+      `Gross Cr ${d3Fmt(v.wholeDb && v.wholeDb.grossCreditPaise)} (gross, not net TB)`),
+    checkCard("Audit hash chain", v.auditChain && v.auditChain.ok,
+      v.auditChain ? `${v.auditChain.rows ?? ""} rows checked` +
+        (v.auditChain.ok ? "" : " · TAMPER / BREAK DETECTED") : "Unavailable in local demo"));
+  body.append(grid);
+  const bs = v.booksStatus || {};
+  const statusPanel = d3Panel("Books status",
+    bs.note || "Books are NOT audit-ready.");
+  statusPanel.append(d3Status("NOT AUDIT-READY", "warn"),
+    el("p", "muted", "Open findings: " +
+      ((bs.openFindings || ["F-08", "F-09", "F-10", "F-11", "F-12", "F-19"]).join(", ")) +
+      " · plus F-29 (P2P documents local), F-30 (no project dimension), F-31 (no TDS section data)."));
+  body.append(statusPanel);
+  const control = data.controlReconciliation || {};
+  const panel = d3Panel("Control reconciliation",
+    "Control ledger vs sub-ledger/components. not-verifiable stays visible (F-19) — never shown as pass.");
+  const rows = (control.rows || []).map((r) => [
+    d3LedgerLink(r.ledgerId, r.ledger), r.group,
+    r.controlBalance ? `${d3Fmt(r.controlBalance.amountPaise)} ${r.controlBalance.side}` : "—",
+    r.subLedgerTotalPaise === null || r.subLedgerTotalPaise === undefined
+      ? "—" : d3Fmt(r.subLedgerTotalPaise),
+    r.differencePaise === null || r.differencePaise === undefined
+      ? "—" : d3Fmt(r.differencePaise),
+    d3Status(r.status, r.status === "pass" ? "pass" : r.status === "fail" ? "fail" : "warn"),
+    r.reason || (r.components ? r.components.join(" + ") : "")]);
+  panel.append(d3Table(
+    [{ label: "CONTROL LEDGER" }, { label: "GROUP" }, { label: "CONTROL", right: true },
+     { label: "SUB-LEDGER", right: true }, { label: "DIFFERENCE", right: true },
+     { label: "STATUS" }, { label: "NOTE" }],
+    rows, mode === "api" ? "No control ledgers in this company." :
+      "Control reconciliation is a server report — login to the API to see it. Local demo does not fabricate it."));
+  if (control.summary)
+    panel.append(el("p", "muted",
+      `Pass ${control.summary.pass} · Fail ${control.summary.fail} · ` +
+      `Not verifiable ${control.summary.notVerifiable}`));
+  body.append(panel);
+}
+function d3LocalController(kind) {
+  const per = d3PeriodParams(kind);
+  const companyId = $("#" + kind + "Company")?.value || "";
+  const opts = { companyId, projectId: "", from: per.from, to: per.to === "9999-12-31" ? "" : per.to };
+  const tb = trialBalanceRows(state, opts);
+  const bs = balanceSheetAsOf(state, opts);
+  const gross = dayBookRows(state, opts).reduce(
+    (s, r) => ({ dr: s.dr + r.debit, cr: s.cr + r.credit }), { dr: 0, cr: 0 });
+  return { verify: {
+      trialBalance: { balanced: tb.totals.agrees,
+        totalDebitPaise: tb.totals.closingDebit, totalCreditPaise: tb.totals.closingCredit },
+      balanceSheet: { balanced: bs.balanced, assetsPaise: bs.totalAssets,
+        liabilitiesEquityPaise: bs.totalLiabEquity },
+      wholeDb: { balanced: gross.dr === gross.cr,
+        grossDebitPaise: gross.dr, grossCreditPaise: gross.cr },
+      auditChain: null,
+      booksStatus: { auditReady: false,
+        openFindings: ["F-08", "F-09", "F-10", "F-11", "F-12", "F-19"],
+        note: "Local demo checks only. Server verify + audit chain need API login." } },
+    controlReconciliation: { rows: [], summary: null } };
+}
+function d3RenderApprovals(kind, data, mode) {
+  const body = $("#" + kind + "Body");
+  body.innerHTML = "";
+  const grid = el("div", "d3-grid-3");
+  const chain = data.auditChain || {};
+  grid.append(
+    d3Card("Pending approvals",
+      data.available ? String((data.pending || []).length) : "Unavailable",
+      data.available ? "Draft vouchers awaiting approval (API)"
+        : (data.reason || "Pending-approvals queue is not exposed by a read-only API yet; not fabricated."),
+      "#vouchers", "Vouchers →"),
+    d3Card("Audit hash chain",
+      chain.ok === undefined ? "—" : chain.ok ? "Verified ✓" : "BROKEN ✗",
+      chain.rows !== undefined ? `${chain.rows} audit rows` : "Login as Auditor/Admin for audit log",
+      "#approvals", "Audit activity below ↓"),
+    d3Card("Books status", "NOT AUDIT-READY",
+      (data.booksStatus && data.booksStatus.note) || "Open findings remain; see Controller dashboard.",
+      "#controller", "Controller dashboard →"));
+  body.append(grid);
+  if (data.available && data.pending && data.pending.length) {
+    const panel = d3Panel("Pending vouchers", "Approve/reject happens in the voucher workflow, not from this read-only dashboard.");
+    panel.append(d3Table(
+      [{ label: "DATE" }, { label: "VOUCHER" }, { label: "TYPE" },
+       { label: "NARRATION (untrusted)" }, { label: "AMOUNT", right: true }, { label: "CREATED BY" }],
+      data.pending.map((v) => [v.date, v.voucher || v.number, v.type,
+        v.narration || "—", v.totalFormatted || d3Fmt(v.totalPaise),
+        (v.createdBy && (v.createdBy.name || v.createdBy.id)) || "—"])));
+    body.append(panel);
+  }
+  const panel = d3Panel("Recent audit activity",
+    mode === "api" ? "From /api/search/audit-log (Auditor/Admin only). Values are untrusted text."
+      : "Local audit trail from this browser (demo). Server audit log needs Auditor/Admin API login.");
+  const rows = (data.auditRows || []).map((r) => [
+    String(r.at || "").slice(0, 16).replace("T", " "),
+    r.userEmail || r.by || "—", r.action, r.entity || r.docType || "—",
+    r.entityId || r.docId || "—"]);
+  panel.append(d3Table(
+    [{ label: "WHEN" }, { label: "USER" }, { label: "ACTION" },
+     { label: "ENTITY" }, { label: "ID" }],
+    rows, data.auditNote || "No audit rows available."));
+  if (data.auditNote) panel.append(el("p", "muted", data.auditNote));
+  body.append(panel);
+}
+function d3LocalApprovals() {
+  const pending = state.vouchers.filter((v) => v.status === "Draft");
+  return { available: false,
+    reason: "Local demo: no server pending-approvals queue. " +
+      (pending.length ? `${pending.length} local draft voucher(s) exist in this browser.` :
+        "No local draft vouchers either."),
+    pending: [],
+    auditChain: {},
+    booksStatus: { note: "Local demo data — not server books." },
+    auditRows: [...(state.auditTrail || [])].slice(-25).reverse() };
+}
+function d3PopulateCompanies(kind, companies, mode) {
+  const select = $("#" + kind + "Company");
+  if (!select) return;
+  const selected = select.value;
+  select.innerHTML = "";
+  if (mode !== "api") {
+    const all = el("option", "", "All companies (local)");
+    all.value = "";
+    select.append(all);
+  }
+  companies.forEach((c) => {
+    const o = el("option", "", c.name);
+    o.value = c.id;
+    select.append(o);
+  });
+  if ([...select.options].some((o) => o.value === selected)) select.value = selected;
+  else if (select.options.length) select.selectedIndex = 0;
+}
+async function loadD3(kind) {
+  if (!D3_KINDS.includes(kind)) return;
+  const body = $("#" + kind + "Body");
+  if (!body) return;
+  const api = window.NexoraApi;
+  const user = api && api.user;
+  if (user && ["Maker", "Checker"].includes(user.role)) {
+    d3PopulateCompanies(kind, state.companies, "local");
+    d3Gate(kind, `Signed in as ${user.email} (${user.role}). Server returned 403 for restricted reports.`);
+    return;
+  }
+  body.innerHTML = "";
+  body.append(el("p", "muted", "Loading…"));
+  let companies = null;
+  if (api) {
+    try {
+      const c = await api.api("/companies", { quiet: true });
+      if (c.res.ok && c.data.companies && c.data.companies.length) {
+        companies = c.data.companies;
+        d3Cache.companies = companies;
+        d3Cache.sessionLive = true;
+      } else if (c.res.status === 403) {
+        d3Gate(kind, "Server returned 403 for this account.");
+        return;
+      }
+    } catch { /* unreachable: local fallback below */ }
+  }
+  if (!companies) { d3Cache.sessionLive = false; d3RenderLocal(kind); return; }
+  d3PopulateCompanies(kind, companies, "api");
+  const companyId = $("#" + kind + "Company").value || companies[0].id;
+  const per = d3PeriodParams(kind);
+  const q = `companyId=${encodeURIComponent(companyId)}&${per.query}`;
+  try {
+    let data = null, metaData = null;
+    if (kind === "executive") {
+      const [dash, kpis, trend] = await Promise.all([
+        api.api(`/api/reports/dashboard?kind=executive&${q}`, { quiet: true }),
+        api.api(`/api/reports/kpis?comparative=1&${q}`, { quiet: true }),
+        api.api(`/api/reports/trend?metric=revenue&${q}`, { quiet: true })]);
+      if (dash.res.status === 403 || kpis.res.status === 403) {
+        d3Gate(kind, "Server returned 403: restricted reports need Approver/Auditor/Admin.");
+        return;
+      }
+      if (!dash.res.ok) throw new Error(dash.data.error || ("HTTP " + dash.res.status));
+      metaData = dash.data;
+      data = { ...dash.data,
+        kpis: kpis.res.ok ? kpis.data.kpis : dash.data.kpis,
+        warnings: [...(dash.data.warnings || []),
+          ...(kpis.res.ok ? (kpis.data.warnings || []) : [])],
+        trend: trend.res.ok ? trend.data.series : [] };
+      d3RenderExecutive(kind, data, "api");
+    } else if (kind === "controller") {
+      const [dash, verify] = await Promise.all([
+        api.api(`/api/reports/dashboard?kind=controller&${q}`, { quiet: true }),
+        api.api(`/api/reports/verify?${q}`, { quiet: true })]);
+      if (dash.res.status === 403 || verify.res.status === 403) {
+        d3Gate(kind, "Server returned 403: restricted reports need Approver/Auditor/Admin.");
+        return;
+      }
+      if (!dash.res.ok) throw new Error(dash.data.error || ("HTTP " + dash.res.status));
+      metaData = dash.data;
+      data = { ...dash.data, verify: verify.res.ok ? verify.data : dash.data.verify };
+      d3RenderController(kind, data, "api");
+    } else {
+      const dash = await api.api(`/api/reports/dashboard?kind=approvals-audit&${q}`, { quiet: true });
+      if (dash.res.status === 403) {
+        d3Gate(kind, "Server returned 403: restricted reports need Approver/Auditor/Admin.");
+        return;
+      }
+      if (!dash.res.ok) throw new Error(dash.data.error || ("HTTP " + dash.res.status));
+      metaData = dash.data;
+      data = { ...dash.data, auditRows: [], auditNote: null };
+      const audit = await api.api(
+        `/api/search/audit-log?companyId=${encodeURIComponent(companyId)}&pageSize=25`,
+        { quiet: true });
+      if (audit.res.ok) {
+        data.auditRows = audit.data.rows || [];
+        if (audit.data.chain) data.auditChain = audit.data.chain;
+      } else if (audit.res.status === 403) {
+        data.auditNote = "Audit log needs Auditor/Admin (audit:read). " +
+          "Approver can see chain status above but not audit rows.";
+      } else {
+        data.auditNote = "Audit log unavailable (HTTP " + audit.res.status + ").";
+      }
+      d3RenderApprovals(kind, data, "api");
+    }
+    d3Banner(kind, "api");
+    d3Footer(kind, metaData);
+    const meta = $("#" + kind + "Meta");
+    if (meta) meta.textContent = `${per.label} · source ${metaData.source || "postgresql"} · ` +
+      `framework ${metaData.framework || "AS"} · generated ${metaData.generatedAt || ""}` +
+      (metaData.generatedBy ? ` by ${metaData.generatedBy}` : "");
+  } catch (err) {
+    d3Cache.sessionLive = false;
+    d3RenderLocal(kind, `API error: ${err.message}. Showing local demo data instead.`);
+  }
+}
+function d3RenderLocal(kind, bannerExtra) {
+  d3PopulateCompanies(kind, state.companies, "local");
+  d3Banner(kind, "local", bannerExtra);
+  d3Footer(kind, null);
+  const meta = $("#" + kind + "Meta");
+  if (meta) meta.textContent = `${d3PeriodParams(kind).label} · demo/local browser data · ` +
+    "login in Backup & Data → Server books (API) for server figures.";
+  if (kind === "executive") d3RenderExecutive(kind, d3LocalExecutive(kind), "local");
+  else if (kind === "controller") d3RenderController(kind, d3LocalController(kind), "local");
+  else d3RenderApprovals(kind, d3LocalApprovals(), "local");
+}
+function initD3() {
+  D3_KINDS.forEach((kind) => {
+    d3PopulateCompanies(kind, state.companies, "local");
+    $("#" + kind + "Refresh")?.addEventListener("click", () => loadD3(kind));
+    $("#" + kind + "Company")?.addEventListener("change", () => loadD3(kind));
+    $("#" + kind + "Period")?.addEventListener("change", () => loadD3(kind));
+  });
+  document.addEventListener("nexora-api-session", () => {
+    const current = window.location.hash.replace(/^#/, "");
+    if (D3_KINDS.includes(current)) loadD3(current);
+  });
+}
+
 function fillLedgerSelect(select, selectedId) {
   const current = selectedId || select.value;
   select.innerHTML = "";
@@ -1214,6 +1759,11 @@ function render() {
   renderReports();
   fillLedgerSelect($("#debitLedger"));
   fillLedgerSelect($("#creditLedger"));
+  const d3Current = window.location.hash.replace(/^#/, "");
+  if (D3_KINDS.includes(d3Current) && !d3Cache.sessionLive &&
+      !(window.NexoraApi && window.NexoraApi.user &&
+        ["Maker", "Checker"].includes(window.NexoraApi.user.role)))
+    d3RenderLocal(d3Current);
 }
 
 let toastTimer = null;
@@ -1746,14 +2296,16 @@ function exportCsv() {
 
 /* ---------- events ---------- */
 
-const VIEWS = ["dashboard", "companies", "projects", "vouchers", "purchase", "finance", "ledgers", "reports", "users", "data"];
+const VIEWS = ["dashboard", "executive", "controller", "approvals", "companies", "projects", "vouchers", "purchase", "finance", "ledgers", "reports", "users", "data"];
 function showView(name) {
   const view = VIEWS.includes(name) ? name : "dashboard";
   document.querySelectorAll("[data-view-panel]").forEach((panel) => {
     panel.hidden = panel.dataset.viewPanel !== view;
   });
   const crumb = $("#crumbView");
-  if (crumb) crumb.textContent = { dashboard: "Dashboard", companies: "Companies", projects: "Projects",
+  if (crumb) crumb.textContent = { dashboard: "Dashboard", executive: "Executive",
+    controller: "Finance Controller", approvals: "Approvals / Audit",
+    companies: "Companies", projects: "Projects",
     vouchers: "Vouchers", purchase: "Purchase", finance: "Finance", ledgers: "Ledgers", reports: "Reports", users: "Users", data: "Backup & Data" }[view] || "Dashboard";
   document.querySelectorAll(".nav[data-view]").forEach((link) => {
     const active = link.dataset.view === view;
@@ -1761,6 +2313,7 @@ function showView(name) {
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
+  if (typeof D3_KINDS !== "undefined" && D3_KINDS.includes(view)) loadD3(view);
   return view;
 }
 function viewFromHash() {
@@ -1768,6 +2321,7 @@ function viewFromHash() {
 }
 
 function init() {
+  initD3();
   const groupSelect = $("#ledgerGroup");
   GROUPS.forEach((group) => {
     const option = el("option", "", group);
@@ -4308,6 +4862,7 @@ window.Nexora = {
     trialBalanceRows, profitLossData, balanceSheetAsOf, cashFlowData, dayBookRows,
     groupSummaryRows, ledgerStatement, reportCsv, entriesFor, rootOfLedger,
     ensureFinanceDefaults },
+  d3: { loadD3, d3LocalExecutive, d3LocalController, d3LocalApprovals, D3_KINDS },
   sanitizeState, validateImport, reverseVoucher, validateManualVoucher, softDeleteMaster,
   toPaise, fromPaise, roundPaise, money, isControlLedger, sampleState, emptyState, vouchersFor, taxSummary,
   ledgerBalances, voucherEntries, validateCompany, validateProject,
@@ -4319,6 +4874,7 @@ window.LedgerFlow = window.Nexora;
 /* ---- Server API panel: cookie session, CSRF on every POST, no books in localStorage ---- */
 (function () {
   let csrfToken = "";
+  let currentUser = null;
   const $ = (id) => document.getElementById(id);
   const status = (m) => { const el = $("apiStatus"); if (el) el.textContent = m; };
   const base = () => ($("apiUrl").value || "").replace(/\/$/, "");
@@ -4327,20 +4883,28 @@ window.LedgerFlow = window.Nexora;
     if ((opts.method || "GET") === "POST" && csrfToken) headers["X-CSRF-Token"] = csrfToken;
     let res;
     try { res = await fetch(base() + path, { ...opts, headers, credentials: "include" }); }
-    catch { status("Server unreachable — free instance may be waking up (~50s). Try again."); throw new Error("unreachable"); }
+    catch { if (!opts.quiet) status("Server unreachable — free instance may be waking up (~50s). Try again."); throw new Error("unreachable"); }
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401) status("Session expired or wrong email/password. Please login again.");
+    if (opts.quiet) { /* D3 dashboards handle their own messages */ }
+    else if (res.status === 401) status("Session expired or wrong email/password. Please login again.");
     else if (res.status === 423) status("Account locked after too many wrong passwords. Wait 15 minutes.");
     else if (!res.ok) status(data.error || ("Request failed (" + res.status + ")"));
     return { res, data };
   }
+  /* Shared with D3 dashboards: same cookie session + CSRF handling.
+     Books data is never stored in localStorage. */
+  window.NexoraApi = { api, get user() { return currentUser; } };
+  const initialView = window.location.hash.replace(/^#/, "");
+  if (["executive", "controller", "approvals"].includes(initialView) &&
+      window.Nexora && window.Nexora.d3) window.Nexora.d3.loadD3(initialView);
   document.addEventListener("DOMContentLoaded", () => {
     if (!$("apiLoginBtn")) return;
     $("apiLoginBtn").addEventListener("click", async () => {
       const { res, data } = await api("/auth/login", { method: "POST",
         body: JSON.stringify({ email: $("apiEmail").value.trim(), password: $("apiPassword").value }) });
       $("apiPassword").value = "";
-      if (res.ok) { csrfToken = data.csrfToken || "";
+      if (res.ok) { csrfToken = data.csrfToken || ""; currentUser = data.user || null;
+        document.dispatchEvent(new CustomEvent("nexora-api-session"));
         status("Logged in as " + data.user.email + " (" + data.user.role + ")" +
           (data.user.mustChangePassword ? " — please change your bootstrap password." : "")); }
     });
@@ -4358,7 +4922,9 @@ window.LedgerFlow = window.Nexora;
     });
     $("apiLogoutBtn").addEventListener("click", async () => {
       const { res } = await api("/auth/logout", { method: "POST", body: "{}" });
-      if (res.ok) { csrfToken = ""; $("apiTbRows").innerHTML = ""; status("Logged out. Server session invalidated."); }
+      if (res.ok) { csrfToken = ""; currentUser = null;
+        document.dispatchEvent(new CustomEvent("nexora-api-session"));
+        $("apiTbRows").innerHTML = ""; status("Logged out. Server session invalidated."); }
     });
   });
 })();
