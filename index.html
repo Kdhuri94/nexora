@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=9.1">
+  <link rel="stylesheet" href="styles.css?v=9.2">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -22,14 +22,16 @@
   <aside class="sidebar">
     <div class="brand"><img class="brand-logo" src="assets/logo.svg?v=5" alt="" width="42" height="42"><span class="brand-text"><strong>NEXORA</strong><small>ERP Finance</small></span></div>
     <nav aria-label="Main">
+      <p class="nav-label">CONTROL</p>
+      <a class="nav" href="#users" data-view="users"><span aria-hidden="true">♟</span> Users</a>
+      <a class="nav" href="#companies" data-view="companies"><span aria-hidden="true">▣</span> Company Master</a>
+      <a class="nav" href="#projects" data-view="projects"><span aria-hidden="true">⌂</span> Project Master</a>
       <p class="nav-label">WORKSPACE</p>
       <a class="nav active" href="#dashboard" data-view="dashboard"><span aria-hidden="true">▦</span> Dashboard</a>
       <p class="nav-label">DASHBOARDS</p>
       <a class="nav" href="#executive" data-view="executive"><span aria-hidden="true">◈</span> Executive</a>
       <a class="nav" href="#controller" data-view="controller"><span aria-hidden="true">◎</span> Finance Controller</a>
       <a class="nav" href="#approvals" data-view="approvals"><span aria-hidden="true">✓</span> Approvals / Audit</a>
-      <a class="nav" href="#companies" data-view="companies"><span aria-hidden="true">▣</span> Companies</a>
-      <a class="nav" href="#projects" data-view="projects"><span aria-hidden="true">⌂</span> Projects</a>
       <p class="nav-label">ACCOUNTING</p>
       <a class="nav" href="#vouchers" data-view="vouchers"><span aria-hidden="true">⇄</span> Accounts</a>
       <a class="nav" href="#finance" data-view="finance"><span aria-hidden="true">₹</span> Finance</a>
@@ -37,8 +39,7 @@
       <a class="nav" href="#reports" data-view="reports"><span aria-hidden="true">▤</span> Reports</a>
       <p class="nav-label">PROCUREMENT</p>
       <a class="nav" href="#purchase" data-view="purchase"><span aria-hidden="true">🛒</span> Purchase</a>
-      <p class="nav-label">CONTROL</p>
-      <a class="nav" href="#users" data-view="users"><span aria-hidden="true">♟</span> Users</a>
+
       <a class="nav" href="#ai" data-view="ai"><span aria-hidden="true">✦</span> AI Assistant</a>
     </nav>
     <div class="sidebar-foot">
@@ -542,7 +543,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=9.1"></script>
+  <script src="app.js?v=9.2"></script>
 <div id="helpPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Help & Knowledge Base</h2>
 <h3>Dashboard</h3><p>Income, expenses, profit, cash & bank, receivables, payables. Company/Project/Period filter.</p>
 <h3>Executive / Finance Controller / Approvals</h3><p>KPI, EBITDA, Trial Balance, Balance Sheet, audit chain, NOT AUDIT-READY status.</p>
