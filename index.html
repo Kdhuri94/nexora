@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LedgerFlow | ERP Finance Dashboard</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">L</span><span>LedgerFlow</span></div>
+    <p class="nav-label">WORKSPACE</p>
+    <a class="nav active" href="#dashboard">▦ <span>Dashboard</span></a>
+    <a class="nav" href="#transactions">⇄ <span>Transactions</span></a>
+    <a class="nav" href="#reports">▤ <span>Reports</span></a>
+    <div class="sidebar-bottom"><div class="avatar">KD</div><div><strong>Finance User</strong><small>Administrator</small></div></div>
+  </aside>
+
+  <main class="main" id="dashboard">
+    <header class="topbar">
+      <div><p class="eyebrow">OVERVIEW</p><h1>Finance dashboard</h1><p class="muted">A clear view of your organisation's financial activity.</p></div>
+      <button class="primary" id="newVoucherBtn">＋ New voucher</button>
+    </header>
+
+    <section class="cards">
+      <article class="metric"><div class="metric-head"><span>Total income</span><span class="metric-icon green">↗</span></div><strong id="incomeTotal">₹0</strong><small class="positive">Recorded receipts</small></article>
+      <article class="metric"><div class="metric-head"><span>Total expenses</span><span class="metric-icon orange">↘</span></div><strong id="expenseTotal">₹0</strong><small class="muted">Recorded payments</small></article>
+      <article class="metric"><div class="metric-head"><span>Net balance</span><span class="metric-icon blue">＝</span></div><strong id="balanceTotal">₹0</strong><small class="muted">Income less expenses</small></article>
+      <article class="metric"><div class="metric-head"><span>Vouchers</span><span class="metric-icon purple">▤</span></div><strong id="voucherCount">0</strong><small class="muted">Total entries</small></article>
+    </section>
+
+    <section class="panel" id="transactions">
+      <div class="panel-heading"><div><h2>Recent transactions</h2><p class="muted">Your latest finance vouchers</p></div><div class="actions"><input id="searchInput" type="search" placeholder="Search voucher or ledger…"><button class="secondary" id="exportBtn">Export CSV ↓</button></div></div>
+      <div class="table-wrap">
+        <table><thead><tr><th>DATE</th><th>VOUCHER NO.</th><th>LEDGER / DESCRIPTION</th><th>TYPE</th><th class="right">AMOUNT</th></tr></thead><tbody id="transactionRows"></tbody></table>
+        <div id="emptyState" class="empty" hidden>No transactions found. Add your first voucher to get started.</div>
+      </div>
+    </section>
+
+    <section class="panel note-panel" id="reports"><div><h2>Project overview</h2><p class="muted">LedgerFlow is a sample ERP finance dashboard. Add receipt and payment vouchers, review balances, search entries and export transaction data.</p></div><span class="tag">Demo project</span></section>
+    <footer>LedgerFlow · ERP Finance Management Demo <span>Data is stored locally in this browser.</span></footer>
+  </main>
+
+  <dialog id="voucherDialog">
+    <form id="voucherForm">
+      <div class="dialog-head"><div><p class="eyebrow">NEW ENTRY</p><h2>Create voucher</h2></div><button type="button" class="close" id="closeDialog" aria-label="Close">×</button></div>
+      <label>Voucher date<input type="date" id="voucherDate" required></label>
+      <label>Voucher number<input type="text" id="voucherNo" placeholder="e.g. RV-001" required></label>
+      <label>Ledger / description<input type="text" id="ledger" placeholder="e.g. Customer receipt" required></label>
+      <div class="form-row"><label>Voucher type<select id="voucherType"><option value="Receipt">Receipt</option><option value="Payment">Payment</option></select></label><label>Amount (₹)<input type="number" id="amount" min="0.01" step="0.01" placeholder="0.00" required></label></div>
+      <p class="form-error" id="formError" aria-live="polite"></p>
+      <button class="primary full" type="submit">Save voucher</button>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>
