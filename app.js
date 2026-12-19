@@ -219,7 +219,7 @@ function seedUsers(companies, projects) {
 }
 function sampleCompanies() {
   return [
-    { ...defaultCompany(), id: "company-srel", name: "Strategic Real Estate Ltd", code: "SREL",
+    { ...defaultCompany(), id: "company-srel", name: "Kiran Infra", code: "SREL",
       communicationAddress: "Head Office, Mumbai", city: "Mumbai", state: "Maharashtra", pincode: "400001",
       email: "info@srel.com", registeredAddress: "Head Office, Mumbai",
       erpGoLiveDate: "2026-04-01", booksBeginningFrom: "2012-04-01", companyStatus: "Ltd Company",
@@ -233,7 +233,7 @@ function sampleCompanies() {
 }
 function sampleProjects() {
   return [
-    { ...defaultProject("company-srel"), id: "project-evio", name: "Evio Project", code: "EVIO-001",
+    { ...defaultProject("company-srel"), id: "project-evio", name: "The Classique", code: "EVIO-001",
       projectType: "Real Estate", clientName: "Evio Client", projectAddress: "Evio Site, Mumbai",
       location: "Mumbai", city: "Mumbai", state: "Maharashtra", pincode: "400001", withGst: "Yes" },
     { ...defaultProject("company-srel"), id: "project-skyline", name: "Skyline Heights", code: "SKY-002",
@@ -277,6 +277,11 @@ function sampleState() {
     };
   };
   const vouchers = [
+    v(8,5,"RV-090","Receipt","Bank Account","Service Income",150000,18,10,"The Classique booking advance"),
+    v(7,10,"PV-190","Payment","Salary Expense","Bank Account",60000,0,0,"Site staff salary Apr"),
+    v(6,8,"JV-290","Journal","Office Rent","Vendor Payable",35000,18,10,"Site office rent accrued"),
+    v(5,15,"CV-390","Contra","Cash","Bank Account",25000,0,0,"Cash for site expenses"),
+
     v(5, 6, "RV-101", "Receipt", "Bank Account", "Service Income", 60000, 18, 10, "Implementation services"),
     v(5, 9, "PV-201", "Payment", "Office Rent", "Bank Account", 25000, 18, 10, "Office rent"),
     v(4, 5, "RV-102", "Receipt", "Bank Account", "Sales Income", 85000, 18, 0, "Product sale - ABC Ltd"),
