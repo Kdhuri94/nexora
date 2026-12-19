@@ -14,6 +14,8 @@ async function main() {
   const store = new Store();
   let persist = null;
   if (process.env.DATABASE_URL) {
+    { const u = process.env.DATABASE_URL || "";
+      console.log(`DB URL check: len=${u.length} scheme=${u.startsWith("postgresql://") || u.startsWith("postgres://")} at=${u.includes("@")} spaces=${/\s/.test(u)} quotes=${/["']/.test(u)} appUser=${u.includes("//app_user:")}`); }
     console.log("Startup stage: connecting to database");
     const pool = await persistLib.connect(process.env.DATABASE_URL);
     console.log("Startup stage: database connected");
