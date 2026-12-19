@@ -1,0 +1,46 @@
+-- Nexora least-privilege application role.
+-- Run ONCE as the database OWNER (Render default user), after schema.sql:
+--   psql "$OWNER_DATABASE_URL" -v app_password='STRONG_RANDOM_PASSWORD' -f server/db/app-role.sql
+-- Then set the web service DATABASE_URL to the app_user URL, NOT the owner URL.
+-- Owner can DISABLE/DROP triggers; app_user cannot, so immutability holds
+-- even if the app server is compromised.
+-- Never commit the real password; pass it only via the psql variable / env.
+
+SELECT set_config('nexora.app_password', :'app_password', false) AS _pw \gset
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+    EXECUTE format('CREATE ROLE app_user LOGIN PASSWORD %L',
+                   current_setting('nexora.app_password'));
+  ELSE
+    EXECUTE format('ALTER ROLE app_user WITH LOGIN PASSWORD %L',
+                   current_setting('nexora.app_password'));
+  END IF;
+END $$;
+
+-- No schema-changing rights.
+REVOKE ALL ON SCHEMA public FROM app_user;
+GRANT USAGE ON SCHEMA public TO app_user;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+
+-- Append-only books: read + insert only. No UPDATE/DELETE, ever.
+REVOKE ALL ON journal_lines, audit_log FROM app_user;
+GRANT SELECT, INSERT ON journal_lines, audit_log TO app_user;
+
+-- Vouchers: insert new, read; status transitions only via column grant
+-- (Draft -> Posted/Reversed). Posted-row fields still protected by trigger.
+REVOKE ALL ON vouchers FROM app_user;
+GRANT SELECT, INSERT ON vouchers TO app_user;
+GRANT UPDATE (status) ON vouchers TO app_user;
+
+-- Masters / reference data the app maintains.
+GRANT SELECT, INSERT, UPDATE ON companies, ledgers, accounting_periods,
+  master_change_requests, masters TO app_user;
+-- Users: app reads for auth, inserts new users, updates password/lockout fields.
+GRANT SELECT, INSERT, UPDATE ON users TO app_user;
+
+-- Sequences (identity columns) for inserts.
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
+
+-- Explicitly no DELETE anywhere for the app role.
+REVOKE DELETE ON ALL TABLES IN SCHEMA public FROM app_user;

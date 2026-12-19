@@ -11,10 +11,19 @@ app role `nexora_app` (permission denied). Raw errors in
 `UPDATE journal_lines SET debit_paise=1;` / `DELETE FROM journal_lines;`.
 
 ## Step 1 — Render PostgreSQL
-New → PostgreSQL, region **Singapore** (closest to India). Paid plan +
-automatic backups for real books (free DB expires, backup limits — check
-current Render pricing). Backend uses the **Internal** Database URL;
-External URL only for your own admin `psql`.
+New → PostgreSQL, region **Singapore** (closest to India).
+**Free tier: deploy + Step 6 tests with dummy data only.** Free Postgres
+expires (30 days + grace, then data deleted) and has backup limits — check
+current Render pricing/docs. **Import real company data only after paid
+Postgres + automatic backups are on.** Free web service sleeps; first
+request slow — fine for testing. Backend uses the **Internal** Database
+URL; External URL only for your own admin `psql`.
+
+**DB roles (critical):** Render's default DB user is the **owner** — it can
+`ALTER TABLE ... DISABLE TRIGGER` / `DROP TRIGGER`, so the app must never
+run as owner. Owner = migrations from your laptop only. `app_user` =
+backend `DATABASE_URL`, SELECT/INSERT only on `journal_lines`/`audit_log`,
+no UPDATE/DELETE, no ALTER/DROP (see `server/db/app-role.sql`).
 
 ## Step 2 — Backend web service
 New → Web Service (or Blueprint with `render.yaml` in repo root), connect
@@ -25,7 +34,7 @@ GitHub repo `Kdhuri94/erp-finance-dashboard`:
 
 | Var | Value |
 |---|---|
-| `DATABASE_URL` | Internal Database URL |
+| `DATABASE_URL` | Internal Database URL **of `app_user`** (not owner) |
 | `SESSION_SECRET` | `openssl rand -hex 32` output |
 | `ALLOWED_ORIGIN` | `https://kdhuri94.github.io` (origin only, no path) |
 | `NODE_ENV` | `production` |
@@ -33,10 +42,16 @@ GitHub repo `Kdhuri94/erp-finance-dashboard`:
 | `ADMIN_BOOTSTRAP_PASSWORD` | first login only; forced change, then delete from env |
 
 ## Step 3 — Migration and data
-1. Render Shell (or local with External URL): `cd server && npm run migrate`
+1. As **owner** (External URL from your laptop): `cd server && npm run migrate`
    (applies `db/schema.sql` incl. immutability triggers; expects 3 triggers).
-2. Re-run the trigger test on **production** DB via `psql` (External URL):
-   local pass ≠ prod pass.
+2. As owner, create the least-privilege app role:
+   `psql "$OWNER_DATABASE_URL" -v app_password='STRONG_RANDOM' -f server/db/app-role.sql`
+3. Change the web service `DATABASE_URL` to the **app_user** internal URL
+   and redeploy. Owner URL stays out of the web service env.
+4. Re-run the trigger test on **production** DB via `psql` as **app_user**:
+   `UPDATE journal_lines SET debit_paise=1;` → `permission denied`;
+   `ALTER TABLE journal_lines DISABLE TRIGGER ALL;` → `must be owner`.
+   Local pass ≠ prod pass.
 3. Export localStorage JSON from the site; import:
    `npm run migrate:data -- export.json` — never push real data to the repo.
 4. TB after import must match: **Dr ₹5,92,000 = Cr ₹5,92,000** (diff 0 paise).
@@ -64,10 +79,14 @@ books (UI prefs only), redeploy GitHub Pages.
 - Mutating POST without `X-CSRF-Token` → 403
 - DevTools localStorage edit + reload → books unchanged
 - Cookie flags in DevTools → Application: HttpOnly, Secure, SameSite
-- Direct SQL UPDATE/DELETE on prod → raw `ERROR: immutable...`
+- Direct SQL UPDATE/DELETE on prod as owner → raw `ERROR: immutable...`;
+  as **app_user** → `permission denied`, and
+  `ALTER TABLE journal_lines DISABLE TRIGGER ALL;` → `must be owner`
 - `npm run verify-audit` on prod rows → pass; tamper a copy → fail
 - Whole-DB: `SELECT sum(debit_paise), sum(credit_paise) FROM journal_lines;` equal
-- Backup → restore into copy DB → TB matches again
+- Backup → restore into copy DB → TB matches again (**mandatory**; without
+  app_user privilege test + backup restore test, F-01/F-02 are NOT
+  "Fixed (live)")
 
 ## Operations
 - Paid web instance (free sleeps; first request slow). HTTPS is Render
