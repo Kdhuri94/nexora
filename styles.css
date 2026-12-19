@@ -706,3 +706,139 @@ body::after{
   .main{border-radius:0;min-height:0;background:#fff}
   .topbar h1,.view-head h2{background:none;color:#111;-webkit-text-fill-color:#111}
 }
+
+/* ===== Nexora v4.2: exact G.Take two-column dashboard composition ===== */
+/* Backdrop MORE visible: bigger margin, brighter stars, stronger horizon */
+body{
+  padding:40px;
+  background:
+    radial-gradient(1300px 560px at 88% -8%,rgba(79,140,255,.38),transparent 60%),
+    radial-gradient(1100px 380px at 50% 110%,rgba(255,150,70,.42),transparent 65%),
+    radial-gradient(700px 260px at 12% 104%,rgba(255,190,120,.22),transparent 65%),
+    linear-gradient(180deg,#21386e 0%,#14264e 32%,#0b1838 66%,#060d20 100%);
+  background-attachment:fixed;
+}
+body::before{
+  background-image:
+    radial-gradient(2px 2px at 20px 30px,rgba(255,255,255,1),transparent 60%),
+    radial-gradient(1.4px 1.4px at 90px 80px,rgba(190,215,255,.95),transparent 60%),
+    radial-gradient(1.7px 1.7px at 150px 40px,rgba(255,255,255,.95),transparent 60%),
+    radial-gradient(1.2px 1.2px at 60px 140px,rgba(255,255,255,.8),transparent 60%),
+    radial-gradient(2.2px 2.2px at 190px 120px,rgba(210,230,255,1),transparent 60%),
+    radial-gradient(1.3px 1.3px at 120px 190px,rgba(255,255,255,.75),transparent 60%),
+    radial-gradient(1.1px 1.1px at 240px 60px,rgba(255,255,255,.85),transparent 60%),
+    radial-gradient(1.5px 1.5px at 40px 230px,rgba(190,215,255,.8),transparent 60%);
+  background-size:230px 230px,180px 180px,260px 260px,200px 200px,300px 300px,160px 160px,280px 280px,210px 210px;
+  opacity:1;
+}
+body::after{
+  height:270px;
+  background:linear-gradient(180deg,rgba(24,40,78,.62),rgba(8,14,34,.92) 55%,#03061a 88%);
+  clip-path:polygon(0 72%,6% 54%,13% 68%,20% 42%,28% 64%,36% 50%,44% 70%,52% 46%,60% 66%,68% 52%,76% 72%,84% 48%,91% 66%,100% 56%,100% 100%,0 100%);
+}
+.shell{
+  max-width:1480px;border-radius:36px;
+  box-shadow:0 54px 140px rgba(0,0,0,.78),0 0 0 1px rgba(255,255,255,.04),0 0 110px rgba(47,107,255,.22);
+}
+/* Narrower sidebar like reference */
+.sidebar{width:210px;top:40px;height:calc(100vh - 80px);padding:26px 16px;border-radius:36px 0 0 36px}
+.brand{padding:2px 6px 34px;gap:10px}
+.brand-logo{width:38px;height:38px}
+.brand-text strong{font-size:17px}
+.brand-text small{font-size:10px}
+.nav{font-size:13.5px;padding:8px 12px 8px 8px;gap:11px}
+.nav>span{width:32px;height:32px;flex-basis:32px}
+.main{border-radius:0 36px 36px 0;min-height:calc(100vh - 80px);padding:28px 36px 36px}
+/* Two-column dashboard: left 62% / right 34% */
+.dash-layout{display:grid;grid-template-columns:minmax(0,62fr) minmax(0,34fr);gap:26px;align-items:start}
+.dash-left,.dash-right{min-width:0}
+.dash-right{display:flex;flex-direction:column;gap:20px}
+.dash-right .panel{margin-bottom:0}
+.dash-hero{margin-bottom:20px}
+.dash-hero h1{font-size:44px;line-height:1.08;letter-spacing:-1px;margin:0 0 10px}
+.dash-hero .muted{font-size:14px;line-height:1.6;max-width:560px}
+/* Pill filter row like reference To do / Work / New task */
+.dash-pill-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+.dash-pill-row .filter-row{display:flex;gap:10px;flex-wrap:wrap}
+.filter-pill{display:flex;align-items:center;gap:8px;background:rgba(3,7,18,.92);border:1px solid rgba(140,175,255,.22);border-radius:999px;padding:5px 8px 5px 16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 10px 24px rgba(0,0,0,.4)}
+.filter-pill>span{font-size:12px;font-weight:700;color:#9db1d4;white-space:nowrap}
+.filter-pill select{background:transparent;border:none;color:#fff;font-weight:650;font-size:13px;padding:7px 22px 7px 2px;max-width:190px;cursor:pointer}
+.filter-pill select:focus{box-shadow:none;outline:none}
+.filter-pill:focus-within{border-color:rgba(125,180,255,.65);box-shadow:0 0 0 3px rgba(79,140,255,.28)}
+.filter-pill select option{color:#111}
+.dash-pill-row .topbar-actions{margin-left:auto}
+.dash-filter-note{flex-basis:100%;font-size:12px}
+/* Left stacked wide cards, 2 per row */
+.dash-left .cards{grid-template-columns:1fr 1fr;gap:18px;margin-bottom:18px}
+.dash-left .stat-strip{grid-template-columns:1fr 1fr;gap:18px;margin-bottom:18px}
+.metric,.panel,.stat,.module-card,.filter-panel,.note-panel{
+  border-radius:26px;border-color:rgba(150,185,255,.18);
+  background:
+    radial-gradient(520px 170px at 50% 124%,rgba(47,107,255,.72),transparent 72%),
+    linear-gradient(165deg,#16264a,#0d1830 52%,#0a142a);
+}
+.dash-left .metric{padding:24px 26px;min-height:148px;display:flex;flex-direction:column;justify-content:center}
+.dash-left .metric strong{font-size:31px;margin:14px 0 6px}
+.metric-head{font-size:13px;color:#aebfe2}
+.dash-left .stat{padding:20px 24px}
+.dash-left .stat strong{font-size:22px}
+.dash-chart-card{margin-bottom:0}
+.dash-chart-card .chart{height:230px}
+.dash-chart-card .chart-bars{height:185px}
+/* Right rail: bright Today-note GST card */
+.dash-note-card{
+  background:
+    radial-gradient(420px 220px at 85% -10%,rgba(220,238,255,.95),transparent 62%),
+    linear-gradient(168deg,#7db4ff 0%,#2f6bff 34%,#16306e 62%,#0d1830 100%);
+  border-color:rgba(180,210,255,.45);
+  box-shadow:0 26px 58px rgba(10,40,120,.55),inset 0 1px 0 rgba(255,255,255,.35);
+}
+.dash-note-card h2{color:#fff}
+.dash-note-card .muted,.dash-note-card .summary-list dt{color:#d7e6ff}
+.dash-note-card .summary-list>div{border-color:rgba(220,238,255,.22)}
+.dash-note-card .summary-list .total{border-color:rgba(220,238,255,.6)}
+.dash-note-card .tag{background:rgba(4,10,28,.55);border-color:rgba(220,238,255,.4)}
+/* Right rail: My-files style module list */
+.dash-modules .module-grid{grid-template-columns:1fr;gap:10px;margin-bottom:0}
+.dash-modules .module-card{
+  display:grid;grid-template-columns:42px 1fr;column-gap:14px;align-items:center;
+  padding:14px 18px;border-radius:20px;text-align:left;
+}
+.dash-modules .module-card span{grid-row:1/3;width:42px;height:42px;margin:0}
+.dash-modules .module-card strong{font-size:14px}
+.dash-modules .module-card small{margin-top:2px;font-size:12px}
+/* Right rail: Activity mini list */
+.dash-activity th:nth-child(4),.dash-activity td:nth-child(4),
+.dash-activity th:nth-child(5),.dash-activity td:nth-child(5){display:none}
+.dash-activity td{padding:11px 8px}
+.dash-activity .panel-heading{margin-bottom:8px}
+@media(max-width:1180px){
+  body{padding:24px}
+  .sidebar{top:24px;height:calc(100vh - 48px)}
+  .main{min-height:calc(100vh - 48px);padding:24px 26px 30px}
+  .dash-layout{grid-template-columns:minmax(0,58fr) minmax(0,38fr);gap:20px}
+  .dash-hero h1{font-size:36px}
+}
+@media(max-width:1020px){
+  .dash-layout{grid-template-columns:1fr}
+  .dash-right{display:grid;grid-template-columns:1fr 1fr;align-items:start}
+  .dash-activity{grid-column:1/-1}
+}
+@media(max-width:900px){body{padding:16px}.sidebar{top:16px;height:calc(100vh - 32px);width:196px}.main{min-height:calc(100vh - 32px)}}
+@media(max-width:680px){
+  body{padding:0}
+  .sidebar{width:100%;top:0;height:auto;border-radius:0}
+  .main{border-radius:0;min-height:0;padding:20px 16px 26px}
+  .dash-hero h1{font-size:30px}
+  .dash-left .cards,.dash-left .stat-strip{grid-template-columns:1fr}
+  .dash-right{grid-template-columns:1fr}
+  .dash-pill-row .topbar-actions{margin-left:0}
+  .filter-pill select{max-width:150px}
+}
+@media print{
+  body{padding:0}
+  .dash-layout{display:block}
+  .dash-pill-row{display:none!important}
+  .dash-note-card{background:#fff;box-shadow:none}
+  .dash-note-card h2,.dash-note-card .muted,.dash-note-card .summary-list dt{color:#111}
+}
