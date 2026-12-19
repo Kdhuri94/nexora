@@ -1,28 +1,42 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Nexora logo">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#241423"/>
-      <stop offset="0.55" stop-color="#171017"/>
-      <stop offset="1" stop-color="#2e1a2b"/>
+      <stop offset="0" stop-color="#0a0a0a"/>
+      <stop offset="0.55" stop-color="#000000"/>
+      <stop offset="1" stop-color="#111111"/>
     </linearGradient>
-    <linearGradient id="mark" x1="0" y1="1" x2="1" y2="0">
+    <linearGradient id="face" x1="0" y1="1" x2="1" y2="0">
       <stop offset="0" stop-color="#b565a7"/>
-      <stop offset="0.55" stop-color="#d9a7c7"/>
-      <stop offset="1" stop-color="#f6e3ef"/>
+      <stop offset="0.5" stop-color="#d9a7c7"/>
+      <stop offset="1" stop-color="#fbeef6"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.8" cy="0.15" r="0.8">
-      <stop offset="0" stop-color="#d9a7c7" stop-opacity="0.45"/>
-      <stop offset="1" stop-color="#d9a7c7" stop-opacity="0"/>
-    </radialGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5c2a52"/>
+      <stop offset="1" stop-color="#2e1229"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#b565a7" flood-opacity="0.45"/>
+    </filter>
+    <g id="nmark">
+      <path d="M148 384V142" fill="none" stroke-width="56" stroke-linecap="round"/>
+      <path d="M356 384V142" fill="none" stroke-width="56" stroke-linecap="round"/>
+      <path d="M156 162l192 202" fill="none" stroke-width="48" stroke-linecap="round"/>
+      <path d="M306 142h54v54" fill="none" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
   </defs>
   <rect x="8" y="8" width="496" height="496" rx="128" fill="url(#bg)"/>
-  <rect x="8" y="8" width="496" height="496" rx="128" fill="url(#glow)"/>
-  <rect x="10" y="10" width="492" height="492" rx="126" fill="none" stroke="#d9a7c7" stroke-opacity="0.55" stroke-width="4"/>
-  <!-- Geometric N: two pillars joined by a rising flow diagonal -->
-  <path d="M148 392V150" fill="none" stroke="url(#mark)" stroke-width="54" stroke-linecap="round"/>
-  <path d="M364 392V150" fill="none" stroke="url(#mark)" stroke-width="54" stroke-linecap="round"/>
-  <path d="M156 168l200 204" fill="none" stroke="#f6e3ef" stroke-width="46" stroke-linecap="round"/>
-  <!-- Flow arrowhead at the top of the right pillar -->
-  <path d="M316 150h52v52" fill="none" stroke="#e8c8dd" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="148" cy="392" r="16" fill="#d9a7c7"/>
+  <rect x="10" y="10" width="492" height="492" rx="126" fill="none" stroke="#d9a7c7" stroke-opacity="0.35" stroke-width="3"/>
+  <!-- 3D extrusion: layered offset copies in deep mauve -->
+  <g filter="url(#shadow)">
+    <use href="#nmark" transform="translate(26 26)" stroke="#1d0a1a"/>
+    <use href="#nmark" transform="translate(20 20)" stroke="url(#side)"/>
+    <use href="#nmark" transform="translate(14 14)" stroke="#7a3d6e"/>
+    <use href="#nmark" transform="translate(8 8)" stroke="#9c548f"/>
+    <!-- Top face -->
+    <use href="#nmark" stroke="url(#face)"/>
+    <!-- Gloss highlight -->
+    <use href="#nmark" transform="translate(-7 -9)" stroke="#ffffff" stroke-opacity="0.28"/>
+  </g>
+  <circle cx="148" cy="384" r="16" fill="#f6e3ef"/>
+  <circle cx="142" cy="378" r="6" fill="#ffffff" fill-opacity="0.85"/>
 </svg>

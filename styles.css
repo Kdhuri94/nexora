@@ -408,3 +408,36 @@ dialog::backdrop{background:rgba(12,6,11,.72);backdrop-filter:blur(5px)}
   td,th,.amount,.summary-list dt,.summary-list dd,.report-title{color:#111}
   .tag{background:#eee;color:#111}
 }
+
+/* Nexora: pure black background, reference plum/mauve data surfaces */
+html,body{background:#000;color:#fdf7fb}
+body{background:#000}
+.main{background:#000}
+.sidebar{background:#000;border-right:1px solid rgba(217,167,199,.16);backdrop-filter:none}
+.nav{background:transparent;color:#dcc3d4}
+.nav:hover{background:rgba(232,200,221,.10);color:#fff}
+.nav.active{background:linear-gradient(90deg,#e8c8dd,#d9a7c7);color:#2b1226}
+.sidebar-note{background:linear-gradient(150deg,rgba(217,167,199,.16),rgba(46,26,44,.85));border:1px solid rgba(217,167,199,.28)}
+::-webkit-scrollbar-thumb{background:#4a3046;border:2px solid #000}
+/* Data surfaces: plum/mauve glass like the reference image */
+.metric,.panel,.stat,.module-card,.filter-panel,.note-panel{
+  background:linear-gradient(150deg,rgba(217,167,199,.20),rgba(62,36,58,.72) 42%,rgba(36,20,35,.94));
+  border:1px solid rgba(217,167,199,.30);border-radius:26px;
+  box-shadow:0 22px 48px rgba(0,0,0,.72),inset 0 1px 0 rgba(255,255,255,.10),inset 0 -18px 34px rgba(0,0,0,.28)}
+.module-card:hover{background:linear-gradient(150deg,rgba(232,200,221,.30),rgba(92,52,84,.78) 48%,rgba(46,26,44,.96));border-color:rgba(217,167,199,.55)}
+.chart{background:linear-gradient(180deg,rgba(217,167,199,.10),rgba(0,0,0,.22));border-color:rgba(217,167,199,.20)}
+dialog{background:linear-gradient(160deg,#33202f,#1d111c 58%,#140a13);border:1px solid rgba(217,167,199,.36);box-shadow:0 38px 96px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.08)}
+dialog::backdrop{background:rgba(0,0,0,.78)}
+.actions input[type=search],.actions select,.filter-row select,
+dialog label input,dialog select,
+.master-field input,.master-field select,.master-field textarea,.calc,.check-box{
+  background:rgba(10,5,10,.78);border:1px solid rgba(217,167,199,.30)}
+.toast{background:linear-gradient(120deg,#3d2238,#241423);border:1px solid rgba(217,167,199,.5)}
+.brand-logo{box-shadow:0 14px 34px rgba(181,101,167,.5),0 4px 10px rgba(0,0,0,.8)}
+@media(max-width:680px){.sidebar{background:#000;box-shadow:0 14px 34px rgba(0,0,0,.85)}}
+@media print{
+  html,body,.main{background:#fff;color:#111}
+  .metric,.panel,.stat,.module-card,.filter-panel,.note-panel{background:#fff;border-color:#ddd;box-shadow:none}
+  td,th,.amount,.summary-list dt,.summary-list dd,.report-title{color:#111}
+  .tag{background:#eee;color:#111}
+}
