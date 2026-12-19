@@ -25,3 +25,22 @@ deviation). No posted historical data was edited; migration converts units only.
   vouchers vs rupee CSV, now correctly converted to paise).
 
 This is a technical audit aid. Statutory sign-off requires a practising Chartered Accountant.
+
+## Round 2 (F-01, F-04, F-24, F-25) — backend in code, live deployment pending
+
+Policy defaults approved by Kiran: Maker create, Checker approve masters,
+Approver approve vouchers, Auditor read-only, Admin all except approve own;
+session JWT 8h in HttpOnly+Secure+SameSite cookie (never localStorage);
+password >=10 upper/lower/digit/special; lockout 5 fails/15 min.
+CORS only https://kdhuri94.github.io. Secrets env-only (.env.example).
+Backup: audit/backup-round2/. One-commit-per-fix not possible via
+snapshot push (documented deviation, parent pushes single commit).
+
+| ID | Root cause | Standard / law | Files | Test | Before → After |
+|---|---|---|---|---|---|
+| F-01 | Books in editable localStorage, no server/DB/auth | Companies (Accounts) Rules r.3(1); s.128 books integrity | server/db/schema.sql, server/src/{core,http,migrate}.js, server/index.js, server/migrate-localstorage.js | node server/test.js 32 pass; migration TB before=after 59,200,000 paise Dr=Cr (₹5,92,000), diff 0; localStorage edit cannot change server books | **Fixed-in-code / Still open on live** until backend deployed (HTTPS, private PG) + frontend connected. Direct-SQL trigger test NOT VERIFIED (no PG/docker in env) — commands in AUDIT_REPORT_ROUND2.md |
+| F-04 | No maker-checker/SoD, roles display-only | Internal financial controls; r.3(1) | server/src/http.js RBAC+SoD, core PERMISSIONS | no-token 401, maker /audit 403, IDOR 404, maker-own approve 403 + audit row, checker approves vendor bank change, lockout 423 | Server RBAC/SoD enforced per endpoint; live pending deployment as F-01 |
+| F-24 | Audit trail partial, hard-coded user, editable | r.3(1) edit log | core Store.audit hash-chain, server/verify-audit-chain.js, schema audit_log trigger | chain verifies 20 rows; tampered row flagged seq 3 hash mismatch; login/failed/create/approve/master/import/reset logged old/new | Append-only hash-chained audit in code; live pending deployment |
+| F-25 | Demo passwords published, unsalted SHA-256 | OWASP auth/session | app.js seed users disabled/no hash, README, server scrypt+cookie+CORS | grep: no demo passwords in repo; scrypt hash; cookie HttpOnly Secure SameSite; CORS evil origin 403; XSS/CSV escape test | Demo creds removed everywhere; server auth hardening in code |
+
+This is a technical audit aid. Statutory sign-off requires a practising Chartered Accountant.

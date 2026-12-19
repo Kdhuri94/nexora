@@ -1,0 +1,175 @@
+"use strict";
+/* Nexora API (node:http, no deps). Every route except /health and
+   /auth/login requires a Bearer JWT; permission checked per endpoint;
+   company access checked per request (IDOR guard). */
+const http = require("node:http");
+const { HttpError, POLICY, PERMISSIONS, uid, validatePassword, hashPassword,
+  verifyPassword, signJwt, verifyJwt, postJournal, reverseVoucher, reports,
+  verifyAuditChain } = require("./core");
+const { migrateExport } = require("./migrate");
+
+function createUser(store, actor, { email, name, password, role, companyIds = [] }) {
+  validatePassword(password);
+  if (store.users.some((u) => u.email === email)) throw new HttpError(409, "Email already exists");
+  const user = { id: uid(), email, name, passwordHash: hashPassword(password),
+    role, companyIds, failedLogins: 0, lockedUntil: null, active: true };
+  store.users.push(user);
+  store.audit(actor, "user.create", "user", user.id, null, { email, role });
+  return user;
+}
+const ALLOWED_ORIGIN = process.env.CORS_ORIGIN || "https://kdhuri94.github.io";
+function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
+  if (!secret) throw new Error("JWT_SECRET env var is required (never hard-code secrets)");
+  let corsHeaders = {};
+  const send = (res, status, body, extra = {}) => { res.writeHead(status,
+    { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff",
+      ...corsHeaders, ...extra });
+    res.end(JSON.stringify(body)); };
+  const readBody = (req) => new Promise((resolve, reject) => {
+    let data = ""; req.on("data", (c) => { data += c;
+      if (data.length > 5_000_000) reject(new HttpError(413, "Body too large")); });
+    req.on("end", () => { try { resolve(data ? JSON.parse(data) : {}); }
+      catch { reject(new HttpError(400, "Invalid JSON")); } }); });
+  function auth(req, permission) {
+    const cookie = (req.headers.cookie || "").match(/(?:^|;\s*)nexora_session=([^;]+)/);
+    const token = cookie ? decodeURIComponent(cookie[1])
+      : (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    if (!token) throw new HttpError(401, "Authentication required");
+    const payload = verifyJwt(token, secret);
+    const user = store.users.find((u) => u.id === payload.sub && u.active);
+    if (!user) throw new HttpError(401, "User not found or inactive");
+    if (permission && !(PERMISSIONS[permission] || []).includes(user.role))
+      throw new HttpError(403, `Role ${user.role} cannot ${permission}`);
+    return user;
+  }
+  const companyAccess = (user, companyId) => {
+    if (user.role !== "Admin" && !user.companyIds.includes(companyId))
+      throw new HttpError(404, "Not found");        // IDOR: do not leak existence
+  };
+  return http.createServer(async (req, res) => {
+    try {
+      const origin = req.headers.origin;
+      corsHeaders = {};
+      if (origin) {
+        if (origin !== ALLOWED_ORIGIN) throw new HttpError(403, "CORS: origin not allowed");
+        corsHeaders = { "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+          "Access-Control-Allow-Credentials": "true", "Vary": "Origin",
+          "Access-Control-Allow-Headers": "Content-Type",
+          "Access-Control-Allow-Methods": "GET,POST,OPTIONS" };
+      }
+      if (req.method === "OPTIONS") { res.writeHead(204, corsHeaders); return res.end(); }
+      const url = new URL(req.url, "http://x"), path = url.pathname;
+      const body = req.method === "POST" ? await readBody(req) : {};
+      if (path === "/health") return send(res, 200, { ok: true, service: "nexora-server" });
+      if (path === "/auth/login" && req.method === "POST") {
+        const user = store.users.find((u) => u.email === body.email && u.active);
+        if (user && user.lockedUntil && Date.parse(user.lockedUntil) > Date.now()) {
+          store.audit(user, "auth.login.locked", "user", user.id, null, null);
+          throw new HttpError(423, "Account locked; try again later"); }
+        if (!user || !verifyPassword(body.password || "", user.passwordHash)) {
+          if (user) { user.failedLogins += 1;
+            if (user.failedLogins >= POLICY.lockoutFails)
+              user.lockedUntil = new Date(Date.now() + POLICY.lockoutMinutes * 60000).toISOString();
+            store.audit(user, "auth.login.failed", "user", user.id, null,
+              { failedLogins: user.failedLogins }); }
+          throw new HttpError(401, "Invalid email or password"); }
+        user.failedLogins = 0; user.lockedUntil = null;
+        store.audit(user, "auth.login", "user", user.id, null, null);
+        const token = signJwt({ sub: user.id, role: user.role }, secret);
+        // Session ONLY in HttpOnly+Secure+SameSite cookie, never localStorage.
+        return send(res, 200, { user: { id: user.id, email: user.email, role: user.role } },
+          { "Set-Cookie": `nexora_session=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${POLICY.sessionHours * 3600}` });
+      }
+      if (path === "/vouchers" && req.method === "POST") {
+        const user = auth(req, "voucher:create"); companyAccess(user, body.companyId);
+        const v = postJournal(store, user, { ...body, status: "Draft", source: "manual" });
+        return send(res, 201, { voucher: v });
+      }
+      const approve = path.match(/^\/vouchers\/([^/]+)\/approve$/);
+      if (approve && req.method === "POST") {
+        const user = auth(req, "voucher:approve");
+        const v = store.vouchers.find((x) => x.id === approve[1]);
+        if (!v) throw new HttpError(404, "Not found");
+        companyAccess(user, v.companyId);
+        if (v.createdBy === user.id)
+          throw new HttpError(403, "Segregation of duties: creator cannot approve own voucher");
+        if (v.status !== "Draft") throw new HttpError(409, "Voucher is not Draft");
+        v.status = "Posted"; v.approvedBy = user.id;
+        store.audit(user, "voucher.approve", "voucher", v.id, { status: "Draft" }, { status: "Posted" });
+        return send(res, 200, { voucher: v });
+      }
+      const reverse = path.match(/^\/vouchers\/([^/]+)\/reverse$/);
+      if (reverse && req.method === "POST") {
+        const user = auth(req, "voucher:reverse");
+        const v = store.vouchers.find((x) => x.id === reverse[1]);
+        if (!v) throw new HttpError(404, "Not found");
+        companyAccess(user, v.companyId);
+        return send(res, 201, { reversal: reverseVoucher(store, user, v.id, body.date) });
+      }
+      const getVoucher = path.match(/^\/vouchers\/([^/]+)$/);
+      if (getVoucher && req.method === "GET") {
+        const user = auth(req, "voucher:read");
+        const v = store.vouchers.find((x) => x.id === getVoucher[1]);
+        if (!v) throw new HttpError(404, "Not found");
+        companyAccess(user, v.companyId);
+        return send(res, 200, { voucher: v,
+          lines: store.journalLines.filter((l) => l.voucherId === v.id) });
+      }
+      if (path === "/reports/trial-balance" && req.method === "GET") {
+        const user = auth(req, "report:read");
+        const companyId = url.searchParams.get("companyId");
+        companyAccess(user, companyId);
+        return send(res, 200, reports(store, companyId));
+      }
+      if (path === "/masters/change-request" && req.method === "POST") {
+        const user = auth(req, "master:request"); companyAccess(user, body.companyId);
+        if (!["vendor", "bank"].includes(body.entity)) throw new HttpError(400, "entity must be vendor|bank");
+        const cr = { id: uid(), companyId: body.companyId, entity: body.entity,
+          entityId: String(body.entityId), changes: body.changes || {},
+          status: "Pending", requestedBy: user.id, decidedBy: null };
+        store.changeRequests.push(cr);
+        store.audit(user, "master.change.request", body.entity, cr.entityId, null, cr.changes);
+        return send(res, 201, { changeRequest: cr });
+      }
+      const crApprove = path.match(/^\/masters\/change-request\/([^/]+)\/approve$/);
+      if (crApprove && req.method === "POST") {
+        const user = auth(req, "master:approve");
+        const cr = store.changeRequests.find((x) => x.id === crApprove[1]);
+        if (!cr) throw new HttpError(404, "Not found");
+        companyAccess(user, cr.companyId);
+        if (cr.requestedBy === user.id)
+          throw new HttpError(403, "Maker-checker: requester cannot approve own master change");
+        if (cr.status !== "Pending") throw new HttpError(409, "Change request already decided");
+        let master = store.masters.find((m) => m.companyId === cr.companyId
+          && m.entity === cr.entity && m.entityId === cr.entityId);
+        const old = master ? { ...master.data } : null;
+        if (!master) { master = { companyId: cr.companyId, entity: cr.entity,
+          entityId: cr.entityId, data: {} }; store.masters.push(master); }
+        Object.assign(master.data, cr.changes);
+        cr.status = "Approved"; cr.decidedBy = user.id;
+        store.audit(user, "master.change.approve", cr.entity, cr.entityId, old, master.data);
+        return send(res, 200, { changeRequest: cr, master });
+      }
+      if (path === "/audit" && req.method === "GET") {
+        auth(req, "audit:read");
+        return send(res, 200, { rows: store.auditLog, chain: verifyAuditChain(store.auditLog) });
+      }
+      if (path === "/import" && req.method === "POST") {
+        const user = auth(req, "import");
+        const result = migrateExport(store, user, body.state || body);
+        return send(res, 200, { diff: result.diff, before: result.before, after: result.after });
+      }
+      if (path === "/admin/reset" && req.method === "POST") {
+        const user = auth(req, "admin:reset");
+        if (body.confirm !== "RESET") throw new HttpError(400, 'Send {"confirm":"RESET"}');
+        store.vouchers = []; store.journalLines = []; store.changeRequests = [];
+        store.audit(user, "admin.reset", "books", null, null, { kept: "users+audit" });
+        return send(res, 200, { ok: true });
+      }
+      throw new HttpError(404, "Route not found");
+    } catch (e) {
+      send(res, e.status || 500, { error: e.message, errors: e.errors || undefined });
+    }
+  });
+}
+module.exports = { createApp, createUser };

@@ -105,18 +105,39 @@ Nexora is a front-end, local-first project. Data is stored only in the current b
 
 Released under the [MIT License](LICENSE).
 
-## Sample logins (demo data only)
+## Sample users (no demo credentials)
 
-Loading sample data creates three demo users (passwords are stored only as SHA-256 hashes):
+Sample data creates disabled placeholder users only — there are **no demo
+passwords** in code or docs (audit F-25). Real login is server-side.
 
-| Login | Password | Permission |
-| --- | --- | --- |
-| `admin` | `Admin@123` | Admin |
-| `hod` | `Hod@12345` | HOD |
-| `view` | `View@1234` | View |
+## Server backend (audit Round 2: F-01, F-04, F-24, F-25)
 
-Sample data also includes two companies (Strategic Real Estate Ltd, Nexora Demo LLP) and three projects (Evio Project, Skyline Heights, ERP Implementation), with sample vouchers spread across them so company/project report filters show different totals.
+`server/` contains a Node API (no required deps; `pg` optional) +
+PostgreSQL schema (`server/db/schema.sql`: integer-paise `bigint`, FK,
+CHECK not-both/not-zero, UNIQUE company+series+number+FY, triggers making
+journal lines / posted vouchers / audit log immutable even by direct SQL).
+Server posting engine validates paise, Dr=Cr, period lock, active ledger
+and control-ledger block in one transaction; auth is scrypt + JWT in an
+**HttpOnly + Secure + SameSite cookie** (never localStorage), RBAC
+Maker/Checker/Approver/Auditor/Admin with segregation of duties,
+maker-checker on vendor/bank master changes, login lockout, and an
+append-only hash-chained audit trail (`server/verify-audit-chain.js`).
+CORS allows only `https://kdhuri94.github.io`.
 
+Deployment checklist (F-01 counts Fixed on live only after this):
+1. Create PostgreSQL (private networking, **not public**), apply
+   `psql "$DATABASE_URL" -f server/db/schema.sql`.
+2. Deploy `server/` to an HTTPS host (Render/Railway/Fly); set env vars
+   from `server/.env.example` (`JWT_SECRET`, `DATABASE_URL`,
+   `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ORIGIN`) — secrets in env only.
+3. `npm i pg`, wire the PG adapter, migrate books:
+   `node server/migrate-localstorage.js export.json` (TB/BS/P&L diff = 0).
+4. Point the frontend at the API URL and verify login/voucher/approve
+   live; only then is F-01 Fixed on the live site. Until then the GitHub
+   Pages site remains a localStorage demo — **F-01 Fixed-in-code /
+   Still open on live**.
+
+Run tests: `node server/test.js`.
 
 ## Audit Round 1 remediation (v6.1)
 

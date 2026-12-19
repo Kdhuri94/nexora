@@ -1,5 +1,5 @@
 "use strict";
-/* Nexora v6.1 (formerly LedgerFlow) — static, local-first ERP finance dashboard.
+/* Nexora v6.2 (formerly LedgerFlow) — static, local-first ERP finance dashboard.
    v3 adds Company Master, Project Master and User Management;
    vouchers carry companyId/projectId and reports filter by them.
    Accounting model: every voucher expands into balanced debit/credit
@@ -161,11 +161,8 @@ function defaultLedgers() {
 const MODULES = ["Dashboard", "Companies", "Projects", "Vouchers", "Purchase", "Finance", "Ledgers", "Reports", "Users", "Backup & Data"];
 const PERMISSIONS = ["Admin", "HOD", "Approval", "Draft", "View"];
 const COMPANY_STATUSES = ["Ltd Company", "Private Limited", "LLP", "Partnership", "Proprietorship", "Trust", "Society", "Other"];
-const DEMO_HASHES = {
-  admin: "e86f78a8a3caf0b60d8e74e5942aa6d86dc150cd3c03338aef25b7d2d7e3acc7",
-  hod: "929b6c4715e939bd909aff4810b058e149c62f71155af7ef48e342194d8d4994",
-  view: "59a915a50c0e7b25fcdb576c29846c263ef116b095fa75635fcd7dbcd611250e"
-};
+/* F-25: no demo credentials. Sample users are disabled placeholders;
+   real login is server-side (server/) with scrypt + HttpOnly cookie. */
 
 function companyCodeOf(name) {
   const words = String(name || "").replace(/[^A-Za-z ]/g, " ").split(/\s+/).filter(Boolean);
@@ -201,13 +198,13 @@ function seedUsers(companies, projects) {
   const base = { telephoneExtension: "", hideForms: [], accessAccountGroups: [], accessLedgers: [],
     active: "Yes", dashboardBiCharts: "Yes", frontPage: "Dashboard", maximumPendingTasks: 0 };
   return [
-    { ...base, id: "user-admin", login: "admin", name: "Admin User", passwordHash: DEMO_HASHES.admin, hashAlgo: "SHA-256",
+    { ...base, id: "user-admin", login: "admin", name: "Admin User", passwordHash: "", hashAlgo: "none (server auth)", active: "No",
       mobile: "9000000001", email: "admin@example.com", permission: "Admin",
       accessCompanies: allCompanies, accessProjects: allProjects },
-    { ...base, id: "user-hod", login: "hod", name: "HOD User", passwordHash: DEMO_HASHES.hod, hashAlgo: "SHA-256",
+    { ...base, id: "user-hod", login: "hod", name: "HOD User", passwordHash: "", hashAlgo: "none (server auth)", active: "No",
       mobile: "9000000002", email: "hod@example.com", permission: "HOD",
       accessCompanies: allCompanies.slice(0, 1), accessProjects: allProjects.slice(0, 2), frontPage: "Reports" },
-    { ...base, id: "user-view", login: "view", name: "View User", passwordHash: DEMO_HASHES.view, hashAlgo: "SHA-256",
+    { ...base, id: "user-view", login: "view", name: "View User", passwordHash: "", hashAlgo: "none (server auth)", active: "No",
       mobile: "9000000003", email: "view@example.com", permission: "View", hideForms: ["Users", "Backup & Data"],
       accessCompanies: allCompanies.slice(0, 1), accessProjects: allProjects.slice(0, 1),
       dashboardBiCharts: "No", frontPage: "Dashboard" }
