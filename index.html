@@ -9,7 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=4">
   <link rel="shortcut icon" href="assets/favicon.svg?v=4">
   <link rel="apple-touch-icon" href="assets/favicon.svg?v=4">
-  <link rel="stylesheet" href="styles.css?v=4.3">
+  <link rel="stylesheet" href="styles.css?v=5.0">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -22,6 +22,7 @@
       <a class="nav" href="#companies" data-view="companies"><span aria-hidden="true">▣</span> Companies</a>
       <a class="nav" href="#projects" data-view="projects"><span aria-hidden="true">⌂</span> Projects</a>
       <a class="nav" href="#vouchers" data-view="vouchers"><span aria-hidden="true">⇄</span> Vouchers</a>
+      <a class="nav" href="#purchase" data-view="purchase"><span aria-hidden="true">🛒</span> Purchase</a>
       <a class="nav" href="#ledgers" data-view="ledgers"><span aria-hidden="true">☰</span> Ledgers</a>
       <a class="nav" href="#reports" data-view="reports"><span aria-hidden="true">▤</span> Reports</a>
       <a class="nav" href="#users" data-view="users"><span aria-hidden="true">♟</span> Users</a>
@@ -115,12 +116,13 @@
         </article>
 
         <section class="panel dash-modules" aria-label="Software modules">
-          <div class="panel-heading"><div><h2>My modules</h2><p class="muted">Masters, vouchers, reports &amp; backup</p></div><span class="tag">7 modules</span></div>
+          <div class="panel-heading"><div><h2>My modules</h2><p class="muted">Masters, vouchers, reports &amp; backup</p></div><span class="tag">8 modules</span></div>
           <div class="module-grid">
             <a class="module-card" href="#companies"><span aria-hidden="true">▣</span><strong>Company Master</strong><small>Companies, tax &amp; registration details</small></a>
             <a class="module-card" href="#projects"><span aria-hidden="true">⌂</span><strong>Project Master</strong><small>Projects under each company</small></a>
             <a class="module-card" href="#users"><span aria-hidden="true">♟</span><strong>User Management</strong><small>Create users, roles &amp; access</small></a>
             <a class="module-card" href="#vouchers"><span aria-hidden="true">⇄</span><strong>Vouchers</strong><small>Receipt, payment, journal &amp; contra entries</small></a>
+            <a class="module-card" href="#purchase"><span aria-hidden="true">🛒</span><strong>Purchase (P2P)</strong><small>Vendors, PO, GRN, invoices, payments</small></a>
             <a class="module-card" href="#ledgers"><span aria-hidden="true">☰</span><strong>Ledgers</strong><small>Ledger master, groups &amp; balances</small></a>
             <a class="module-card" href="#reports"><span aria-hidden="true">▤</span><strong>Reports</strong><small>Trial balance &amp; profit &amp; loss</small></a>
             <a class="module-card" href="#data"><span aria-hidden="true">⤓</span><strong>Backup &amp; Data</strong><small>JSON backup, restore &amp; sample data</small></a>
@@ -195,6 +197,12 @@
       <p class="muted small-note">Front-end demo note: user access here is stored configuration in this browser only. It is not server security and there is no login gate, so nobody can be locked out. Passwords are never stored or shown in plain text — only a hash is kept.</p>
     </section></section>
 
+    <section class="view" id="purchase" data-view-panel="purchase" hidden>
+    <div class="view-head"><p class="eyebrow">PURCHASE / PROCURE-TO-PAY</p><h2>Purchase module</h2><p class="muted">Vendor → PR → PO → GRN → Invoice (3-way match) → Payment. Every posting flows into Trial Balance, P&amp;L and Balance Sheet.</p></div>
+    <div class="p2p-tabs" id="purchaseTabs" role="tablist" aria-label="Purchase sections"></div>
+    <section class="panel" id="purchaseBody"></section>
+    </section>
+
     <section class="view" id="ledgers" data-view-panel="ledgers" hidden>
     <div class="view-head"><p class="eyebrow">LEDGERS</p><h2>Ledger master</h2><p class="muted">Create ledgers, assign groups and check live balances.</p></div>
     <section class="panel">
@@ -256,6 +264,16 @@
           <div><dt>TDS payable (deducted by you)</dt><dd id="repTdsPayable">₹0</dd></div>
           <div><dt>TDS receivable (deducted from you)</dt><dd id="repTdsReceivable">₹0</dd></div>
         </dl>
+      </article>
+      <article class="panel">
+        <div class="panel-heading"><div><h3>Balance sheet</h3><p class="muted">Assets vs liabilities + retained earnings (P&amp;L)</p></div></div>
+        <div class="grid-2">
+          <div><h4 class="report-sub">Assets</h4><dl class="summary-list" id="bsAssets"></dl>
+          <dl class="summary-list"><div class="total"><dt>Total assets</dt><dd id="bsTotalAssets">₹0</dd></div></dl></div>
+          <div><h4 class="report-sub">Liabilities &amp; equity</h4><dl class="summary-list" id="bsLiabilities"></dl>
+          <dl class="summary-list"><div class="total"><dt>Total liabilities + retained</dt><dd id="bsTotalLiab">₹0</dd></div></dl></div>
+        </div>
+        <p class="balance-note" id="bsNote" aria-live="polite"></p>
       </article>
     </section>
 
@@ -356,7 +374,16 @@
     </form>
   </dialog>
 
+  <dialog id="p2pDialog" class="wide-dialog" aria-labelledby="p2pDialogTitle">
+    <form id="p2pForm" method="dialog" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">PURCHASE / P2P</p><h2 id="p2pDialogTitle">New</h2></div><button type="button" class="close" id="closeP2PDialog" aria-label="Close">×</button></div>
+      <div id="p2pFields" class="master-fields"></div>
+      <p class="form-error" id="p2pError" role="alert"></p>
+      <button class="primary full" type="submit" id="p2pSubmit">Save</button>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=4.3"></script>
+  <script src="app.js?v=5.0"></script>
 </body>
 </html>

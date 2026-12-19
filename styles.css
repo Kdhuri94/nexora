@@ -887,3 +887,15 @@ dialog::backdrop{background:rgba(0,0,0,.78);backdrop-filter:blur(6px)}
   .metric strong,.stat strong,.panel h2,.module-card strong,tbody td{color:#111}
   thead th{background:#eee!important;color:#111!important}
 }
+
+/* Purchase (P2P) */
+.p2p-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.p2p-tab{padding:9px 16px;border-radius:999px;border:1px solid rgba(120,170,255,.28);background:#05070d;color:#b9cdf5;cursor:pointer;font:inherit;font-weight:600}
+.p2p-tab:hover{border-color:rgba(120,170,255,.6);color:#fff}
+.p2p-tab.active{background:linear-gradient(135deg,#2f6bff,#123a8f);color:#fff;box-shadow:0 0 18px rgba(47,107,255,.55)}
+.p2p-lines{grid-column:1/-1}
+.p2p-line-rows{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.p2p-line-row{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:center}
+.p2p-line-row select,.p2p-line-row input{width:100%}
+.p2p-lock{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:18px 0 6px;color:#b9cdf5}
+@media(max-width:640px){.p2p-line-row{grid-template-columns:1fr 1fr auto}}
