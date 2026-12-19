@@ -1149,3 +1149,6 @@ button.secondary,.secondary{background:#0d1b28;border:1px solid #21405a;border-r
 .main{height:100vh;overflow-y:auto}
 .p2p-tabs .tab{padding:10px 16px;border:1px solid #21405a;border-radius:10px;color:#e6f4ff;text-decoration:none;display:inline-block;margin:4px}
 .p2p-tabs .tab.active{border-color:#34d399;color:#34d399}
+#rightRail{position:fixed;right:16px;top:90px;width:260px;display:flex;flex-direction:column;gap:16px;z-index:50}
+.rail-card{background:linear-gradient(160deg,#0d2b22,#0a1626);border:1px solid #1f4d3a;border-radius:18px;padding:18px}
+@media(max-width:1200px){#rightRail{display:none}}
