@@ -1098,3 +1098,9 @@ footer{color:var(--text-3)}
 @media(max-width:1100px){.d3-grid{grid-template-columns:repeat(2,1fr)}.d3-grid-3{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:680px){.d3-grid,.d3-grid-3{grid-template-columns:1fr}.d3-trend-label{font-size:9px}}
 @media print{.d3-toolbar{display:none!important}}
+#ai .panel{border-radius:14px;padding:22px}
+#aiQuestion{flex:1;min-width:260px;padding:12px 16px;border-radius:999px;font-size:15px}
+#aiAsk,#aiTrend,#aiCashflow{border-radius:999px;padding:10px 18px}
+#aiAnswer h3{margin:18px 0 8px}
+#aiAnswer p{font-variant-numeric:tabular-nums;line-height:1.7}
+#aiAnswer ul{line-height:1.9}
