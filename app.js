@@ -1360,6 +1360,9 @@ function showView(name) {
   document.querySelectorAll("[data-view-panel]").forEach((panel) => {
     panel.hidden = panel.dataset.viewPanel !== view;
   });
+  const crumb = $("#crumbView");
+  if (crumb) crumb.textContent = { dashboard: "Dashboard", companies: "Companies", projects: "Projects",
+    vouchers: "Vouchers", ledgers: "Ledgers", reports: "Reports", users: "Users", data: "Backup & Data" }[view] || "Dashboard";
   document.querySelectorAll(".nav[data-view]").forEach((link) => {
     const active = link.dataset.view === view;
     link.classList.toggle("active", active);
@@ -1571,6 +1574,13 @@ function init() {
     }).catch(() => toast("Could not read that backup file."));
   });
 
+  const crumbDate = $("#crumbDate");
+  if (crumbDate) crumbDate.textContent = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  $("#topSearchBtn")?.addEventListener("click", () => {
+    window.location.hash = "#vouchers";
+    setTimeout(() => $("#searchInput")?.focus(), 60);
+  });
+  $("#topBellBtn")?.addEventListener("click", () => toast("No new notifications."));
   window.addEventListener("hashchange", viewFromHash);
   viewFromHash();
 

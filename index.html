@@ -9,10 +9,11 @@
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=4">
   <link rel="shortcut icon" href="assets/favicon.svg?v=4">
   <link rel="apple-touch-icon" href="assets/favicon.svg?v=4">
-  <link rel="stylesheet" href="styles.css?v=4.0">
+  <link rel="stylesheet" href="styles.css?v=4.1">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
+  <div class="shell">
   <aside class="sidebar">
     <div class="brand"><img class="brand-logo" src="assets/logo.svg?v=4" alt="" width="42" height="42"><span class="brand-text"><strong>NEXORA</strong><small>ERP Finance Dashboard</small></span></div>
     <p class="nav-label">WORKSPACE</p>
@@ -26,6 +27,10 @@
       <a class="nav" href="#users" data-view="users"><span aria-hidden="true">♟</span> Users</a>
       <a class="nav" href="#data" data-view="data"><span aria-hidden="true">⤓</span> Backup &amp; Data</a>
     </nav>
+    <div class="sidebar-links">
+      <a class="nav" href="#data"><span aria-hidden="true">⚙</span> Settings</a>
+      <a class="nav" href="#data"><span aria-hidden="true">⤓</span> Backup</a>
+    </div>
     <div class="sidebar-note">
       <strong>Local-first</strong>
       <small>Your data stays in this browser. Export a JSON backup regularly.</small>
@@ -34,6 +39,22 @@
   </aside>
 
   <main class="main" id="main">
+    <header class="app-topbar">
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="#dashboard">⌂ Home</a><span aria-hidden="true">/</span>
+        <span id="crumbView" aria-current="page">Dashboard</span><span aria-hidden="true">/</span>
+        <span class="crumb-date">▦ <span id="crumbDate"></span></span>
+      </nav>
+      <div class="app-topbar-right">
+        <a class="member-pill" href="#users" aria-label="Add user">
+          <span class="avatar-stack" aria-hidden="true"><span class="mini-avatar a1">K</span><span class="mini-avatar a2">A</span><span class="mini-avatar plus">＋</span></span>
+          <span>Add user</span>
+        </a>
+        <button class="circle-btn" id="topSearchBtn" type="button" aria-label="Search vouchers">⌕</button>
+        <button class="circle-btn bell" id="topBellBtn" type="button" aria-label="Notifications">♩<span class="bell-dot" aria-hidden="true"></span></button>
+        <div class="avatar top-avatar" aria-hidden="true">KD</div>
+      </div>
+    </header>
     <section class="view" id="dashboard" data-view-panel="dashboard">
     <header class="topbar">
       <div>
@@ -248,6 +269,7 @@
     </section>
     <footer>NEXORA · ERP Finance Dashboard <span>Data is stored locally in this browser. Not a substitute for statutory accounting advice.</span></footer>
   </main>
+  </div>
 
   <dialog id="voucherDialog" aria-labelledby="voucherDialogTitle">
     <form id="voucherForm" method="dialog">
@@ -327,6 +349,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=4.0"></script>
+  <script src="app.js?v=4.1"></script>
 </body>
 </html>
