@@ -1,6 +1,6 @@
-# LedgerFlow – ERP Finance Dashboard
+# Nexora – ERP Finance Dashboard
 
-A responsive, browser-based finance dashboard inspired by common ERP Accounts & Finance workflows. LedgerFlow helps small teams and learners maintain company, project, ledger and user masters, record vouchers with GST/TDS against a company/project, and view trial balance and profit & loss reports filtered by company/project — without any installation, build tools, or sign-up.
+A responsive, browser-based finance dashboard inspired by common ERP Accounts & Finance workflows. Nexora helps small teams and learners maintain company, project, ledger and user masters, record vouchers with GST/TDS against a company/project, and view trial balance and profit & loss reports filtered by company/project — without any installation, build tools, or sign-up.
 
 **Live demo:** https://kdhuri94.github.io/erp-finance-dashboard/
 
@@ -32,7 +32,7 @@ The voucher **amount is the value before GST/TDS**:
 | Journal | Any ledger | Any ledger |
 | Contra | Cash/Bank | Bank/Cash |
 
-Net received/paid = amount + GST − TDS. Opening balances should balance (total Dr = total Cr) for the trial balance to agree; LedgerFlow flags any difference.
+Net received/paid = amount + GST − TDS. Opening balances should balance (total Dr = total Cr) for the trial balance to agree; Nexora flags any difference.
 
 ## Run locally
 
@@ -56,7 +56,7 @@ Bug reports, feature ideas, and pull requests are welcome. Please read [CONTRIBU
 
 ## Important note
 
-LedgerFlow is a front-end, local-first project. Data is stored only in the current browser and is not shared with other users — export JSON backups to keep it safe. GST/TDS figures are summaries of what you enter; LedgerFlow does not file returns, validate statutory compliance, or replace accounting advice. User Management is stored configuration only: there is no login gate and it is not server security, so it cannot restrict who opens the page. It has no server or database. Please do not enter confidential business or customer data.
+Nexora is a front-end, local-first project. Data is stored only in the current browser and is not shared with other users — export JSON backups to keep it safe. GST/TDS figures are summaries of what you enter; Nexora does not file returns, validate statutory compliance, or replace accounting advice. User Management is stored configuration only: there is no login gate and it is not server security, so it cannot restrict who opens the page. It has no server or database. Please do not enter confidential business or customer data.
 
 ## License
 
@@ -72,4 +72,4 @@ Loading sample data creates three demo users (passwords are stored only as SHA-2
 | `hod` | `Hod@12345` | HOD |
 | `view` | `View@1234` | View |
 
-Sample data also includes two companies (Strategic Real Estate Ltd, LedgerFlow Demo LLP) and three projects (Evio Project, Skyline Heights, ERP Implementation), with sample vouchers spread across them so company/project report filters show different totals.
+Sample data also includes two companies (Strategic Real Estate Ltd, Nexora Demo LLP) and three projects (Evio Project, Skyline Heights, ERP Implementation), with sample vouchers spread across them so company/project report filters show different totals.

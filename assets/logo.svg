@@ -1,28 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="LedgerFlow logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Nexora logo">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#050308"/>
-      <stop offset="0.55" stop-color="#140826"/>
-      <stop offset="1" stop-color="#2a0a4a"/>
+      <stop offset="0" stop-color="#241423"/>
+      <stop offset="0.55" stop-color="#171017"/>
+      <stop offset="1" stop-color="#2e1a2b"/>
     </linearGradient>
     <linearGradient id="mark" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0" stop-color="#7c3aed"/>
-      <stop offset="0.55" stop-color="#a855f7"/>
-      <stop offset="1" stop-color="#e9d5ff"/>
+      <stop offset="0" stop-color="#b565a7"/>
+      <stop offset="0.55" stop-color="#d9a7c7"/>
+      <stop offset="1" stop-color="#f6e3ef"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.78" cy="0.18" r="0.75">
-      <stop offset="0" stop-color="#a855f7" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#a855f7" stop-opacity="0"/>
+    <radialGradient id="glow" cx="0.8" cy="0.15" r="0.8">
+      <stop offset="0" stop-color="#d9a7c7" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#d9a7c7" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#bg)"/>
-  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#glow)"/>
-  <rect x="10" y="10" width="492" height="492" rx="114" fill="none" stroke="#a855f7" stroke-opacity="0.65" stroke-width="4"/>
-  <!-- Ledger L -->
-  <path d="M150 118v252a22 22 0 0 0 22 22h176" fill="none" stroke="url(#mark)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Cash-flow line rising through the ledger -->
-  <path d="M214 318l58-62 44 34 74-96" fill="none" stroke="#f3e8ff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M338 188h58v58" fill="none" stroke="#f3e8ff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="214" cy="318" r="17" fill="#c084fc"/>
-  <circle cx="316" cy="290" r="17" fill="#c084fc"/>
+  <rect x="8" y="8" width="496" height="496" rx="128" fill="url(#bg)"/>
+  <rect x="8" y="8" width="496" height="496" rx="128" fill="url(#glow)"/>
+  <rect x="10" y="10" width="492" height="492" rx="126" fill="none" stroke="#d9a7c7" stroke-opacity="0.55" stroke-width="4"/>
+  <!-- Geometric N: two pillars joined by a rising flow diagonal -->
+  <path d="M148 392V150" fill="none" stroke="url(#mark)" stroke-width="54" stroke-linecap="round"/>
+  <path d="M364 392V150" fill="none" stroke="url(#mark)" stroke-width="54" stroke-linecap="round"/>
+  <path d="M156 168l200 204" fill="none" stroke="#f6e3ef" stroke-width="46" stroke-linecap="round"/>
+  <!-- Flow arrowhead at the top of the right pillar -->
+  <path d="M316 150h52v52" fill="none" stroke="#e8c8dd" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="148" cy="392" r="16" fill="#d9a7c7"/>
 </svg>

@@ -1,5 +1,5 @@
 "use strict";
-/* LedgerFlow v3.0 — static, local-first ERP finance dashboard.
+/* Nexora v3.1 (formerly LedgerFlow) — static, local-first ERP finance dashboard.
    v3 adds Company Master, Project Master and User Management;
    vouchers carry companyId/projectId and reports filter by them.
    Accounting model: every voucher expands into balanced debit/credit
@@ -122,9 +122,9 @@ function sampleCompanies() {
       email: "info@srel.com", registeredAddress: "Head Office, Mumbai",
       erpGoLiveDate: "2026-04-01", booksBeginningFrom: "2012-04-01", companyStatus: "Ltd Company",
       companyAddress: "Head Office, Mumbai, Mumbai - 400001", gstType: "Regular" },
-    { ...defaultCompany(), id: "company-llp", name: "LedgerFlow Demo LLP", code: "LFDL",
+    { ...defaultCompany(), id: "company-llp", name: "Nexora Demo LLP", code: "NXDL",
       communicationAddress: "Demo Office, Pune", city: "Pune", state: "Maharashtra", pincode: "411001",
-      email: "demo@ledgerflow.example", registeredAddress: "Demo Office, Pune",
+      email: "demo@nexora.example", registeredAddress: "Demo Office, Pune",
       erpGoLiveDate: "2026-04-01", booksBeginningFrom: "2026-04-01", companyStatus: "LLP",
       companyAddress: "Demo Office, Pune, Pune - 411001", gstType: "Regular" }
   ];
@@ -1348,7 +1348,7 @@ function exportCsv() {
   const csv = [header, ...rows]
     .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(","))
     .join("\n");
-  download("ledgerflow-vouchers.csv", csv, "text/csv;charset=utf-8;");
+  download("nexora-vouchers.csv", csv, "text/csv;charset=utf-8;");
   toast("Vouchers exported to CSV.");
 }
 
@@ -1551,8 +1551,8 @@ function init() {
   });
 
   $("#backupBtn").addEventListener("click", () => {
-    download(`ledgerflow-backup-${todayISO()}.json`,
-      JSON.stringify({ app: "LedgerFlow", exportedAt: new Date().toISOString(), ...state }, null, 2),
+    download(`nexora-backup-${todayISO()}.json`,
+      JSON.stringify({ app: "Nexora", exportedAt: new Date().toISOString(), ...state }, null, 2),
       "application/json");
     toast("JSON backup downloaded.");
   });
@@ -1563,7 +1563,7 @@ function init() {
     if (!file) return;
     file.text().then((text) => {
       const restored = sanitizeState(JSON.parse(text));
-      if (!restored) { toast("That file is not a valid LedgerFlow backup."); return; }
+      if (!restored) { toast("That file is not a valid Nexora backup."); return; }
       if (!confirm("Restore this backup? It replaces current companies, projects, users, ledgers and vouchers.")) return;
       state = restored;
       save(); render();
@@ -1581,9 +1581,11 @@ function init() {
 init();
 
 /* Exposed for automated tests (read-only helpers + state snapshot). */
-window.LedgerFlow = {
+window.Nexora = {
   get state() { return state; },
   sanitizeState, sampleState, emptyState, vouchersFor, taxSummary,
   ledgerBalances, voucherEntries, validateCompany, validateProject,
   validateUser, passwordPolicyError, hashPassword
 };
+/* Legacy alias for older backups/tests; storage keys are unchanged. */
+window.LedgerFlow = window.Nexora;

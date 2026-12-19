@@ -240,7 +240,7 @@ dialog{background:#120c20;color:#f4f0ff;border:1px solid #3b2a5e;box-shadow:0 30
 @media(max-width:680px){.sidebar{box-shadow:0 10px 28px #000}}
 @media print{body{background:#fff;color:#111}.metric,.panel,.stat{background:#fff;border-color:#ddd;box-shadow:none}td,th,.amount,.summary-list dt,.summary-list dd{color:#111}}
 
-/* LedgerFlow logo */
+/* Nexora logo */
 .brand-logo{width:42px;height:42px;border-radius:12px;display:block;box-shadow:0 8px 24px rgba(168,85,247,.45)}
 
 /* v3 masters: companies, projects, users, filters */
@@ -274,4 +274,137 @@ dialog{background:#120c20;color:#f4f0ff;border:1px solid #3b2a5e;box-shadow:0 30
 @media print{
   .filter-panel{display:none!important}
   .report-title{color:#111}
+}
+
+/* Nexora theme — deep plum + mauve glass (reference: premium fintech dashboard) */
+:root{
+  color:#fdf7fb;background:#171017;
+  --ink:#fdf7fb;--muted:#cdb4c6;--line:#3d2a3a;
+  --accent:#d9a7c7;--accent-dark:#b565a7;
+  --green:#7fd8b4;--orange:#e8c8dd;--red:#ff9db1;
+  --plum:#171017;--plum-2:#221521;--plum-3:#2e1c2c;
+  --mauve:#d9a7c7;--mauve-deep:#b565a7;--mauve-soft:#e8c8dd;
+  --glass:linear-gradient(150deg,rgba(232,200,221,.13),rgba(181,101,167,.07) 45%,rgba(23,16,23,.25));
+  --card-border:rgba(232,200,221,.16);
+}
+body{background:
+  radial-gradient(900px 520px at 88% -8%,rgba(217,167,199,.20),transparent 60%),
+  radial-gradient(760px 560px at -10% 108%,rgba(181,101,167,.16),transparent 60%),
+  linear-gradient(160deg,#1e121d,#171017 45%,#120a12)}
+:focus-visible{outline:2px solid var(--mauve);outline-offset:2px}
+.skip-link{background:var(--mauve-deep)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#4a3046;border-radius:99px;border:2px solid #171017}
+::-webkit-scrollbar-track{background:transparent}
+
+/* Sidebar: pill nav, light mauve active pill */
+.sidebar{background:linear-gradient(180deg,rgba(46,28,44,.72),rgba(23,16,23,.9));border-right:1px solid var(--card-border);color:#fdf7fb;backdrop-filter:blur(14px)}
+.brand{padding-bottom:34px}
+.brand-logo{border-radius:14px;box-shadow:0 10px 28px rgba(181,101,167,.45)}
+.brand-text{display:grid;line-height:1.15}
+.brand-text strong{font-size:20px;letter-spacing:2.5px;font-weight:800}
+.brand-text small{font-size:10px;letter-spacing:.6px;color:var(--muted);font-weight:600}
+.nav-label,.eyebrow,.topbar .eyebrow,.view-head .eyebrow,.section-head .eyebrow,.dialog-head .eyebrow{color:var(--mauve)}
+.nav{border-radius:999px;color:#dcc3d4;padding:11px 16px}
+.nav:hover{background:rgba(232,200,221,.12);color:#fff;box-shadow:none}
+.nav.active{background:linear-gradient(90deg,#e8c8dd,#d9a7c7);color:#33162e;font-weight:700;box-shadow:0 8px 22px rgba(217,167,199,.35)}
+.sidebar-note{background:var(--glass);border:1px solid var(--card-border);border-radius:20px}
+.sidebar-note small,.sidebar-bottom small{color:var(--muted)}
+.sidebar-bottom{border-color:var(--card-border)}
+.avatar{background:linear-gradient(135deg,#e8c8dd,#b565a7);color:#33162e}
+
+/* Headings */
+.topbar h1{font-size:32px;font-weight:750}
+.view-head h2,.section-head h2{font-weight:750}
+.report-title{color:var(--mauve-soft)}
+
+/* Glassy rounded-3xl cards */
+.metric,.panel,.stat{background:var(--glass);border:1px solid var(--card-border);border-radius:26px;box-shadow:0 18px 42px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(10px)}
+.metric{padding:22px}
+.stat{border-radius:22px}
+.metric-head,.stat span{color:#e3c9da}
+.metric-icon{border-radius:999px}
+.green{background:rgba(127,216,180,.16);color:#8fe3c0}
+.orange{background:rgba(232,200,221,.18);color:var(--mauve-soft)}
+.blue{background:rgba(217,167,199,.18);color:var(--mauve)}
+.purple{background:rgba(181,101,167,.28);color:#f3d9ec}
+.metric small.positive{color:#8fe3c0}
+
+/* Pill buttons */
+.primary,.secondary,.danger-outline{border-radius:999px;padding:11px 20px}
+.primary{background:linear-gradient(120deg,#e8c8dd,#d9a7c7 55%,#b565a7);color:#33162e;box-shadow:0 10px 26px rgba(181,101,167,.4)}
+.primary:hover{background:linear-gradient(120deg,#f6e3ef,#e0b3d2 55%,#c47bb8)}
+.secondary,.icon-btn{background:rgba(232,200,221,.09);border:1px solid var(--card-border);color:#f6e3ef}
+.secondary:hover,.icon-btn:hover{border-color:var(--mauve);background:rgba(232,200,221,.17)}
+.icon-btn{border-radius:999px}
+.danger-outline{background:rgba(255,157,177,.08);border-color:rgba(255,157,177,.4);color:#ffb3c2}
+.danger-outline:hover{background:rgba(255,157,177,.16)}
+.button-link{border-radius:999px}
+
+/* Inputs */
+.actions input[type=search],.actions select,.filter-row select,
+dialog label input,dialog select,
+.master-field input,.master-field select,.master-field textarea{
+  background:rgba(23,16,23,.55);border:1px solid var(--card-border);border-radius:16px;color:#fdf7fb}
+.actions input[type=search],.actions select{border-radius:999px;padding:10px 16px}
+.filter-row label,.master-field>label,dialog label{color:#e3c9da}
+input::placeholder,textarea::placeholder{color:#a98ba0}
+input:focus,select:focus,textarea:focus{border-color:var(--mauve);box-shadow:0 0 0 3px rgba(217,167,199,.28);outline:none}
+.master-field input[readonly]{background:rgba(232,200,221,.12);color:var(--mauve-soft)}
+.check-box{background:rgba(23,16,23,.55);border-color:var(--card-border);border-radius:18px}
+.check-item{background:rgba(232,200,221,.08);border-color:var(--card-border);color:#f3d9ec}
+.check-item input{accent-color:var(--mauve-deep)}
+.check-item:has(input:checked){background:linear-gradient(120deg,#e8c8dd,#d9a7c7);border-color:transparent;color:#33162e;font-weight:650}
+
+/* Tables */
+th{color:#c9a7bd;border-color:rgba(232,200,221,.14)}
+td{color:#f3e2ee;border-color:rgba(232,200,221,.08)}
+tbody tr:hover td{background:rgba(232,200,221,.05)}
+tfoot th{color:#fff;border-color:rgba(217,167,199,.45)}
+.amount,.summary-list dd,.summary-list .total dt{color:#fff}
+.sub,.chart-label,.report-sub{color:#b394aa}
+.summary-list>div{border-color:rgba(232,200,221,.1)}
+.summary-list dt{color:#e3c9da}
+.summary-list .total{border-color:rgba(217,167,199,.45)}
+.type{border-radius:999px}
+.receipt{background:rgba(127,216,180,.16);color:#8fe3c0}
+.payment{background:rgba(181,101,167,.3);color:#f3d9ec}
+.journal{background:rgba(217,167,199,.2);color:var(--mauve-soft)}
+.contra{background:rgba(232,200,221,.14);color:#e8c8dd}
+.tag{color:#33162e;background:linear-gradient(120deg,#e8c8dd,#d9a7c7);font-weight:700}
+.empty{color:var(--muted)}
+.balance-note{color:#8fe3c0}
+footer{color:#a98ba0}
+
+/* Chart: dark plum plot, mauve bars */
+.chart{border-color:rgba(232,200,221,.14);background:linear-gradient(180deg,rgba(232,200,221,.05),transparent)}
+.bar{border-radius:99px 99px 4px 4px}
+.bar.receipt-bar{background:linear-gradient(180deg,#f0d3e6,#d9a7c7)}
+.bar.payment-bar{background:linear-gradient(180deg,#b565a7,#6e3564)}
+.green-dot{background:#e8c8dd}.orange-dot{background:#b565a7}
+
+/* Module cards */
+.module-card{background:var(--glass);border:1px solid var(--card-border);border-radius:26px;box-shadow:0 16px 38px rgba(0,0,0,.36)}
+.module-card span{background:linear-gradient(135deg,#e8c8dd,#b565a7);color:#33162e;border-radius:14px}
+.module-card small{color:var(--muted)}
+.module-card:hover{background:linear-gradient(150deg,rgba(232,200,221,.2),rgba(181,101,167,.1));border-color:var(--mauve)}
+
+/* Dialogs & toast */
+dialog{background:linear-gradient(160deg,#2a1828,#1b1019);color:#fdf7fb;border:1px solid var(--card-border);border-radius:28px;box-shadow:0 34px 90px rgba(0,0,0,.6)}
+dialog::backdrop{background:rgba(12,6,11,.72);backdrop-filter:blur(5px)}
+.close{background:rgba(232,200,221,.12);color:#f6e3ef;border-radius:999px}
+.calc{background:rgba(23,16,23,.55);border-color:var(--card-border);border-radius:16px;color:#f3e2ee}
+.toast{background:linear-gradient(120deg,#3a1f36,#2a1828);border:1px solid rgba(217,167,199,.5);border-radius:999px;color:#fdf7fb;box-shadow:0 18px 44px rgba(0,0,0,.55)}
+
+@media(max-width:680px){
+  .sidebar{box-shadow:0 12px 30px rgba(0,0,0,.5)}
+  .brand{padding-bottom:12px}
+  .topbar h1{font-size:25px}
+  .metric,.panel{border-radius:22px}
+}
+@media print{
+  body{background:#fff;color:#111}
+  .metric,.panel,.stat,.module-card{background:#fff;border-color:#ddd;box-shadow:none}
+  td,th,.amount,.summary-list dt,.summary-list dd,.report-title{color:#111}
+  .tag{background:#eee;color:#111}
 }
