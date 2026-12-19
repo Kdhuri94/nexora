@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=9.4">
+  <link rel="stylesheet" href="styles.css?v=9.5">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -204,13 +204,13 @@
     </section>
 
     <section class="view" id="ai" data-view-panel="ai" hidden>
-      <div class="view-head"><p class="eyebrow">CONTROL / AI ASSISTANT</p><h2>AI Assistant (MCP)</h2><p class="muted">Search your Nexora books by asking Claude. Read-only — the AI can never change your data.</p></div>
+      <div class="view-head"><p class="eyebrow">CONTROL / AI ASSISTANT</p><h2>AI Assistant</h2><p class="muted">Search your Nexora books by asking Claude. Read-only — the AI can never change your data.</p></div>
       <section class="panel">
         <div class="panel-heading"><div><h2>Ask here</h2><p class="muted">Type a question — search vouchers, ledgers, cash, trial balance, GST/TDS.</p></div></div>
         <p><input id="aiQuestion" type="search" placeholder="e.g. salary vouchers, cash balance, trial balance" style="min-width:280px">
         <button class="primary" type="button" id="aiAsk">Ask</button>
         <button class="secondary" type="button" id="aiTrend">Trend dashboard</button>
-        <button class="secondary" type="button" id="aiCashflow">Cashflow Dec 2026</button></p>
+        <button class="secondary" type="button" id="aiCashflow">Cashflow this month</button></p>
         <div id="aiAnswer" aria-live="polite"></div>
       </section>
       <section class="panel">
@@ -544,7 +544,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=9.4"></script>
+  <script src="app.js?v=9.5"></script>
 <div id="helpPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Help & Knowledge Base</h2>
 <h3>Dashboard</h3><p>Income, expenses, profit, cash & bank, receivables, payables. Company/Project/Period filter.</p>
 <h3>Executive / Finance Controller / Approvals</h3><p>KPI, EBITDA, Trial Balance, Balance Sheet, audit chain, NOT AUDIT-READY status.</p>

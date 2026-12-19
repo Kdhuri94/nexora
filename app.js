@@ -2332,77 +2332,43 @@ async function checkAiStatus() {
     status.textContent = r.ok ? "MCP server is live ✓ (free tier may take ~1 minute to wake)" : "MCP server not responding";
   } catch { status.textContent = "MCP server not responding (it may be waking up — try again)"; }
 }
-function aiAnswer(q) {
-  const s = q.toLowerCase().trim(), out = $("#aiAnswer");
-  if (!s) { out.textContent = "Question liha."; return; }
-  const bal = ledgerBalances(true);
-  const rows = [];
-  if (/trend|dashboard/.test(s)) {
-    const cashIds = new Set(state.ledgers.filter((l) => /cash|bank/i.test(l.name)).map((l) => l.id));
-    const byMonth = {};
-    state.vouchers.forEach((v) => { const m = (v.date || "").slice(0, 7); if (!m) return; byMonth[m] = byMonth[m] || { in: 0, out: 0 }; voucherEntries(v).forEach((e) => { if (cashIds.has(e.ledgerId)) { byMonth[m].in += e.debit; byMonth[m].out += e.credit; } }); });
-    const months = Object.keys(byMonth).sort().slice(-12);
-    const max = Math.max(1, ...months.map((m) => Math.max(byMonth[m].in, byMonth[m].out)));
-    let income = 0, expense = 0, cash = 0, recv = 0, pay = 0, dr = 0, cr = 0;
-    state.ledgers.filter((l) => !l.deleted).forEach((l) => { const b = bal.get(l.id) || 0, g = (l.group + " " + l.name).toLowerCase();
-      if (b > 0) dr += b; else cr -= b;
-      if (/income|revenue|sales/.test(g) && b < 0) income -= b;
-      if (/expense|cost/.test(g) && b > 0) expense += b;
-      if (/cash|bank/.test(g)) cash += b;
-      if (/receivable|debtor|customer/.test(g) && b > 0) recv += b;
-      if (/payable|creditor|vendor/.test(g) && b < 0) pay -= b; });
-    const t = taxSummary();
-    out.innerHTML = `<h3>Executive dashboard</h3><p>Revenue ${money(income)} · Expenses ${money(expense)} · Net ${money(income - expense)} · Margin ${income ? ((income - expense) / income * 100).toFixed(1) : "—"}%</p><p>Cash &amp; Bank ${money(cash)} · Receivables ${money(recv)} · Payables ${money(pay)} · Working capital ${money(recv - pay)}</p><p>Trial Balance Dr ${money(dr)} = Cr ${money(cr)} ${dr === cr ? "✓" : "✗"} · GST net ${money(t.net)} · TDS payable ${money(t.tdsPayable)}</p><p class="muted">Books status: NOT AUDIT-READY · Source: local books · Framework: AS (default)</p><h3>Cash flow trend (monthly)</h3>`;
-    months.forEach((m) => {
-      const d = byMonth[m], div = document.createElement("div");
-      div.innerHTML = `<p>${m} · In ${money(d.in)} · Out ${money(d.out)} · Net ${money(d.in - d.out)}</p><div style="background:var(--accent,#8cc8ff);height:10px;width:${Math.round(d.in / max * 100)}%"></div><div style="background:var(--negative,#ff8a80);height:10px;width:${Math.round(d.out / max * 100)}%"></div>`;
+async function aiAnswer(q) {
+  const out = $("#aiAnswer");
+  if (!q.trim()) { out.textContent = "Question liha."; return; }
+  out.textContent = "Fetching from server… (free server waking asel tar ~1 minute)";
+  try {
+    if (!window.NexoraApi) throw new Error("API not ready");
+    const c = await window.NexoraApi.api("/companies", { quiet: true });
+    if (!c.res.ok) { out.textContent = c.res.status === 401 ? "Pahile Data page var server login kara, mag Ask vapra." : "Server error " + c.res.status; return; }
+    const companyId = c.data.companies[0] && c.data.companies[0].id;
+    const { res, data } = await window.NexoraApi.api("/api/assistant/ask", { method: "POST", quiet: true,
+      body: JSON.stringify({ question: q, companyId }) });
+    out.innerHTML = "";
+    const meta = document.createElement("p"); meta.className = "muted";
+    meta.textContent = `${data.period || ""} · Source: ${(data.source || []).join(", ") || "router"} · ${data.booksStatus || ""}`;
+    out.append(meta);
+    (data.blocks || []).forEach((b) => {
+      const div = document.createElement("div"); div.className = "panel";
+      const h = document.createElement("h3"); h.textContent = b.title; div.append(h);
+      if (b.message) { const p = document.createElement("p"); p.textContent = b.message; div.append(p); }
+      if (b.note) { const p = document.createElement("p"); p.className="muted"; p.textContent = b.note; div.append(p); }
+      if (b.items) b.items.forEach((k) => { const p = document.createElement("p");
+        p.textContent = `${k.label}: ${k.formatted || k.valuePaise || k.value} ${k.formula ? "(" + k.formula + ")" : ""}`; div.append(p); });
+      if (b.chips) b.chips.forEach((chip) => { const btn = document.createElement("button");
+        btn.className = "secondary"; btn.textContent = chip;
+        btn.onclick = () => { $("#aiQuestion").value = chip; aiAnswer(chip); }; div.append(btn); });
+      if (b.data) { const pre = document.createElement("pre");
+        pre.textContent = JSON.stringify(b.data, null, 1).slice(0, 6000); div.append(pre); }
       out.append(div);
     });
-    if (!months.length) out.textContent = "No vouchers yet for trend.";
-    return;
-  }
-  if (/cash\s*flow|cashflow/.test(s)) {
-    const months = { jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12 };
-    const mm = s.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(20\d\d)?/);
-    const yr = (s.match(/20\d\d/) || [new Date().getFullYear()])[0];
-    const mon = mm ? months[mm[1]] : new Date().getMonth() + 1;
-    const prefix = `${yr}-${String(mon).padStart(2, "0")}`;
-    const cashIds = new Set(state.ledgers.filter((l) => /cash|bank/i.test(l.name)).map((l) => l.id));
-    let inflow = 0, outflow = 0;
-    state.vouchers.filter((v) => (v.date || "").startsWith(prefix)).forEach((v) => {
-      voucherEntries(v).forEach((e) => { if (cashIds.has(e.ledgerId)) { inflow += e.debit; outflow += e.credit; } });
-      rows.push(`${v.date} ${v.number || ""} ${v.type || ""} ${v.narration || ""} ${money(v.amount || 0)}`);
-    });
-    rows.unshift(`Cash flow ${prefix}: Inflow ${money(inflow)} · Outflow ${money(outflow)} · Net ${money(inflow - outflow)}`);
-    if (rows.length === 1) rows.push(`No cash/bank vouchers in ${prefix}.`);
-  } else if (/profit|p&l|pnl|income|expense/.test(s)) {
-    state.ledgers.filter((l) => /income|expense|revenue|sales|cost/i.test(l.group + l.name)).forEach((l) => { const b = bal.get(l.id) || 0; if (b) rows.push(`${l.name}: ${money(Math.abs(b))} ${b > 0 ? "Dr" : "Cr"}`); });
-  } else if (/trial|balance|tb\b/.test(s)) {
-    let dr = 0, cr = 0;
-    state.ledgers.filter((l) => !l.deleted).forEach((l) => { const b = bal.get(l.id) || 0; if (b > 0) dr += b; else cr -= b; if (b) rows.push(`${l.name}: ${money(Math.abs(b))} ${b > 0 ? "Dr" : "Cr"}`); });
-    rows.push(`Total Dr ${money(dr)} = Cr ${money(cr)}`);
-  } else if (/cash|bank/.test(s)) {
-    state.ledgers.filter((l) => /cash|bank/i.test(l.name)).forEach((l) => rows.push(`${l.name}: ${money(bal.get(l.id) || 0)}`));
-  } else if (/gst|tds/.test(s)) {
-    const t = taxSummary(); rows.push(`Output GST ${money(t.output)}`, `Input GST ${money(t.input)}`, `Net GST ${money(t.net)}`, `TDS Payable ${money(t.tdsPayable)}`, `TDS Receivable ${money(t.tdsReceivable)}`);
-  } else if (/compan/.test(s)) {
-    state.companies.forEach((c) => rows.push(c.name || JSON.stringify(c)));
-  } else {
-    const words = s.replace(/voucher|search|show|find/g, "").trim();
-    state.vouchers.filter((v) => JSON.stringify(v).toLowerCase().includes(words)).slice(0, 20)
-      .forEach((v) => rows.push(`${v.date || ""} ${v.number || v.id} ${v.type || ""} ${v.narration || ""} ${money(v.amount || 0)}`));
-    state.ledgers.filter((l) => l.name.toLowerCase().includes(words)).forEach((l) => rows.push(`Ledger ${l.name}: ${money(bal.get(l.id) || 0)}`));
-  }
-  out.innerHTML = "";
-  const ul = document.createElement("ul");
-  (rows.length ? rows : ["Nothing found in local books. Try: trial balance, cash, GST, or a voucher word."]).forEach((r) => { const li = document.createElement("li"); li.textContent = r; ul.append(li); });
-  out.append(ul);
+    if (!res.ok && !(data.blocks || []).length) out.textContent = data.error || ("Error " + res.status);
+  } catch (e) { out.textContent = "Server unreachable — waking asel, parat try kara."; }
 }
 function initAi() {
   const ask = $("#aiAsk"), q = $("#aiQuestion");
   if (ask) ask.addEventListener("click", () => { try { aiAnswer(q.value); } catch (e) { $("#aiAnswer").textContent = "Error: " + e.message; } });
   const trend = $("#aiTrend"); if (trend) trend.addEventListener("click", () => { q.value = "dashboard in trend"; aiAnswer(q.value); });
-  const cf = $("#aiCashflow"); if (cf) cf.addEventListener("click", () => { q.value = "cashflow dec 2026"; aiAnswer(q.value); });
+  const cf = $("#aiCashflow"); if (cf) cf.addEventListener("click", () => { q.value = "cashflow this month"; aiAnswer(q.value); });
   if (q) q.addEventListener("keydown", (e) => { if (e.key === "Enter") aiAnswer(q.value); });
   const copy = $("#aiCopy"), check = $("#aiCheck");
   if (check) check.addEventListener("click", checkAiStatus);

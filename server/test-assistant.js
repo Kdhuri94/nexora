@@ -1,0 +1,36 @@
+"use strict";
+process.env.JWT_SECRET="test-secret";
+const assert=require("node:assert");
+const {Store,uid,postJournal}=require("./src/core");
+const {createApp,createUser}=require("./src/http");
+const A=require("./src/assistant");
+let pass=0;const ok=(n,c)=>{assert(c,n);pass++;console.log("PASS",n);};
+async function main(){
+ const store=new Store();const co={id:uid(),name:"Kiran Infra"};store.companies.push(co);
+ const L=(name,g,root,op=0,t="Dr")=>{const l={id:uid(),companyId:co.id,name,groupName:g,root,active:true,openingBalancePaise:op,openingType:t};store.ledgers.push(l);return l;};
+ const bank=L("HDFC Bank","Bank Accounts","Assets",10000000),cap=L("Capital","Capital Account","Equity",10000000,"Cr"),sales=L("Sales","Direct Income","Income",0,"Cr"),sal=L("Salary Expense","Indirect Expenses","Expenses");
+ const admin=createUser(store,null,{email:"a@t.in",name:"A",password:"Admin@12345",role:"Admin",companyIds:[co.id]});
+ const maker=createUser(store,null,{email:"m@t.in",name:"M",password:"Maker@12345",role:"Maker",companyIds:[co.id]});
+ postJournal(store,admin,{companyId:co.id,date:"2026-04-10",series:"SAL",source:"system",lines:[{ledgerId:bank.id,debitPaise:10000000,creditPaise:0},{ledgerId:sales.id,debitPaise:0,creditPaise:10000000}]});
+ const R=require("./src/reports");const ds=R.datasetFromStore(store,co.id);ds.viewer={id:admin.id,role:"Admin"};
+ ok("ebitda both",A.ask(ds,admin,"EBITDA this month").blocks[0].items.length>=2);
+ ok("unknown chips",A.ask(ds,admin,"xyzzy").blocks[0].chips.length===3);
+ ok("p2p not available F-29",/F-29/.test(A.ask(ds,admin,"P2P funnel").blocks[0].message));
+ ok("project F-30",/F-30/.test(A.ask(ds,admin,"project-wise profit").blocks[0].message));
+ ok("refusal",/read-only/.test(A.ask(ds,admin,"approve voucher").blocks[0].message));
+ ok("maker ebitda 403",A.ask(ds,maker,"EBITDA").status===403);
+ ok("marathi period",A.period("gelya mahinyat cash").label.includes("Last"));
+ const app=createApp(store,{secret:"test-secret"});await new Promise(r=>app.listen(0,r));
+ const port=app.address().port;
+ let res=await fetch(`http://127.0.0.1:${port}/api/assistant/ask`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:"cash",companyId:co.id})});
+ ok("unauth 401",res.status===401);
+ res=await fetch(`http://127.0.0.1:${port}/auth/login`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:"a@t.in",password:"Admin@12345"})});
+ const cookie=(res.headers.getSetCookie?res.headers.getSetCookie():[res.headers.get("set-cookie")]).map(c=>c.split(";")[0]).join("; ");const login=await res.json();
+ res=await fetch(`http://127.0.0.1:${port}/api/assistant/ask`,{method:"POST",headers:{"Content-Type":"application/json",cookie,"x-csrf-token":login.csrfToken},body:JSON.stringify({question:"cash position",companyId:co.id})});
+ ok("auth ask 200",res.status===200);
+ res=await fetch(`http://127.0.0.1:${port}/api/assistant/ask`,{method:"POST",headers:{"Content-Type":"application/json",cookie},body:JSON.stringify({question:"cash",companyId:co.id})});
+ ok("csrf blocked 403",res.status===403);
+ app.close();
+ console.log(`Assistant tests: ${pass} passed, 0 failed`);
+}
+main().catch(e=>{console.error("FAIL",e);process.exit(1);});

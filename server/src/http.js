@@ -11,6 +11,7 @@ const { HttpError, POLICY, PERMISSIONS, normalizeFramework, frameworkFooter,
 const { migrateExport } = require("./migrate");
 const reportLib = require("./reports");
 const searchLib = require("./search");
+const assistantLib = require("./assistant");
 
 function createUser(store, actor, { email, name, password, role, companyIds = [], mustChangePassword = false }) {
   validatePassword(password);
@@ -277,6 +278,24 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         return send(req, res, 200, { search: kind, companyId, source: ds.source,
           framework, footerNote: frameworkFooter(framework),
           generatedAt: new Date().toISOString(), generatedBy: user.email, ...result });
+      }
+      if (path === "/api/assistant/ask" && req.method === "POST") {
+        if (process.env.ASSISTANT_ENABLED === "false") throw new HttpError(503, "Assistant disabled");
+        const user = auth(req, "report:read");
+        const nowMs = Date.now();
+        store._assistantHits = store._assistantHits || new Map();
+        const hits = (store._assistantHits.get(user.id) || []).filter(t => nowMs - t < 60000);
+        if (hits.length >= 30) throw new HttpError(429, "Rate limit: try again in a minute");
+        hits.push(nowMs); store._assistantHits.set(user.id, hits);
+        const companyId = body.companyId || (user.companyIds && user.companyIds[0]);
+        if (!companyId) throw new HttpError(400, "companyId is required");
+        companyAccess(user, companyId);
+        const ds = pool ? await reportLib.fetchDataset(pool, companyId, {}) : reportLib.datasetFromStore(store, companyId);
+        if (!pool) ds.auditLog = store.auditLog;
+        ds.viewer = { id: user.id, role: user.role };
+        const result = assistantLib.ask(ds, user, String(body.question || ""));
+        store.audit(user, "assistant.ask", "assistant", companyId, null, { intent: result.intent, source: result.source });
+        return send(req, res, result.status || 200, result);
       }
       if (path === "/masters/change-request" && req.method === "POST") {
         const user = auth(req, "master:request"); companyAccess(user, body.companyId);
