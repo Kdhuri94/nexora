@@ -2337,7 +2337,16 @@ function aiAnswer(q) {
     state.vouchers.forEach((v) => { const m = (v.date || "").slice(0, 7); if (!m) return; byMonth[m] = byMonth[m] || { in: 0, out: 0 }; voucherEntries(v).forEach((e) => { if (cashIds.has(e.ledgerId)) { byMonth[m].in += e.debit; byMonth[m].out += e.credit; } }); });
     const months = Object.keys(byMonth).sort().slice(-12);
     const max = Math.max(1, ...months.map((m) => Math.max(byMonth[m].in, byMonth[m].out)));
-    out.innerHTML = "<h3>Cash flow trend (monthly)</h3>";
+    let income = 0, expense = 0, cash = 0, recv = 0, pay = 0, dr = 0, cr = 0;
+    state.ledgers.filter((l) => !l.deleted).forEach((l) => { const b = bal.get(l.id) || 0, g = (l.group + " " + l.name).toLowerCase();
+      if (b > 0) dr += b; else cr -= b;
+      if (/income|revenue|sales/.test(g) && b < 0) income -= b;
+      if (/expense|cost/.test(g) && b > 0) expense += b;
+      if (/cash|bank/.test(g)) cash += b;
+      if (/receivable|debtor|customer/.test(g) && b > 0) recv += b;
+      if (/payable|creditor|vendor/.test(g) && b < 0) pay -= b; });
+    const t = taxSummary();
+    out.innerHTML = `<h3>Executive dashboard</h3><p>Revenue ${money(income)} · Expenses ${money(expense)} · Net ${money(income - expense)} · Margin ${income ? ((income - expense) / income * 100).toFixed(1) : "—"}%</p><p>Cash &amp; Bank ${money(cash)} · Receivables ${money(recv)} · Payables ${money(pay)} · Working capital ${money(recv - pay)}</p><p>Trial Balance Dr ${money(dr)} = Cr ${money(cr)} ${dr === cr ? "✓" : "✗"} · GST net ${money(t.net)} · TDS payable ${money(t.tdsPayable)}</p><p class="muted">Books status: NOT AUDIT-READY · Source: local books · Framework: AS (default)</p><h3>Cash flow trend (monthly)</h3>`;
     months.forEach((m) => {
       const d = byMonth[m], div = document.createElement("div");
       div.innerHTML = `<p>${m} · In ${money(d.in)} · Out ${money(d.out)} · Net ${money(d.in - d.out)}</p><div style="background:var(--accent,#8cc8ff);height:10px;width:${Math.round(d.in / max * 100)}%"></div><div style="background:var(--negative,#ff8a80);height:10px;width:${Math.round(d.out / max * 100)}%"></div>`;
