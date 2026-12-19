@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Nexora — a free, browser-based ERP finance dashboard with ledgers, vouchers, GST/TDS summaries, trial balance and profit & loss reports.">
+  <title>Nexora | ERP Finance Dashboard</title>
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=4">
+  <link rel="shortcut icon" href="assets/favicon.svg?v=4">
+  <link rel="apple-touch-icon" href="assets/favicon.svg?v=4">
+  <link rel="stylesheet" href="styles.css?v=6.0">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><img class="brand-logo" src="assets/logo.svg?v=4" alt="" width="42" height="42"><span class="brand-text"><strong>NEXORA</strong><small>ERP Finance Dashboard</small></span></div>
+    <p class="nav-label">WORKSPACE</p>
+    <nav aria-label="Main">
+      <a class="nav active" href="#dashboard" data-view="dashboard"><span aria-hidden="true">▦</span> Dashboard</a>
+      <a class="nav" href="#companies" data-view="companies"><span aria-hidden="true">▣</span> Companies</a>
+      <a class="nav" href="#projects" data-view="projects"><span aria-hidden="true">⌂</span> Projects</a>
+      <a class="nav" href="#vouchers" data-view="vouchers"><span aria-hidden="true">⇄</span> Vouchers</a>
+      <a class="nav" href="#purchase" data-view="purchase"><span aria-hidden="true">🛒</span> Purchase</a>
+      <a class="nav" href="#finance" data-view="finance"><span aria-hidden="true">₹</span> Finance</a>
+      <a class="nav" href="#ledgers" data-view="ledgers"><span aria-hidden="true">☰</span> Ledgers</a>
+      <a class="nav" href="#reports" data-view="reports"><span aria-hidden="true">▤</span> Reports</a>
+      <a class="nav" href="#users" data-view="users"><span aria-hidden="true">♟</span> Users</a>
+      <a class="nav" href="#data" data-view="data"><span aria-hidden="true">⤓</span> Backup &amp; Data</a>
+    </nav>
+    <div class="sidebar-links">
+      <a class="nav" href="#data"><span aria-hidden="true">⚙</span> Settings</a>
+      <a class="nav" href="#data"><span aria-hidden="true">⤓</span> Backup</a>
+    </div>
+    <div class="sidebar-note">
+      <strong>Local-first</strong>
+      <small>Your data stays in this browser. Export a JSON backup regularly.</small>
+    </div>
+    <div class="sidebar-bottom"><div class="avatar" aria-hidden="true">KD</div><div><strong>Finance User</strong><small>Administrator</small></div></div>
+  </aside>
+
+  <main class="main" id="main">
+    <header class="app-topbar">
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="#dashboard">⌂ Home</a><span aria-hidden="true">/</span>
+        <span id="crumbView" aria-current="page">Dashboard</span><span aria-hidden="true">/</span>
+        <span class="crumb-date">▦ <span id="crumbDate"></span></span>
+      </nav>
+      <div class="app-topbar-right">
+        <a class="member-pill" href="#users" aria-label="Add user">
+          <span class="avatar-stack" aria-hidden="true"><span class="mini-avatar a1">K</span><span class="mini-avatar a2">A</span><span class="mini-avatar plus">＋</span></span>
+          <span>Add user</span>
+        </a>
+        <button class="circle-btn" id="topSearchBtn" type="button" aria-label="Search vouchers">⌕</button>
+        <button class="circle-btn bell" id="topBellBtn" type="button" aria-label="Notifications">♩<span class="bell-dot" aria-hidden="true"></span></button>
+        <div class="avatar top-avatar" aria-hidden="true">KD</div>
+      </div>
+    </header>
+    <section class="view" id="dashboard" data-view-panel="dashboard">
+    <div class="dash-layout">
+      <div class="dash-left">
+        <header class="topbar dash-hero">
+          <div>
+            <p class="eyebrow">OVERVIEW</p>
+            <h1>Welcome to Nexora</h1>
+            <p class="muted">Management and planning in a simple and attractive style will bring you success — ledgers, vouchers, GST/TDS and reports for your organisation.</p>
+          </div>
+        </header>
+
+        <section class="dash-pill-row" aria-label="Dashboard filters">
+          <div class="filter-row">
+            <label class="filter-pill"><span>Company</span><select id="dashCompanyFilter" aria-label="Filter by company"></select></label>
+            <label class="filter-pill"><span>Project</span><select id="dashProjectFilter" aria-label="Filter by project"></select></label>
+          </div>
+          <div class="topbar-actions">
+            <button class="secondary" id="sampleBtn" type="button">Load sample data</button>
+            <button class="primary" id="newVoucherBtn" type="button">＋ New voucher</button>
+          </div>
+          <p class="muted dash-filter-note" id="dashFilterNote">Showing all companies and projects.</p>
+        </section>
+
+        <section class="cards" aria-label="Key figures">
+          <article class="metric"><div class="metric-head"><span>Total income</span><span class="metric-icon green" aria-hidden="true">↗</span></div><strong id="incomeTotal">₹0</strong><small class="positive">Income ledgers (credit)</small></article>
+          <article class="metric"><div class="metric-head"><span>Total expenses</span><span class="metric-icon orange" aria-hidden="true">↘</span></div><strong id="expenseTotal">₹0</strong><small class="muted">Expense ledgers (debit)</small></article>
+          <article class="metric"><div class="metric-head"><span>Net profit / (loss)</span><span class="metric-icon blue" aria-hidden="true">＝</span></div><strong id="profitTotal">₹0</strong><small class="muted">Income less expenses</small></article>
+          <article class="metric"><div class="metric-head"><span>Cash &amp; bank</span><span class="metric-icon purple" aria-hidden="true">▤</span></div><strong id="cashBankTotal">₹0</strong><small class="muted" id="cashBankDetail">Opening + movements</small></article>
+        </section>
+
+        <section class="stat-strip" aria-label="Tax and record summary">
+          <div class="stat"><span>Net GST payable</span><strong id="gstNet">₹0</strong><small id="gstDetail">Output − input</small></div>
+          <div class="stat"><span>TDS payable</span><strong id="tdsPayable">₹0</strong><small>Deducted on payments</small></div>
+          <div class="stat"><span>TDS receivable</span><strong id="tdsReceivable">₹0</strong><small>Deducted on receipts</small></div>
+          <div class="stat"><span>Vouchers</span><strong id="voucherCount">0</strong><small id="ledgerCount">0 ledgers</small></div>
+        </section>
+
+        <article class="panel dash-chart-card">
+          <div class="panel-heading"><div><h2>Monthly cash flow</h2><p class="muted">Receipts vs payments, last 6 months</p></div>
+            <div class="legend"><span class="dot green-dot"></span>Receipts <span class="dot orange-dot"></span>Payments</div>
+          </div>
+          <div id="chart" class="chart" role="img" aria-label="Bar chart of monthly receipts and payments"></div>
+          <p class="chart-empty muted" id="chartEmpty" hidden>No receipt or payment vouchers in the last 6 months yet.</p>
+        </article>
+      </div>
+
+      <aside class="dash-right" aria-label="Dashboard side panels">
+        <article class="panel dash-note-card">
+          <div class="panel-heading"><div><h2>GST &amp; TDS summary</h2><p class="muted">From voucher tax fields</p></div><span class="tag">Summary only</span></div>
+          <dl class="summary-list">
+            <div><dt>Output GST (on receipts)</dt><dd id="gstOutput">₹0</dd></div>
+            <div><dt>Input GST (on payments)</dt><dd id="gstInput">₹0</dd></div>
+            <div class="total"><dt>Net GST payable</dt><dd id="gstNet2">₹0</dd></div>
+            <div><dt>TDS payable (deducted by you)</dt><dd id="tdsPayable2">₹0</dd></div>
+            <div><dt>TDS receivable (deducted from you)</dt><dd id="tdsReceivable2">₹0</dd></div>
+          </dl>
+          <p class="muted small-note">Nexora summarises the GST/TDS you enter. It does not file returns or check statutory compliance.</p>
+        </article>
+
+        <section class="panel dash-modules" aria-label="Software modules">
+          <div class="panel-heading"><div><h2>My modules</h2><p class="muted">Masters, vouchers, reports &amp; backup</p></div><span class="tag">9 modules</span></div>
+          <div class="module-grid">
+            <a class="module-card" href="#companies"><span aria-hidden="true">▣</span><strong>Company Master</strong><small>Companies, tax &amp; registration details</small></a>
+            <a class="module-card" href="#projects"><span aria-hidden="true">⌂</span><strong>Project Master</strong><small>Projects under each company</small></a>
+            <a class="module-card" href="#users"><span aria-hidden="true">♟</span><strong>User Management</strong><small>Create users, roles &amp; access</small></a>
+            <a class="module-card" href="#vouchers"><span aria-hidden="true">⇄</span><strong>Vouchers</strong><small>Receipt, payment, journal &amp; contra entries</small></a>
+            <a class="module-card" href="#purchase"><span aria-hidden="true">🛒</span><strong>Purchase (P2P)</strong><small>Vendors, PO, GRN, invoices, payments</small></a>
+            <a class="module-card" href="#finance"><span aria-hidden="true">₹</span><strong>Finance</strong><small>COA, periods, BRS, GST/TDS, assets, year-end</small></a>
+            <a class="module-card" href="#ledgers"><span aria-hidden="true">☰</span><strong>Ledgers</strong><small>Ledger master, groups &amp; balances</small></a>
+            <a class="module-card" href="#reports"><span aria-hidden="true">▤</span><strong>Reports</strong><small>Trial balance &amp; profit &amp; loss</small></a>
+            <a class="module-card" href="#data"><span aria-hidden="true">⤓</span><strong>Backup &amp; Data</strong><small>JSON backup, restore &amp; sample data</small></a>
+          </div>
+        </section>
+
+        <section class="panel dash-activity">
+          <div class="panel-heading wrap"><div><h2>Activity</h2><p class="muted">Recent vouchers across all types</p></div><a class="secondary button-link" href="#vouchers">View all</a></div>
+          <div class="table-wrap"><table><thead><tr><th>DATE</th><th>VOUCHER</th><th>TYPE</th><th>COMPANY / PROJECT</th><th>DEBIT → CREDIT</th><th class="right">NET</th></tr></thead><tbody id="recentRows"></tbody></table>
+          <div id="recentEmpty" class="empty" hidden>No vouchers yet. Use New voucher or Load sample data.</div></div>
+        </section>
+      </aside>
+    </div>
+    </section>
+
+    <section class="view" id="vouchers" data-view-panel="vouchers" hidden>
+    <div class="view-head"><p class="eyebrow">VOUCHERS</p><h2>Voucher entry &amp; register</h2><p class="muted">Create and manage receipt, payment, journal and contra vouchers.</p></div>
+    <section class="panel">
+      <div class="panel-heading wrap">
+        <div><h2>Vouchers</h2><p class="muted">Receipt, payment, journal and contra entries</p></div>
+        <div class="actions">
+          <label class="sr-only" for="searchInput">Search vouchers</label>
+          <input id="searchInput" type="search" placeholder="Search number, ledger, narration…">
+          <label class="sr-only" for="typeFilter">Filter by voucher type</label>
+          <select id="typeFilter">
+            <option value="">All types</option><option>Receipt</option><option>Payment</option><option>Journal</option><option>Contra</option><option>Depreciation</option><option>Opening</option><option>Closing</option>
+          </select>
+          <label class="sr-only" for="voucherCompanyFilter">Filter by company</label>
+          <select id="voucherCompanyFilter"></select>
+          <label class="sr-only" for="voucherProjectFilter">Filter by project</label>
+          <select id="voucherProjectFilter"></select>
+          <button class="primary" id="newVoucherBtn2" type="button">＋ New voucher</button>
+          <button class="secondary" id="exportBtn" type="button">Export CSV ↓</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>DATE</th><th>VOUCHER</th><th>TYPE</th><th>COMPANY</th><th>PROJECT</th><th>DEBIT → CREDIT</th><th class="right">AMOUNT</th><th class="right">GST</th><th class="right">TDS</th><th class="right">NET</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="transactionRows"></tbody>
+        </table>
+        <div id="emptyState" class="empty" hidden>No vouchers found. Add a voucher or load the sample data to explore.</div>
+      </div>
+    </section>
+
+    </section>
+
+    <section class="view" id="companies" data-view-panel="companies" hidden>
+    <div class="view-head"><p class="eyebrow">ADMIN / COMPANY MASTER</p><h2>Company Master</h2><p class="muted">Create companies with address, tax and registration details. Vouchers and projects select from here.</p></div>
+    <section class="panel">
+      <div class="panel-heading wrap"><div><h2>Companies</h2><p class="muted" id="companyCount"></p></div>
+      <div class="actions"><label class="sr-only" for="companySearch">Search companies</label><input id="companySearch" type="search" placeholder="Search company, city, GSTIN…"><button class="primary" id="newCompanyBtn" type="button">＋ New company</button></div></div>
+      <div class="table-wrap"><table><thead><tr><th>COMPANY</th><th>CODE</th><th>CITY / STATE</th><th>GSTIN</th><th>STATUS</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="companyRows"></tbody></table>
+      <div id="companyEmpty" class="empty" hidden>No companies match your search.</div></div>
+    </section></section>
+
+    <section class="view" id="projects" data-view-panel="projects" hidden>
+    <div class="view-head"><p class="eyebrow">ADMIN / PROJECT MASTER</p><h2>Project Master</h2><p class="muted">Create projects under a company. Voucher project lists filter by the selected company.</p></div>
+    <section class="panel">
+      <div class="panel-heading wrap"><div><h2>Projects</h2><p class="muted" id="projectCount"></p></div>
+      <div class="actions"><label class="sr-only" for="projectSearch">Search projects</label><input id="projectSearch" type="search" placeholder="Search project, code, client…"><label class="sr-only" for="projectCompanyFilter">Filter projects by company</label><select id="projectCompanyFilter"></select><button class="primary" id="newProjectBtn" type="button">＋ New project</button></div></div>
+      <div class="table-wrap"><table><thead><tr><th>PROJECT</th><th>CODE</th><th>COMPANY</th><th>CLIENT</th><th>WITH GST</th><th>STATUS</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="projectRows"></tbody></table>
+      <div id="projectEmpty" class="empty" hidden>No projects match your search.</div></div>
+    </section></section>
+
+    <section class="view" id="users" data-view-panel="users" hidden>
+    <div class="view-head"><p class="eyebrow">ADMIN / USER MANAGEMENT</p><h2>User Management</h2><p class="muted">Create users with roles, form visibility and company/project/ledger access.</p></div>
+    <section class="panel">
+      <div class="panel-heading wrap"><div><h2>Users</h2><p class="muted" id="userCount"></p></div>
+      <div class="actions"><label class="sr-only" for="userSearch">Search users</label><input id="userSearch" type="search" placeholder="Search login, name, role…"><button class="primary" id="newUserBtn" type="button">＋ New user</button></div></div>
+      <div class="table-wrap"><table><thead><tr><th>LOGIN</th><th>NAME</th><th>ROLE / PERMISSION</th><th>MOBILE</th><th>EMAIL</th><th>ACTIVE</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="userRows"></tbody></table>
+      <div id="userEmpty" class="empty" hidden>No users match your search.</div></div>
+      <p class="muted small-note">Front-end demo note: user access here is stored configuration in this browser only. It is not server security and there is no login gate, so nobody can be locked out. Passwords are never stored or shown in plain text — only a hash is kept.</p>
+    </section></section>
+
+    <section class="view" id="purchase" data-view-panel="purchase" hidden>
+    <div class="view-head"><p class="eyebrow">PURCHASE / PROCURE-TO-PAY</p><h2>Purchase module</h2><p class="muted">Vendor → PR → PO → GRN → Invoice (3-way match) → Payment. Every posting flows into Trial Balance, P&amp;L and Balance Sheet.</p></div>
+    <div class="p2p-tabs" id="purchaseTabs" role="tablist" aria-label="Purchase sections"></div>
+    <section class="panel" id="purchaseBody"></section>
+    </section>
+
+    <section class="view" id="finance" data-view-panel="finance" hidden>
+    <div class="view-head"><p class="eyebrow">FINANCE / GENERAL LEDGER</p><h2>Finance &amp; Accounting</h2><p class="muted">Chart of accounts, periods, bank reconciliation, GST/TDS, fixed assets, accruals and year-end — the central ledger every module posts into.</p></div>
+    <div class="p2p-tabs" id="financeTabs" role="tablist" aria-label="Finance sections"></div>
+    <section class="panel" id="financeBody"></section>
+    </section>
+
+    <section class="view" id="ledgers" data-view-panel="ledgers" hidden>
+    <div class="view-head"><p class="eyebrow">LEDGERS</p><h2>Ledger master</h2><p class="muted">Create ledgers, assign groups and check live balances.</p></div>
+    <section class="panel">
+      <div class="panel-heading wrap">
+        <div><h2>Ledger master</h2><p class="muted">Accounts with groups and opening balances</p></div>
+        <div class="actions">
+          <label class="sr-only" for="ledgerSearch">Search ledgers</label>
+          <input id="ledgerSearch" type="search" placeholder="Search ledger or group…">
+          <button class="primary" id="newLedgerBtn" type="button">＋ New ledger</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>LEDGER</th><th>GROUP</th><th class="right">OPENING</th><th class="right">BALANCE</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="ledgerRows"></tbody>
+        </table>
+        <div id="ledgerEmpty" class="empty" hidden>No ledgers match your search.</div>
+      </div>
+    </section>
+
+    </section>
+
+    <section id="reports" class="view reports" data-view-panel="reports" hidden>
+      <div class="section-head"><div><p class="eyebrow">REPORTS</p><h2>Trial balance, P&amp;L, balance sheet &amp; cash flow</h2></div>
+      <button class="secondary" id="printBtn" type="button">Print reports</button></div>
+      <section class="panel filter-panel" aria-label="Report filters">
+        <div class="filter-row">
+          <label>Company<select id="reportCompanyFilter"></select></label>
+          <label>Project<select id="reportProjectFilter"></select></label>
+          <label>From<input type="date" id="reportFrom"></label>
+          <label>To<input type="date" id="reportTo"></label>
+          <p class="muted" id="reportFilterNote">Showing all companies and projects.</p>
+        </div>
+      </section>
+      <h3 class="report-title" id="reportTitle">All companies · All projects</h3>
+      <div class="data-actions" aria-label="Report exports">
+        <button class="secondary" type="button" data-report-export="trial">Export TB CSV</button>
+        <button class="secondary" type="button" data-report-export="pl">Export P&amp;L CSV</button>
+        <button class="secondary" type="button" data-report-export="bs">Export BS CSV</button>
+        <button class="secondary" type="button" data-report-export="daybook">Export Day Book CSV</button>
+      </div>
+      <div class="grid-2">
+        <article class="panel">
+          <div class="panel-heading"><div><h3>Trial balance</h3><p class="muted">Opening + period Dr/Cr = closing · click a ledger for its statement</p></div></div>
+          <div class="table-wrap">
+            <table><thead><tr><th>LEDGER</th><th>GROUP</th><th class="right">OPENING</th><th class="right">PERIOD DR</th><th class="right">PERIOD CR</th><th class="right">CLOSING</th></tr></thead>
+            <tbody id="trialRows"></tbody>
+            <tfoot><tr><th colspan="5">Closing total</th><th class="right"><span id="trialDebitTotal">₹0</span> Dr / <span id="trialCreditTotal">₹0</span> Cr</th></tr></tfoot></table>
+          </div>
+          <p class="balance-note" id="trialNote" aria-live="polite"></p>
+        </article>
+        <article class="panel">
+          <div class="panel-heading"><div><h3>Profit &amp; loss</h3><p class="muted">Income and expense ledgers</p></div></div>
+          <h4 class="report-sub">Income</h4>
+          <dl class="summary-list" id="plIncome"></dl>
+          <h4 class="report-sub">Expenses</h4>
+          <dl class="summary-list" id="plExpenses"></dl>
+          <p class="balance-note" id="plGross"></p>
+          <dl class="summary-list"><div class="total"><dt id="plResultLabel">Net profit</dt><dd id="plResult">₹0</dd></div></dl>
+        </article>
+      </div>
+      <article class="panel">
+        <div class="panel-heading"><div><h3>GST &amp; TDS summary</h3><p class="muted">For the selected company / project</p></div><span class="tag">Summary only</span></div>
+        <dl class="summary-list">
+          <div><dt>Output GST (on receipts)</dt><dd id="repGstOutput">₹0</dd></div>
+          <div><dt>Input GST (on payments)</dt><dd id="repGstInput">₹0</dd></div>
+          <div class="total"><dt>Net GST payable</dt><dd id="repGstNet">₹0</dd></div>
+          <div><dt>TDS payable (deducted by you)</dt><dd id="repTdsPayable">₹0</dd></div>
+          <div><dt>TDS receivable (deducted from you)</dt><dd id="repTdsReceivable">₹0</dd></div>
+        </dl>
+      </article>
+      <article class="panel">
+        <div class="panel-heading"><div><h3>Balance sheet</h3><p class="muted">Assets vs liabilities + retained earnings (P&amp;L)</p></div></div>
+        <div class="grid-2">
+          <div><h4 class="report-sub">Assets</h4><dl class="summary-list" id="bsAssets"></dl>
+          <dl class="summary-list"><div class="total"><dt>Total assets</dt><dd id="bsTotalAssets">₹0</dd></div></dl></div>
+          <div><h4 class="report-sub">Liabilities &amp; equity</h4><dl class="summary-list" id="bsLiabilities"></dl>
+          <dl class="summary-list"><div class="total"><dt>Total liabilities + retained</dt><dd id="bsTotalLiab">₹0</dd></div></dl></div>
+        </div>
+        <p class="balance-note" id="bsNote" aria-live="polite"></p>
+      </article>
+      <article class="panel">
+        <div class="panel-heading"><div><h3>Cash flow (indirect)</h3><p class="muted">Net profit + depreciation ± working capital, investing, financing</p></div></div>
+        <dl class="summary-list" id="cashFlowRows"></dl>
+        <p class="balance-note" id="cashFlowNote" aria-live="polite"></p>
+      </article>
+      <div class="grid-2">
+        <article class="panel">
+          <div class="panel-heading"><div><h3>Day book</h3><p class="muted">All vouchers in period · click number for journal</p></div></div>
+          <div class="table-wrap"><table><thead><tr><th>DATE</th><th>VOUCHER</th><th>TYPE</th><th>NARRATION</th><th class="right">DEBIT</th><th class="right">CREDIT</th></tr></thead>
+          <tbody id="dayBookRows"></tbody></table></div>
+        </article>
+        <article class="panel">
+          <div class="panel-heading"><div><h3>Group summary</h3><p class="muted">Opening + period = closing, by account group</p></div></div>
+          <div class="table-wrap"><table><thead><tr><th>GROUP</th><th>ROOT</th><th class="right">OPENING</th><th class="right">DR</th><th class="right">CR</th><th class="right">CLOSING</th></tr></thead>
+          <tbody id="groupSummaryRows"></tbody></table></div>
+        </article>
+      </div>
+      <article class="panel" id="ledgerStatementPanel" hidden>
+        <div class="panel-heading"><div><h3 id="ledgerStatementTitle">Ledger statement</h3><p class="muted">Drill-down: report → ledger → voucher</p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>DATE</th><th>VOUCHER</th><th>TYPE</th><th>NARRATION</th><th class="right">DEBIT</th><th class="right">CREDIT</th><th class="right">BALANCE</th></tr></thead>
+        <tbody id="ledgerStatementRows"></tbody></table></div>
+      </article>
+    </section>
+
+    <section class="view" id="data" data-view-panel="data" hidden>
+    <div class="view-head"><p class="eyebrow">BACKUP &amp; DATA</p><h2>Backup, restore &amp; sample data</h2><p class="muted">Keep a JSON backup of your ledgers and vouchers.</p></div>
+    <section class="panel">
+      <div class="panel-heading wrap"><div><h2>Backup &amp; data</h2><p class="muted">Data is stored only in this browser (localStorage).</p></div></div>
+      <div class="data-actions">
+        <button class="secondary" id="backupBtn" type="button">Download JSON backup</button>
+        <label class="secondary file-label" for="restoreInput">Restore JSON backup</label>
+        <input id="restoreInput" type="file" accept="application/json,.json" class="sr-only">
+        <button class="secondary" id="sampleBtn2" type="button">Load sample data</button>
+        <button class="danger-outline" id="resetBtn" type="button">Reset all data</button>
+      </div>
+      <p class="muted small-note">Restoring a backup or loading sample data replaces the current ledgers and vouchers. Download a backup first if you need the current data.</p>
+    </section>
+
+    <section class="panel note-panel"><div><h2>About Nexora</h2><p class="muted">A free, open-source ERP finance dashboard for small teams and learners. It records vouchers against a ledger master and summarises GST/TDS, trial balance and profit &amp; loss — entirely in your browser, with no server or sign-up.</p></div><span class="tag">Open source · MIT</span></section>
+    </section>
+    <footer>NEXORA · ERP Finance Dashboard <span>Data is stored locally in this browser. Not a substitute for statutory accounting advice.</span></footer>
+  </main>
+  </div>
+
+  <dialog id="voucherDialog" aria-labelledby="voucherDialogTitle">
+    <form id="voucherForm" method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow" id="voucherEyebrow">NEW ENTRY</p><h2 id="voucherDialogTitle">Create voucher</h2></div><button type="button" class="close" id="closeDialog" aria-label="Close">×</button></div>
+      <div class="form-row">
+        <label>Voucher type
+          <select id="voucherType"><option>Receipt</option><option>Payment</option><option>Journal</option><option>Contra</option></select>
+        </label>
+        <label>Voucher date<input type="date" id="voucherDate" required></label>
+      </div>
+      <div class="form-row">
+        <label>Company *<select id="voucherCompany" required></select></label>
+        <label>Project<select id="voucherProject"></select></label>
+      </div>
+      <label>Voucher number<input type="text" id="voucherNo" placeholder="e.g. RV-001" required></label>
+      <div class="form-row">
+        <label>Debit ledger (Dr)<select id="debitLedger" required></select></label>
+        <label>Credit ledger (Cr)<select id="creditLedger" required></select></label>
+      </div>
+      <p class="hint" id="voucherHint"></p>
+      <label>Amount before GST/TDS (₹)<input type="number" id="amount" min="0.01" step="0.01" placeholder="0.00" required></label>
+      <div class="form-row" id="taxRow">
+        <label>GST rate %
+          <select id="gstRate"><option value="0">0% (none)</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option><option value="28">28%</option></select>
+        </label>
+        <label>TDS rate %
+          <select id="tdsRate"><option value="0">0% (none)</option><option value="1">1%</option><option value="2">2%</option><option value="5">5%</option><option value="10">10%</option></select>
+        </label>
+      </div>
+      <p class="calc" id="voucherCalc" aria-live="polite"></p>
+      <label>Narration<input type="text" id="narration" placeholder="e.g. Service income for December"></label>
+      <p class="form-error" id="formError" role="alert"></p>
+      <button class="primary full" type="submit" id="voucherSubmit">Save voucher</button>
+    </form>
+  </dialog>
+
+  <dialog id="ledgerDialog" aria-labelledby="ledgerDialogTitle">
+    <form id="ledgerForm" method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow" id="ledgerEyebrow">LEDGER MASTER</p><h2 id="ledgerDialogTitle">Create ledger</h2></div><button type="button" class="close" id="closeLedgerDialog" aria-label="Close">×</button></div>
+      <label>Ledger name<input type="text" id="ledgerName" placeholder="e.g. Salary Expense" required></label>
+      <label>Group<select id="ledgerGroup"></select></label>
+      <div class="form-row">
+        <label>Opening balance (₹)<input type="number" id="openingBalance" min="0" step="0.01" value="0"></label>
+        <label>Opening type<select id="openingType"><option value="Dr">Debit (Dr)</option><option value="Cr">Credit (Cr)</option></select></label>
+      </div>
+      <p class="form-error" id="ledgerError" role="alert"></p>
+      <button class="primary full" type="submit" id="ledgerSubmit">Save ledger</button>
+    </form>
+  </dialog>
+
+  <dialog id="companyDialog" class="wide-dialog" aria-labelledby="companyDialogTitle">
+    <form id="companyForm" method="dialog" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">ADMIN / COMPANY MASTER</p><h2 id="companyDialogTitle">Create company</h2></div><button type="button" class="close" id="closeCompanyDialog" aria-label="Close">×</button></div>
+      <div id="companyFields" class="master-fields"></div>
+      <p class="form-error" id="companyError" role="alert"></p>
+      <button class="primary full" type="submit" id="companySubmit">Save company</button>
+    </form>
+  </dialog>
+
+  <dialog id="projectDialog" class="wide-dialog" aria-labelledby="projectDialogTitle">
+    <form id="projectForm" method="dialog" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">ADMIN / PROJECT MASTER</p><h2 id="projectDialogTitle">Create project</h2></div><button type="button" class="close" id="closeProjectDialog" aria-label="Close">×</button></div>
+      <div id="projectFields" class="master-fields"></div>
+      <p class="form-error" id="projectError" role="alert"></p>
+      <button class="primary full" type="submit" id="projectSubmit">Save project</button>
+    </form>
+  </dialog>
+
+  <dialog id="userDialog" class="wide-dialog" aria-labelledby="userDialogTitle">
+    <form id="userForm" method="dialog" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">ADMIN / USER MANAGEMENT</p><h2 id="userDialogTitle">Create user</h2></div><button type="button" class="close" id="closeUserDialog" aria-label="Close">×</button></div>
+      <p class="hint">Password should contain: (1) Minimum 8 characters. (2) A special character. (3) An uppercase letter. (4) A lowercase letter. (5) A number. Permissions can be given by selecting Draft, HOD, Approval or View group and hiding forms which are not required. Access to companies/projects restricts the user in selections.</p>
+      <div id="userFields" class="master-fields"></div>
+      <p class="form-error" id="userError" role="alert"></p>
+      <button class="primary full" type="submit" id="userSubmit">Save user</button>
+    </form>
+  </dialog>
+
+  <dialog id="p2pDialog" class="wide-dialog" aria-labelledby="p2pDialogTitle">
+    <form id="p2pForm" method="dialog" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">PURCHASE / P2P</p><h2 id="p2pDialogTitle">New</h2></div><button type="button" class="close" id="closeP2PDialog" aria-label="Close">×</button></div>
+      <div id="p2pFields" class="master-fields"></div>
+      <p class="form-error" id="p2pError" role="alert"></p>
+      <button class="primary full" type="submit" id="p2pSubmit">Save</button>
+    </form>
+  </dialog>
+
+  <dialog id="financeDialog" class="wide-dialog" aria-labelledby="financeDialogTitle">
+    <form id="financeForm" method="dialog" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">FINANCE / GL</p><h2 id="financeDialogTitle">Finance</h2></div><button type="button" class="close" id="closeFinanceDialog" aria-label="Close">×</button></div>
+      <div id="financeFields" class="master-fields"></div>
+      <p class="form-error" id="financeError" role="alert"></p>
+      <button class="primary full" type="submit" id="financeSubmit">Save</button>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="app.js?v=6.0"></script>
+</body>
+</html>

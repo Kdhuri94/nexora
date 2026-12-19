@@ -31,13 +31,15 @@ GRANT SELECT, INSERT ON journal_lines, audit_log TO app_user;
 -- (Draft -> Posted/Reversed). Posted-row fields still protected by trigger.
 REVOKE ALL ON vouchers FROM app_user;
 GRANT SELECT, INSERT ON vouchers TO app_user;
-GRANT UPDATE (status) ON vouchers TO app_user;
+GRANT UPDATE (status, approved_by, reversed_by, reversal_of) ON vouchers TO app_user;
 
 -- Masters / reference data the app maintains.
 GRANT SELECT, INSERT, UPDATE ON companies, ledgers, accounting_periods,
   master_change_requests, masters TO app_user;
 -- Users: app reads for auth, inserts new users, updates password/lockout fields.
 GRANT SELECT, INSERT, UPDATE ON users TO app_user;
+GRANT SELECT, INSERT ON revoked_tokens TO app_user;
+GRANT SELECT ON schema_migrations TO app_user;
 
 -- Sequences (identity columns) for inserts.
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;

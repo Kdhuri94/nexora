@@ -87,11 +87,16 @@ function verifyJwt(token, secret) {
 }
 
 /* ---------- store (in-memory adapter; same rules as schema.sql) ---------- */
+const canonical = (v) => Array.isArray(v) ? v.map(canonical)
+  : (v && typeof v === "object")
+    ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v;
+const auditHash = (prev, row) => crypto.createHash("sha256")
+  .update(prev + JSON.stringify(canonical({ ...row, hash: undefined }))).digest("hex");
 class Store {
   constructor() {
     this.companies = []; this.users = []; this.ledgers = []; this.periods = [];
     this.vouchers = []; this.journalLines = []; this.changeRequests = [];
-    this.masters = []; this.auditLog = [];
+    this.masters = []; this.auditLog = []; this.revokedTokens = new Set();
   }
   transaction(fn) {                       // one DB transaction equivalent
     const snapshot = structuredClone({ companies: this.companies, users: this.users,
@@ -106,8 +111,7 @@ class Store {
       userId: user ? user.id : null, userEmail: user ? user.email : null,
       action, entity, entityId: entityId ?? null,
       oldValue: oldValue ?? null, newValue: newValue ?? null, prevHash: prev };
-    row.hash = crypto.createHash("sha256")
-      .update(prev + JSON.stringify({ ...row, hash: undefined })).digest("hex");
+    row.hash = auditHash(prev, row);
     this.auditLog.push(row); return row;
   }
 }
@@ -115,8 +119,7 @@ function verifyAuditChain(rows) {
   let prev = "GENESIS";
   for (const row of rows) {
     if (row.prevHash !== prev) return { ok: false, seq: row.seq, reason: "prev_hash mismatch (row edited/deleted)" };
-    const expect = crypto.createHash("sha256")
-      .update(prev + JSON.stringify({ ...row, hash: undefined })).digest("hex");
+    const expect = auditHash(prev, row);
     if (expect !== row.hash) return { ok: false, seq: row.seq, reason: "hash mismatch (row tampered)" };
     prev = row.hash;
   }

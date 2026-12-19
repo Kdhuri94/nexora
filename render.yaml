@@ -15,7 +15,7 @@ services:
     plan: free   # FREE only - sleeps when idle
     rootDir: server
     buildCommand: npm install
-    startCommand: node index.js
+    startCommand: node migrate-schema.js && node index.js
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
@@ -30,5 +30,9 @@ services:
         value: https://kdhuri94.github.io
       - key: ADMIN_EMAIL
         sync: false
+      - key: MIGRATE_DATABASE_URL
+        sync: false      # owner URL, FIRST deploy only, then remove
+      - key: APP_DB_PASSWORD
+        sync: false      # migration creates app_user with this password
       - key: ADMIN_BOOTSTRAP_PASSWORD
         sync: false      # first login only; forced change; then delete from env

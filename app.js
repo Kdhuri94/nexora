@@ -4196,3 +4196,50 @@ window.Nexora = {
 };
 /* Legacy alias for older backups/tests; storage keys are unchanged. */
 window.LedgerFlow = window.Nexora;
+
+/* ---- Server API panel: cookie session, CSRF on every POST, no books in localStorage ---- */
+(function () {
+  let csrfToken = "";
+  const $ = (id) => document.getElementById(id);
+  const status = (m) => { const el = $("apiStatus"); if (el) el.textContent = m; };
+  const base = () => ($("apiUrl").value || "").replace(/\/$/, "");
+  async function api(path, opts = {}) {
+    const headers = { "Content-Type": "application/json" };
+    if ((opts.method || "GET") === "POST" && csrfToken) headers["X-CSRF-Token"] = csrfToken;
+    let res;
+    try { res = await fetch(base() + path, { ...opts, headers, credentials: "include" }); }
+    catch { status("Server unreachable — free instance may be waking up (~50s). Try again."); throw new Error("unreachable"); }
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) status("Session expired or wrong email/password. Please login again.");
+    else if (res.status === 423) status("Account locked after too many wrong passwords. Wait 15 minutes.");
+    else if (!res.ok) status(data.error || ("Request failed (" + res.status + ")"));
+    return { res, data };
+  }
+  document.addEventListener("DOMContentLoaded", () => {
+    if (!$("apiLoginBtn")) return;
+    $("apiLoginBtn").addEventListener("click", async () => {
+      const { res, data } = await api("/auth/login", { method: "POST",
+        body: JSON.stringify({ email: $("apiEmail").value.trim(), password: $("apiPassword").value }) });
+      $("apiPassword").value = "";
+      if (res.ok) { csrfToken = data.csrfToken || "";
+        status("Logged in as " + data.user.email + " (" + data.user.role + ")" +
+          (data.user.mustChangePassword ? " — please change your bootstrap password." : "")); }
+    });
+    $("apiTbBtn").addEventListener("click", async () => {
+      const c = await api("/companies");
+      if (!c.res.ok || !c.data.companies.length) { if (c.res.ok) status("No company on server yet."); return; }
+      const { res, data } = await api("/reports/trial-balance?companyId=" + encodeURIComponent(c.data.companies[0].id));
+      if (!res.ok) return;
+      const tb = data.trialBalance;
+      $("apiTbRows").innerHTML = tb.rows.map((r) =>
+        "<tr><td>" + r.ledger.replace(/[<>&"]/g, "") + "</td><td>" + r.group.replace(/[<>&"]/g, "") +
+        '</td><td class="right">' + (r.balancePaise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 }) + "</td></tr>").join("");
+      status("Server TB Dr ₹" + (tb.totalDebitPaise / 100).toLocaleString("en-IN") +
+        " = Cr ₹" + (tb.totalCreditPaise / 100).toLocaleString("en-IN"));
+    });
+    $("apiLogoutBtn").addEventListener("click", async () => {
+      const { res } = await api("/auth/logout", { method: "POST", body: "{}" });
+      if (res.ok) { csrfToken = ""; $("apiTbRows").innerHTML = ""; status("Logged out. Server session invalidated."); }
+    });
+  });
+})();

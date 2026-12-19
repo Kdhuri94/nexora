@@ -1,6 +1,12 @@
 -- Nexora server schema (PostgreSQL 14+). Money = integer paise (bigint).
 -- F-01/F-04/F-24/F-25 Round 2. Apply: psql "$DATABASE_URL" -f server/db/schema.sql
 BEGIN;
+-- Migration bookkeeping: applied by MIGRATE_DATABASE_URL (owner) only.
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  jti text PRIMARY KEY, revoked_at timestamptz NOT NULL DEFAULT now());
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE IF NOT EXISTS companies (
@@ -17,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
   company_ids uuid[] NOT NULL DEFAULT '{}',
   failed_logins int NOT NULL DEFAULT 0, locked_until timestamptz,
   active boolean NOT NULL DEFAULT true,
+  must_change_password boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS ledgers (

@@ -96,3 +96,24 @@ books (UI prefs only), redeploy GitHub Pages.
 - Admin recovery: keep `ADMIN_EMAIL` access; if the admin password is
   lost, reset via DB `users.password_hash` (scrypt) with the External URL,
   then audit-log the reset. Document who holds the Render account.
+
+
+## Persistence (deployed 2026-12-19)
+Backend live: https://nexora-api-9k5a.onrender.com (free plan).
+State loads from PostgreSQL on startup; every mutating request syncs in one
+transaction (append-only vouchers/journal_lines/audit_log).
+**Migration is separate:** `MIGRATE_DATABASE_URL` is read ONLY by
+`server/migrate-schema.js` (grep proof), never by the server runtime.
+Render startCommand: `node migrate-schema.js && node index.js` — absent
+owner URL = migration skips (exit 0), index.js verifies schema version
+(expected v1) and exits with a clear error if stale/unmigrated.
+Set `MIGRATE_DATABASE_URL` (owner) + `APP_DB_PASSWORD` for ONE deploy ->
+schema_migrations v1, triggers, grants, app_user created. Then set
+`DATABASE_URL` to the **app_user** internal URL
+(postgres://app_user:<APP_DB_PASSWORD>@<internal-host>/nexora) and REMOVE
+`MIGRATE_DATABASE_URL` immediately (short exposure window). Later schema
+changes: run `npm run migrate` from a laptop with the external owner URL;
+do NOT put owner credentials back on the service. Migration failure =
+exit 1, app does not start.
+First deploy temporary state: DATABASE_URL was owner URL until switch above.
+Verify: /health 200, no-token 401, evil origin 403, login, TB, logout.

@@ -19,10 +19,12 @@ function createUser(store, actor, { email, name, password, role, companyIds = []
   return user;
 }
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || process.env.CORS_ORIGIN || "https://kdhuri94.github.io";
-function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
+function createApp(store, { secret = process.env.JWT_SECRET, persist = null } = {}) {
   if (!secret) throw new Error("JWT_SECRET env var is required (never hard-code secrets)");
   let corsHeaders = {};
-  const send = (res, status, body, extra = {}) => { res.writeHead(status,
+  const flushedReqs = new WeakSet();
+  const flush = async (req) => { if (persist && req.method === "POST" && !flushedReqs.has(req)) { flushedReqs.add(req); await persist(); } };
+  const send = async (req, res, status, body, extra = {}) => { await flush(req); res.writeHead(status,
     { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff",
       ...corsHeaders, ...extra });
     res.end(JSON.stringify(body)); };
@@ -37,6 +39,8 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
       : (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
     if (!token) throw new HttpError(401, "Authentication required");
     const payload = verifyJwt(token, secret);
+    if (payload.jti && store.revokedTokens && store.revokedTokens.has(payload.jti))
+      throw new HttpError(401, "Session logged out");
     const user = store.users.find((u) => u.id === payload.sub && u.active);
     if (!user) throw new HttpError(401, "User not found or inactive");
     if (permission && !(PERMISSIONS[permission] || []).includes(user.role))
@@ -76,7 +80,7 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
             throw new HttpError(403, "CSRF token missing or invalid");
         }
       }
-      if (path === "/health") return send(res, 200, { ok: true, service: "nexora-server" });
+      if (path === "/health") return send(req, res, 200, { ok: true, service: "nexora-server" });
       if (path === "/auth/login" && req.method === "POST") {
         const user = store.users.find((u) => u.email === body.email && u.active);
         if (user && user.lockedUntil && Date.parse(user.lockedUntil) > Date.now()) {
@@ -91,15 +95,28 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
           throw new HttpError(401, "Invalid email or password"); }
         user.failedLogins = 0; user.lockedUntil = null;
         store.audit(user, "auth.login", "user", user.id, null, null);
-        const token = signJwt({ sub: user.id, role: user.role }, secret);
+        const token = signJwt({ sub: user.id, role: user.role, jti: uid() }, secret);
         const csrf = crypto.randomBytes(32).toString("hex");
         // Session ONLY in HttpOnly+Secure+SameSite cookie, never localStorage.
         // CSRF cookie is readable by JS by design (double-submit pattern).
-        return send(res, 200, { user: { id: user.id, email: user.email, role: user.role,
+        return send(req, res, 200, { user: { id: user.id, email: user.email, role: user.role,
             mustChangePassword: !!user.mustChangePassword }, csrfToken: csrf },
           { "Set-Cookie": [
             `nexora_session=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${POLICY.sessionHours * 3600}`,
             `nexora_csrf=${csrf}; Secure; SameSite=None; Path=/; Max-Age=${POLICY.sessionHours * 3600}`] });
+      }
+      if (path === "/auth/logout" && req.method === "POST") {
+        const user = auth(req);
+        const cookie = (req.headers.cookie || "").match(/(?:^|;\s*)nexora_session=([^;]+)/);
+        const tok = cookie ? decodeURIComponent(cookie[1])
+          : (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+        try { const p = verifyJwt(tok, secret);
+          if (p.jti) { store.revokedTokens = store.revokedTokens || new Set();
+            store.revokedTokens.add(p.jti); } } catch (_) {}
+        store.audit(user, "auth.logout", "user", user.id, null, null);
+        return send(req, res, 200, { ok: true }, { "Set-Cookie": [
+          "nexora_session=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0",
+          "nexora_csrf=; Secure; SameSite=None; Path=/; Max-Age=0"] });
       }
       if (path === "/auth/change-password" && req.method === "POST") {
         const user = auth(req);
@@ -109,12 +126,12 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
         user.passwordHash = hashPassword(body.newPassword);
         user.mustChangePassword = false;
         store.audit(user, "auth.password.change", "user", user.id, null, null);
-        return send(res, 200, { ok: true });
+        return send(req, res, 200, { ok: true });
       }
       if (path === "/vouchers" && req.method === "POST") {
         const user = auth(req, "voucher:create"); companyAccess(user, body.companyId);
         const v = postJournal(store, user, { ...body, status: "Draft", source: "manual" });
-        return send(res, 201, { voucher: v });
+        return send(req, res, 201, { voucher: v });
       }
       const approve = path.match(/^\/vouchers\/([^/]+)\/approve$/);
       if (approve && req.method === "POST") {
@@ -127,7 +144,7 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
         if (v.status !== "Draft") throw new HttpError(409, "Voucher is not Draft");
         v.status = "Posted"; v.approvedBy = user.id;
         store.audit(user, "voucher.approve", "voucher", v.id, { status: "Draft" }, { status: "Posted" });
-        return send(res, 200, { voucher: v });
+        return send(req, res, 200, { voucher: v });
       }
       const reverse = path.match(/^\/vouchers\/([^/]+)\/reverse$/);
       if (reverse && req.method === "POST") {
@@ -135,7 +152,7 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
         const v = store.vouchers.find((x) => x.id === reverse[1]);
         if (!v) throw new HttpError(404, "Not found");
         companyAccess(user, v.companyId);
-        return send(res, 201, { reversal: reverseVoucher(store, user, v.id, body.date) });
+        return send(req, res, 201, { reversal: reverseVoucher(store, user, v.id, body.date) });
       }
       const getVoucher = path.match(/^\/vouchers\/([^/]+)$/);
       if (getVoucher && req.method === "GET") {
@@ -143,14 +160,25 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
         const v = store.vouchers.find((x) => x.id === getVoucher[1]);
         if (!v) throw new HttpError(404, "Not found");
         companyAccess(user, v.companyId);
-        return send(res, 200, { voucher: v,
+        return send(req, res, 200, { voucher: v,
           lines: store.journalLines.filter((l) => l.voucherId === v.id) });
+      }
+      if (path === "/companies" && req.method === "GET") {
+        const user = auth(req, "report:read");
+        return send(req, res, 200, { companies: store.companies.filter(
+          (c) => user.role === "Admin" || user.companyIds.includes(c.id)) });
+      }
+      if (path === "/ledgers" && req.method === "GET") {
+        const user = auth(req, "report:read");
+        const companyId = url.searchParams.get("companyId");
+        companyAccess(user, companyId);
+        return send(req, res, 200, { ledgers: store.ledgers.filter((l) => l.companyId === companyId) });
       }
       if (path === "/reports/trial-balance" && req.method === "GET") {
         const user = auth(req, "report:read");
         const companyId = url.searchParams.get("companyId");
         companyAccess(user, companyId);
-        return send(res, 200, reports(store, companyId));
+        return send(req, res, 200, reports(store, companyId));
       }
       if (path === "/masters/change-request" && req.method === "POST") {
         const user = auth(req, "master:request"); companyAccess(user, body.companyId);
@@ -160,7 +188,7 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
           status: "Pending", requestedBy: user.id, decidedBy: null };
         store.changeRequests.push(cr);
         store.audit(user, "master.change.request", body.entity, cr.entityId, null, cr.changes);
-        return send(res, 201, { changeRequest: cr });
+        return send(req, res, 201, { changeRequest: cr });
       }
       const crApprove = path.match(/^\/masters\/change-request\/([^/]+)\/approve$/);
       if (crApprove && req.method === "POST") {
@@ -179,27 +207,29 @@ function createApp(store, { secret = process.env.JWT_SECRET } = {}) {
         Object.assign(master.data, cr.changes);
         cr.status = "Approved"; cr.decidedBy = user.id;
         store.audit(user, "master.change.approve", cr.entity, cr.entityId, old, master.data);
-        return send(res, 200, { changeRequest: cr, master });
+        return send(req, res, 200, { changeRequest: cr, master });
       }
       if (path === "/audit" && req.method === "GET") {
         auth(req, "audit:read");
-        return send(res, 200, { rows: store.auditLog, chain: verifyAuditChain(store.auditLog) });
+        return send(req, res, 200, { rows: store.auditLog, chain: verifyAuditChain(store.auditLog) });
       }
       if (path === "/import" && req.method === "POST") {
         const user = auth(req, "import");
         const result = migrateExport(store, user, body.state || body);
-        return send(res, 200, { diff: result.diff, before: result.before, after: result.after });
+        return send(req, res, 200, { diff: result.diff, before: result.before, after: result.after });
       }
       if (path === "/admin/reset" && req.method === "POST") {
         const user = auth(req, "admin:reset");
         if (body.confirm !== "RESET") throw new HttpError(400, 'Send {"confirm":"RESET"}');
+        if (persist) throw new HttpError(409, "Reset disabled with PostgreSQL persistence: books are append-only; use reversal vouchers");
         store.vouchers = []; store.journalLines = []; store.changeRequests = [];
         store.audit(user, "admin.reset", "books", null, null, { kept: "users+audit" });
-        return send(res, 200, { ok: true });
+        return send(req, res, 200, { ok: true });
       }
       throw new HttpError(404, "Route not found");
     } catch (e) {
-      send(res, e.status || 500, { error: e.message, errors: e.errors || undefined });
+      try { await flush(req); } catch (_) { /* keep original error */ }
+      send(req, res, e.status || 500, { error: e.message, errors: e.errors || undefined });
     }
   });
 }

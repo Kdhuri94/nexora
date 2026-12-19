@@ -9,7 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=4">
   <link rel="shortcut icon" href="assets/favicon.svg?v=4">
   <link rel="apple-touch-icon" href="assets/favicon.svg?v=4">
-  <link rel="stylesheet" href="styles.css?v=6.2">
+  <link rel="stylesheet" href="styles.css?v=6.3">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -330,6 +330,23 @@
       <p class="muted small-note">Restoring a backup or loading sample data replaces the current ledgers and vouchers. Download a backup first if you need the current data.</p>
     </section>
 
+    <section class="panel" id="apiPanel">
+      <div class="panel-heading wrap"><div><h2>Server books (API)</h2><p class="muted">Login to the Nexora backend. Server books live in PostgreSQL — never in localStorage. Session is an HttpOnly cookie.</p></div></div>
+      <div class="form-row">
+        <label>API URL<input type="url" id="apiUrl" value="https://nexora-api-9k5a.onrender.com"></label>
+        <label>Email<input type="email" id="apiEmail" autocomplete="username"></label>
+        <label>Password<input type="password" id="apiPassword" autocomplete="current-password"></label>
+      </div>
+      <div class="data-actions">
+        <button class="primary" id="apiLoginBtn" type="button">Login to server</button>
+        <button class="secondary" id="apiTbBtn" type="button">Server trial balance</button>
+        <button class="secondary" id="apiLogoutBtn" type="button">Logout</button>
+      </div>
+      <p class="muted small-note" id="apiStatus" aria-live="polite"></p>
+      <div class="table-wrap"><table><thead><tr><th>LEDGER</th><th>GROUP</th><th class="right">BALANCE (₹)</th></tr></thead>
+      <tbody id="apiTbRows"></tbody></table></div>
+    </section>
+
     <section class="panel note-panel"><div><h2>About Nexora</h2><p class="muted">A free, open-source ERP finance dashboard for small teams and learners. It records vouchers against a ledger master and summarises GST/TDS, trial balance and profit &amp; loss — entirely in your browser, with no server or sign-up.</p></div><span class="tag">Open source · MIT</span></section>
     </section>
     <footer>NEXORA · ERP Finance Dashboard <span>Data is stored locally in this browser. Not a substitute for statutory accounting advice.</span></footer>
@@ -432,6 +449,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=6.2"></script>
+  <script src="app.js?v=6.3"></script>
 </body>
 </html>

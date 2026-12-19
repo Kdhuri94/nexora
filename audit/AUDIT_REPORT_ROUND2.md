@@ -68,8 +68,48 @@ CSRF: mutating POST without/with wrong X-CSRF-Token -> 403
 {"error":"CSRF token missing or invalid"}; login issues csrfToken + cookie.
 Log redaction: no password/token/secret values or driver error text logged.
 Deploy prep: render.yaml blueprint + DEPLOY.md (Steps 1-6); ADMIN_BOOTSTRAP_PASSWORD
-with forced change on first login. Backend NOT deployed yet (needs owner account),
-so F-01 remains Fixed-in-code / Still open on live.
+with forced change on first login. Backend DEPLOYED free on Render: https://nexora-api-9k5a.onrender.com
+(health 200, no-token 401, CORS evil-origin 403 verified live).
+PostgreSQL persistence implemented (load on startup, transactional sync,
+append-only inserts, schema_migrations v1). Migration refactored OUT of
+server runtime: MIGRATE_DATABASE_URL read only by server/migrate-schema.js
+(grep proof); render startCommand `node migrate-schema.js && node index.js`;
+absent owner URL = skip exit 0; index.js checks schema version == expected
+v1 else clear error exit; app pool = DATABASE_URL (app_user) only.
+36 in-memory tests + 44 real-PostgreSQL tests pass (restart survival,
+lockout persisted, audit chain after restart, concurrent numbering unique,
+app_user permission denied / must be owner, SQL Dr=Cr, sample-export import
+TB 59,200,000/59,200,000 paise before/after/SQL-net/after-restart, and the
+full role matrix with Maker/Checker/Approver/Auditor seeded in PG: maker
+/audit 403, maker approve own 403, approver approve own 403 SoD, approver
+approves maker's voucher Posted, IDOR other-company voucher 404, auditor
+write 403, maker master-approve 403, checker master-approve success).
+
+### Test mapping: 36 in-memory -> real PostgreSQL (test-pg.js)
+| In-memory test group (count) | PG-verified | PG status | Why / note |
+|---|---|---|---|
+| Migration TB/diff/BS (3) | Partial | Ported (TB+diff) | /import into PG, SQL net TB 59200000/59200000, restart TB same; BS not ported (no BS endpoint assertion in PG suite) |
+| Password policy + scrypt (2) | No | DB-independent | Pure unit logic; bootstrap + seeded-role logins on PG prove hash verify |
+| 401 / cookie flags / CORS allow / CORS block (4) | Partial | Ported except CORS-allow header | 401, cookie, CORS 403 on PG; allow-origin header not asserted |
+| Low-privilege 403 / IDOR 404 (2) | Yes | Ported | Maker /audit 403 + IDOR other-company voucher 404 on PG (seeded Maker) |
+| CSRF no-token / wrong-token / token issued (3) | Partial | Partial | Mutating POST without token rejected on PG; wrong-token + cookie issuance in-memory only |
+| Draft 201 / idempotency / SoD / approver approve / audit row (5) | Yes | Ported | Maker draft 201, idempotency, maker-own 403, approver-own 403 SoD, approver approves maker's voucher Posted, all on PG; audit row via chain verify |
+| Control block / module allow / locked period / unbalanced / rollback (5) | Partial | Partial | Unbalanced 400 ported; rest are core-engine unit tests + DB constraints verified Step 0 |
+| Master maker-checker (2) | Yes | Ported | Maker master-approve 403, checker approves master change, on PG (seeded Checker) |
+| Lockout 423 / failed logins audited (2) | Partial | Ported (lockout) | 423 + survives restart on PG; failed-login audit rows in-memory |
+| Chain verify / tamper flagged / GET /audit (3) | Partial | Ported except tamper | Chain ok after restart on PG; tamper is unit test (app_user cannot tamper audit_log anyway) |
+| localStorage edit / whole-DB Dr=Cr (2) | Partial | Ported (Dr=Cr) | SQL sums on PG; localStorage test is frontend/unit, DB-independent |
+| Log redaction (1) | No | DB-independent | Static source scan |
+| A = L + E + retained (1) | No | DB-independent | Report-math unit test; PG TB equality covers persistence |
+| XSS escape + CSV guard (1) | No | DB-independent | Pure unit logic |
+Total: 36 in-memory; PG suite 44 tests incl. PG-only (migration script
+apply/skip, concurrent numbering, app_user privilege errors, logout
+invalidation, restart survival, import TB, seeded role matrix).
+PG-verified = Yes: role/RBAC/SoD/IDOR/master maker-checker groups.
+PG-verified = No: DB-independent unit/static tests only (password/scrypt,
+log redaction, A=L+E, XSS/CSV). Partial = part ported, remainder unit or
+in-memory only as noted. None silently dropped. F-01 Fixed (live) once this build deploys + env switch done;
+frontend API login panel added (cookie+CSRF+logout), local demo unchanged.
 
 ## Go-live checklist (backend)
 1. Private PostgreSQL (not public), apply schema.sql, app role without
