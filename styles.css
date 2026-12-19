@@ -1114,3 +1114,18 @@ body{background:#050709}
 button.primary{background:linear-gradient(90deg,#5ed6a5,#8cc8ff);color:#04121c;border-radius:999px}
 h2{letter-spacing:-.02em}
 @media(max-width:900px){.kpi-grid,.d3-grid{grid-template-columns:repeat(2,1fr)}.kpi-card:first-child{grid-column:span 2}}
+/* Design 2 strong: emerald-blue bento everywhere */
+:root{--bg:#04070a;--surface:#0a1118;--surface-2:#0e1822;--border:#1b2b3a;--accent:#34d399;--accent-strong:#2dd4bf;--chart-1:#34d399;--chart-2:#3b82f6}
+body{background:radial-gradient(900px 500px at 80% -10%,rgba(52,211,153,.12),transparent),radial-gradient(800px 500px at 10% 110%,rgba(59,130,246,.12),transparent),#04070a}
+.sidebar,aside{background:#060b10;border-right:1px solid #162635}
+.nav{border-radius:12px;margin:2px 8px}
+.nav.active{background:linear-gradient(90deg,#0f766e,#2563eb);color:#fff;box-shadow:0 6px 24px rgba(45,212,191,.35)}
+.panel,.kpi-card,.card,.d3-card{background:linear-gradient(160deg,#0d1722,#070d14);border:1px solid #1c3042;border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.kpi-card strong,.kpi-value{font-size:32px}
+table{background:#08111a;border-radius:14px;overflow:hidden}
+th{background:#0d1c2a;color:#7dd3fc}
+tr:nth-child(even){background:rgba(59,130,246,.05)}
+input,select,textarea{background:#0a141f;border:1px solid #21405a;border-radius:10px;color:#e6f4ff}
+button.primary,.primary{background:linear-gradient(90deg,#10b981,#2563eb);color:#fff;border:0;border-radius:10px;box-shadow:0 6px 20px rgba(16,185,129,.35)}
+button.secondary,.secondary{background:#0d1b28;border:1px solid #21405a;border-radius:10px}
+.tag,.badge{border-radius:999px}
