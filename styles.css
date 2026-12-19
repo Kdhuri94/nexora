@@ -1147,3 +1147,5 @@ button.secondary,.secondary{background:#0d1b28;border:1px solid #21405a;border-r
 .sidebar::-webkit-scrollbar,aside::-webkit-scrollbar{width:6px}
 .sidebar::-webkit-scrollbar-thumb,aside::-webkit-scrollbar-thumb{background:linear-gradient(#10b981,#2563eb);border-radius:99px}
 .main{height:100vh;overflow-y:auto}
+.p2p-tabs .tab{padding:10px 16px;border:1px solid #21405a;border-radius:10px;color:#e6f4ff;text-decoration:none;display:inline-block;margin:4px}
+.p2p-tabs .tab.active{border-color:#34d399;color:#34d399}
