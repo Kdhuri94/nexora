@@ -6,13 +6,13 @@ databases:
     databaseName: nexora
     user: nexora_app
     region: singapore
-    plan: basic-256mb   # paid plan: free DB expires / limited backups; verify current pricing
+    plan: free   # FREE only - dummy data; expires, see DEPLOY.md
 services:
   - type: web
     name: nexora-api
     runtime: node
     region: singapore
-    plan: starter       # paid instance: free web service sleeps, first request slow
+    plan: free   # FREE only - sleeps when idle
     rootDir: server
     buildCommand: npm install
     startCommand: node index.js
