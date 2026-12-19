@@ -1,6 +1,6 @@
 # Nexora – ERP Finance Dashboard
 
-A responsive, browser-based finance dashboard inspired by common ERP Accounts & Finance workflows. Nexora helps small teams and learners maintain company, project, ledger and user masters, record vouchers with GST/TDS against a company/project, run a full Procure-to-Pay (Purchase) cycle, and view trial balance, profit & loss and balance sheet reports filtered by company/project — without any installation, build tools, or sign-up.
+A responsive, browser-based finance dashboard inspired by common ERP Accounts & Finance workflows. Nexora helps small teams and learners maintain company, project, ledger and user masters, record vouchers with GST/TDS against a company/project, run a full Procure-to-Pay (Purchase) cycle, manage the complete Finance & Accounting general ledger, and view trial balance, profit & loss, balance sheet and cash-flow reports filtered by company/project/date — without any installation, build tools, or sign-up.
 
 **Live demo:** https://kdhuri94.github.io/erp-finance-dashboard/
 
@@ -16,10 +16,11 @@ A responsive, browser-based finance dashboard inspired by common ERP Accounts & 
 - **GST & TDS** — rate fields on receipt/payment vouchers with live net-amount calculation, plus output/input GST and TDS payable/receivable summaries
 - **Double-entry engine** — every voucher expands into balanced debit/credit entries (including GST Payable, Input GST, TDS Payable/Receivable), so reports always tie back to the vouchers
 - **Purchase (Procure-to-Pay)** — vendor & item masters, purchase requisition, purchase order, GRN, vendor invoice with 3-way match, debit notes, payments/advances with allocation, vendor outstanding/ageing and vendor ledger
-- **Reports** — trial balance (with agreement check), profit & loss, balance sheet and GST/TDS summary, filterable by company/project and printable from the browser (print shows the selected company/project)
+- **Finance & Accounting** — chart of accounts (5 roots: Assets, Liabilities, Equity, Income, Expenses, with sub-groups), financial years & monthly accounting periods (Open/Closed/Locked, April–March), opening-balance Dr = Cr go-live check, bank accounts with CSV statement import and bank reconciliation (auto/manual match, BRS summary), GST input/output summary with component-wise set-off journal, GSTR-1 data and GSTR-3B summary CSV, TDS section-wise summary with challan payment and 26Q data CSV, fixed-assets register with SLM/WDV depreciation runs, accruals/prepaid/provisions with auto-reversal, and year-end closing (P&L → Retained Earnings, periods locked, next FY created)
+- **Reports** — trial balance (opening + period Dr/Cr = closing, agreement check), profit & loss (direct/indirect, gross & net, previous-period comparative), balance sheet (Assets = Liabilities + Equity incl. current profit), indirect cash flow that ties opening → closing cash & bank, day book, group summary, ledger drill-down (report → ledger → voucher journal), GST/TDS summary; filterable by company/project/date range, CSV export (TB/P&L/BS/Day Book, Excel-openable) and printable (print = PDF)
 - **Search & filter** — vouchers by number, ledger, narration or type; ledgers by name or group
 - **Data** — sample data, CSV export of vouchers (including Company/Project columns), JSON backup download and restore (companies, projects and users included), reset
-- **Local-first** — data persists in `localStorage` (`ledgerflow-state-v4`); v3, v2 and v1 data are migrated automatically, with a default company/project assigned to existing vouchers
+- **Local-first** — data persists in `localStorage` (`ledgerflow-state-v5`); v4, v3, v2 and v1 data are migrated automatically, with a default company/project assigned to existing vouchers
 - **Responsive & accessible** — works on desktop and mobile, keyboard-friendly dialogs, labelled controls
 
 ## How the accounting works
@@ -63,6 +64,18 @@ Default GL mapping: Trade Payables (Sundry Creditors), GRNI (Current Liabilities
 Sample data demonstrates the cycle: two vendors (Maharashtra steel trader, Karnataka IT vendor with 194J TDS), stock/expense/asset items, an approved PR → PO → GRN → invoice (partially paid), and an inter-state service invoice with IGST + TDS.
 
 P2P limitations: single currency (INR), no quantity-based inventory valuation/consumption or COGS, no RCM, no e-invoice/e-way bill, approvals are status flags (no login enforcement), and GST/TDS remain summaries of entered data.
+
+## Finance module (General Ledger)
+
+Finance is the central ledger: Purchase (and every finance feature) posts through **one posting engine** (`postJournal`) that validates Dr = Cr > 0, period open/not locked, and ledgers existing/active **before** mutating state, so a document and its journal save atomically. Posted journals are immutable; corrections happen via reversal, debit note or a new journal. Voucher types have their own numbering series: Receipt (RV), Payment (PV), Journal (JV), Contra (CV), Depreciation (DEP), Opening (OP), Closing (CL).
+
+Default chart of accounts (real estate / construction, auto-created only if missing, existing ledgers such as Cash/Office Rent/Sales Income are reused as aliases): Cash in Hand, Bank Account, Trade Receivables, Inventory/WIP, Input CGST/SGST/IGST, TDS Receivable, Vendor Advance, Plant & Machinery, Accumulated Depreciation, Prepaid Expenses; Trade Payables, GRNI, Output CGST/SGST/IGST, TDS/TCS Payable, Salary Payable, Customer Advance, Loans; Capital Account, Retained Earnings; Sales Revenue, Service/Other Income; Purchases, Construction Cost, Salary, Rent, Professional Fees, Depreciation, Interest, Admin. Balance sheet / P&L classification follows the COA root; contra accounts (Accumulated Depreciation) net against assets.
+
+Screens: **Finance → Chart of Accounts** (tree, add group/ledger), **Periods** (create FY April–March, close/lock/reopen months, opening-balance check), **Bank & BRS** (bank accounts, paste/file CSV statement import `Date,Description,Debit,Credit`, auto-match by amount within 7 days, manual match/unmatch, book vs statement BRS), **GST** (input/output by component, set-off journal Dr Output GST / Cr Input GST, GST challan, GSTR-1/3B CSV), **TDS** (section-wise payable, challan Dr TDS Payable / Cr Bank, 26Q CSV), **Fixed Assets** (register, SLM/WDV, depreciation run Dr Depreciation Expense / Cr Accumulated Depreciation), **Accruals** (prepaid Dr Prepaid / Cr Bank; provision Dr Expense / Cr Salary Payable; auto-reversal due list), **Year-End** (closing journal P&L → Retained Earnings, FY periods locked, balance-sheet opening balances snapshotted, next FY created; reports are date-filtered so the next FY starts from carried balances). Roles map from User Management permissions for display — Draft = Maker, HOD = Checker, Approval/Admin = Approver, View = Auditor — but there is no login enforcement in this front-end app.
+
+Finance data schema (localStorage collections, included in JSON backup/restore): `accountGroups`, `financialYears`, `accountingPeriods`, `bankAccounts`, `bankStatements`, `bankReconciliations`, `fixedAssets`, `accruals`, `taxChallans`, `yearEndClosings` — alongside the masters, ledgers, vouchers and P2P collections.
+
+Finance limitations: INR only (no multi-currency), GST/TDS outputs are summaries of entered data (no return filing or statutory validation; GST set-off is component-wise without cross-utilisation rules), registering a fixed asset does not post its purchase (buy via Purchase fixed-asset item or a payment voucher), customer outstanding depends on receipt vouchers until a Sales module exists, comparative/filtered balance sheets exclude global opening balances, and period/role controls are local configuration, not server security.
 
 ## Run locally
 

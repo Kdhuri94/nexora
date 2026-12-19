@@ -899,3 +899,10 @@ dialog::backdrop{background:rgba(0,0,0,.78);backdrop-filter:blur(6px)}
 .p2p-line-row select,.p2p-line-row input{width:100%}
 .p2p-lock{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:18px 0 6px;color:#b9cdf5}
 @media(max-width:640px){.p2p-line-row{grid-template-columns:1fr 1fr auto}}
+
+/* Finance module (v6): black background, blue data surfaces */
+#financeBody .summary-list{max-width:760px}
+#financeBody .data-actions{margin-top:16px}
+#ledgerStatementPanel .panel-heading h3{color:#dbeafe}
+.data-actions{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+@media print{.p2p-tabs,#financeTabs,.data-actions{display:none!important}}

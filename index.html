@@ -9,7 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=4">
   <link rel="shortcut icon" href="assets/favicon.svg?v=4">
   <link rel="apple-touch-icon" href="assets/favicon.svg?v=4">
-  <link rel="stylesheet" href="styles.css?v=5.0">
+  <link rel="stylesheet" href="styles.css?v=6.0">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -23,6 +23,7 @@
       <a class="nav" href="#projects" data-view="projects"><span aria-hidden="true">⌂</span> Projects</a>
       <a class="nav" href="#vouchers" data-view="vouchers"><span aria-hidden="true">⇄</span> Vouchers</a>
       <a class="nav" href="#purchase" data-view="purchase"><span aria-hidden="true">🛒</span> Purchase</a>
+      <a class="nav" href="#finance" data-view="finance"><span aria-hidden="true">₹</span> Finance</a>
       <a class="nav" href="#ledgers" data-view="ledgers"><span aria-hidden="true">☰</span> Ledgers</a>
       <a class="nav" href="#reports" data-view="reports"><span aria-hidden="true">▤</span> Reports</a>
       <a class="nav" href="#users" data-view="users"><span aria-hidden="true">♟</span> Users</a>
@@ -116,13 +117,14 @@
         </article>
 
         <section class="panel dash-modules" aria-label="Software modules">
-          <div class="panel-heading"><div><h2>My modules</h2><p class="muted">Masters, vouchers, reports &amp; backup</p></div><span class="tag">8 modules</span></div>
+          <div class="panel-heading"><div><h2>My modules</h2><p class="muted">Masters, vouchers, reports &amp; backup</p></div><span class="tag">9 modules</span></div>
           <div class="module-grid">
             <a class="module-card" href="#companies"><span aria-hidden="true">▣</span><strong>Company Master</strong><small>Companies, tax &amp; registration details</small></a>
             <a class="module-card" href="#projects"><span aria-hidden="true">⌂</span><strong>Project Master</strong><small>Projects under each company</small></a>
             <a class="module-card" href="#users"><span aria-hidden="true">♟</span><strong>User Management</strong><small>Create users, roles &amp; access</small></a>
             <a class="module-card" href="#vouchers"><span aria-hidden="true">⇄</span><strong>Vouchers</strong><small>Receipt, payment, journal &amp; contra entries</small></a>
             <a class="module-card" href="#purchase"><span aria-hidden="true">🛒</span><strong>Purchase (P2P)</strong><small>Vendors, PO, GRN, invoices, payments</small></a>
+            <a class="module-card" href="#finance"><span aria-hidden="true">₹</span><strong>Finance</strong><small>COA, periods, BRS, GST/TDS, assets, year-end</small></a>
             <a class="module-card" href="#ledgers"><span aria-hidden="true">☰</span><strong>Ledgers</strong><small>Ledger master, groups &amp; balances</small></a>
             <a class="module-card" href="#reports"><span aria-hidden="true">▤</span><strong>Reports</strong><small>Trial balance &amp; profit &amp; loss</small></a>
             <a class="module-card" href="#data"><span aria-hidden="true">⤓</span><strong>Backup &amp; Data</strong><small>JSON backup, restore &amp; sample data</small></a>
@@ -148,7 +150,7 @@
           <input id="searchInput" type="search" placeholder="Search number, ledger, narration…">
           <label class="sr-only" for="typeFilter">Filter by voucher type</label>
           <select id="typeFilter">
-            <option value="">All types</option><option>Receipt</option><option>Payment</option><option>Journal</option><option>Contra</option>
+            <option value="">All types</option><option>Receipt</option><option>Payment</option><option>Journal</option><option>Contra</option><option>Depreciation</option><option>Opening</option><option>Closing</option>
           </select>
           <label class="sr-only" for="voucherCompanyFilter">Filter by company</label>
           <select id="voucherCompanyFilter"></select>
@@ -203,6 +205,12 @@
     <section class="panel" id="purchaseBody"></section>
     </section>
 
+    <section class="view" id="finance" data-view-panel="finance" hidden>
+    <div class="view-head"><p class="eyebrow">FINANCE / GENERAL LEDGER</p><h2>Finance &amp; Accounting</h2><p class="muted">Chart of accounts, periods, bank reconciliation, GST/TDS, fixed assets, accruals and year-end — the central ledger every module posts into.</p></div>
+    <div class="p2p-tabs" id="financeTabs" role="tablist" aria-label="Finance sections"></div>
+    <section class="panel" id="financeBody"></section>
+    </section>
+
     <section class="view" id="ledgers" data-view-panel="ledgers" hidden>
     <div class="view-head"><p class="eyebrow">LEDGERS</p><h2>Ledger master</h2><p class="muted">Create ledgers, assign groups and check live balances.</p></div>
     <section class="panel">
@@ -226,23 +234,31 @@
     </section>
 
     <section id="reports" class="view reports" data-view-panel="reports" hidden>
-      <div class="section-head"><div><p class="eyebrow">REPORTS</p><h2>Trial balance &amp; profit &amp; loss</h2></div>
+      <div class="section-head"><div><p class="eyebrow">REPORTS</p><h2>Trial balance, P&amp;L, balance sheet &amp; cash flow</h2></div>
       <button class="secondary" id="printBtn" type="button">Print reports</button></div>
       <section class="panel filter-panel" aria-label="Report filters">
         <div class="filter-row">
           <label>Company<select id="reportCompanyFilter"></select></label>
           <label>Project<select id="reportProjectFilter"></select></label>
+          <label>From<input type="date" id="reportFrom"></label>
+          <label>To<input type="date" id="reportTo"></label>
           <p class="muted" id="reportFilterNote">Showing all companies and projects.</p>
         </div>
       </section>
       <h3 class="report-title" id="reportTitle">All companies · All projects</h3>
+      <div class="data-actions" aria-label="Report exports">
+        <button class="secondary" type="button" data-report-export="trial">Export TB CSV</button>
+        <button class="secondary" type="button" data-report-export="pl">Export P&amp;L CSV</button>
+        <button class="secondary" type="button" data-report-export="bs">Export BS CSV</button>
+        <button class="secondary" type="button" data-report-export="daybook">Export Day Book CSV</button>
+      </div>
       <div class="grid-2">
         <article class="panel">
-          <div class="panel-heading"><div><h3>Trial balance</h3><p class="muted">Opening balances + filtered vouchers</p></div></div>
+          <div class="panel-heading"><div><h3>Trial balance</h3><p class="muted">Opening + period Dr/Cr = closing · click a ledger for its statement</p></div></div>
           <div class="table-wrap">
-            <table><thead><tr><th>LEDGER</th><th>GROUP</th><th class="right">DEBIT</th><th class="right">CREDIT</th></tr></thead>
+            <table><thead><tr><th>LEDGER</th><th>GROUP</th><th class="right">OPENING</th><th class="right">PERIOD DR</th><th class="right">PERIOD CR</th><th class="right">CLOSING</th></tr></thead>
             <tbody id="trialRows"></tbody>
-            <tfoot><tr><th colspan="2">Total</th><th class="right" id="trialDebitTotal">₹0</th><th class="right" id="trialCreditTotal">₹0</th></tr></tfoot></table>
+            <tfoot><tr><th colspan="5">Closing total</th><th class="right"><span id="trialDebitTotal">₹0</span> Dr / <span id="trialCreditTotal">₹0</span> Cr</th></tr></tfoot></table>
           </div>
           <p class="balance-note" id="trialNote" aria-live="polite"></p>
         </article>
@@ -252,6 +268,7 @@
           <dl class="summary-list" id="plIncome"></dl>
           <h4 class="report-sub">Expenses</h4>
           <dl class="summary-list" id="plExpenses"></dl>
+          <p class="balance-note" id="plGross"></p>
           <dl class="summary-list"><div class="total"><dt id="plResultLabel">Net profit</dt><dd id="plResult">₹0</dd></div></dl>
         </article>
       </div>
@@ -274,6 +291,28 @@
           <dl class="summary-list"><div class="total"><dt>Total liabilities + retained</dt><dd id="bsTotalLiab">₹0</dd></div></dl></div>
         </div>
         <p class="balance-note" id="bsNote" aria-live="polite"></p>
+      </article>
+      <article class="panel">
+        <div class="panel-heading"><div><h3>Cash flow (indirect)</h3><p class="muted">Net profit + depreciation ± working capital, investing, financing</p></div></div>
+        <dl class="summary-list" id="cashFlowRows"></dl>
+        <p class="balance-note" id="cashFlowNote" aria-live="polite"></p>
+      </article>
+      <div class="grid-2">
+        <article class="panel">
+          <div class="panel-heading"><div><h3>Day book</h3><p class="muted">All vouchers in period · click number for journal</p></div></div>
+          <div class="table-wrap"><table><thead><tr><th>DATE</th><th>VOUCHER</th><th>TYPE</th><th>NARRATION</th><th class="right">DEBIT</th><th class="right">CREDIT</th></tr></thead>
+          <tbody id="dayBookRows"></tbody></table></div>
+        </article>
+        <article class="panel">
+          <div class="panel-heading"><div><h3>Group summary</h3><p class="muted">Opening + period = closing, by account group</p></div></div>
+          <div class="table-wrap"><table><thead><tr><th>GROUP</th><th>ROOT</th><th class="right">OPENING</th><th class="right">DR</th><th class="right">CR</th><th class="right">CLOSING</th></tr></thead>
+          <tbody id="groupSummaryRows"></tbody></table></div>
+        </article>
+      </div>
+      <article class="panel" id="ledgerStatementPanel" hidden>
+        <div class="panel-heading"><div><h3 id="ledgerStatementTitle">Ledger statement</h3><p class="muted">Drill-down: report → ledger → voucher</p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>DATE</th><th>VOUCHER</th><th>TYPE</th><th>NARRATION</th><th class="right">DEBIT</th><th class="right">CREDIT</th><th class="right">BALANCE</th></tr></thead>
+        <tbody id="ledgerStatementRows"></tbody></table></div>
       </article>
     </section>
 
@@ -383,7 +422,16 @@
     </form>
   </dialog>
 
+  <dialog id="financeDialog" class="wide-dialog" aria-labelledby="financeDialogTitle">
+    <form id="financeForm" method="dialog" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">FINANCE / GL</p><h2 id="financeDialogTitle">Finance</h2></div><button type="button" class="close" id="closeFinanceDialog" aria-label="Close">×</button></div>
+      <div id="financeFields" class="master-fields"></div>
+      <p class="form-error" id="financeError" role="alert"></p>
+      <button class="primary full" type="submit" id="financeSubmit">Save</button>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=5.0"></script>
+  <script src="app.js?v=6.0"></script>
 </body>
 </html>

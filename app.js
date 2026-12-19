@@ -8,7 +8,8 @@
    Payment: Dr expense/vendor, Dr Input GST, Cr TDS Payable, Cr bank/cash (net).
    Journal / Contra: Dr one ledger, Cr another (no GST/TDS). */
 
-const STORAGE_KEY = "ledgerflow-state-v4";
+const STORAGE_KEY = "ledgerflow-state-v5";
+const V4_STORAGE_KEY = "ledgerflow-state-v4";
 const V3_STORAGE_KEY = "ledgerflow-state-v3";
 const V2_STORAGE_KEY = "ledgerflow-state-v2";
 const LEGACY_KEY = "ledgerflow-transactions-v1";
@@ -23,7 +24,56 @@ const INCOME_GROUPS = new Set(["Direct Income", "Indirect Income"]);
 const EXPENSE_GROUPS = new Set(["Direct Expenses", "Indirect Expenses"]);
 const CASH_BANK_GROUPS = new Set(["Cash-in-Hand", "Bank Accounts"]);
 const TAX_LEDGERS = ["GST Payable", "Input GST", "TDS Payable", "TDS Receivable"];
-const VOUCHER_PREFIX = { Receipt: "RV", Payment: "PV", Journal: "JV", Contra: "CV" };
+const VOUCHER_PREFIX = { Receipt: "RV", Payment: "PV", Journal: "JV", Contra: "CV",
+  Depreciation: "DEP", Opening: "OP", Closing: "CL" };
+const FINANCE_COLLECTIONS = ["accountGroups", "financialYears", "accountingPeriods",
+  "bankAccounts", "bankStatements", "bankReconciliations", "fixedAssets", "accruals",
+  "taxChallans", "yearEndClosings"];
+const GROUP_ROOT = {
+  "Cash-in-Hand": "Assets", "Bank Accounts": "Assets", "Sundry Debtors": "Assets",
+  "Current Assets": "Assets", "Fixed Assets": "Assets", "Loans & Advances": "Assets",
+  "Sundry Creditors": "Liabilities", "Current Liabilities": "Liabilities",
+  "Duties & Taxes": "Liabilities", "Capital Account": "Equity",
+  "Direct Income": "Income", "Indirect Income": "Income",
+  "Direct Expenses": "Expenses", "Indirect Expenses": "Expenses"
+};
+const FINANCE_COA = [
+  ["Cash in Hand", "Cash-in-Hand", "Dr", ["Cash"]],
+  ["Bank Account", "Bank Accounts", "Dr", []],
+  ["Trade Receivables", "Sundry Debtors", "Dr", []],
+  ["Inventory / WIP", "Current Assets", "Dr", ["Inventory - Stock in Hand"]],
+  ["Input CGST", "Current Assets", "Dr", []], ["Input SGST", "Current Assets", "Dr", []],
+  ["Input IGST", "Current Assets", "Dr", []], ["Input GST", "Current Assets", "Dr", []],
+  ["TDS Receivable", "Current Assets", "Dr", []],
+  ["Vendor Advance", "Loans & Advances", "Dr", []],
+  ["Plant & Machinery", "Fixed Assets", "Dr", []],
+  ["Accumulated Depreciation", "Fixed Assets", "Cr", []],
+  ["Prepaid Expenses", "Current Assets", "Dr", []],
+  ["Trade Payables", "Sundry Creditors", "Cr", []],
+  ["GRNI - Goods Received Not Invoiced", "Current Liabilities", "Cr", []],
+  ["Output CGST", "Duties & Taxes", "Cr", []], ["Output SGST", "Duties & Taxes", "Cr", []],
+  ["Output IGST", "Duties & Taxes", "Cr", []], ["GST Payable", "Duties & Taxes", "Cr", []],
+  ["TDS Payable", "Duties & Taxes", "Cr", []], ["TCS Payable", "Duties & Taxes", "Cr", []],
+  ["Salary Payable", "Current Liabilities", "Cr", []],
+  ["Customer Advance", "Current Liabilities", "Cr", []],
+  ["Loans", "Current Liabilities", "Cr", []],
+  ["Capital Account", "Capital Account", "Cr", []],
+  ["Retained Earnings", "Capital Account", "Cr", []],
+  ["Sales Revenue", "Direct Income", "Cr", ["Sales Income"]],
+  ["Service Income", "Indirect Income", "Cr", []],
+  ["Other Income", "Indirect Income", "Cr", []],
+  ["Purchases", "Direct Expenses", "Dr", []],
+  ["Construction Cost", "Direct Expenses", "Dr", []],
+  ["Salary Expense", "Indirect Expenses", "Dr", []],
+  ["Rent", "Indirect Expenses", "Dr", ["Office Rent"]],
+  ["Professional Fees", "Indirect Expenses", "Dr", []],
+  ["Depreciation Expense", "Indirect Expenses", "Dr", []],
+  ["Interest Expense", "Indirect Expenses", "Dr", []],
+  ["Admin Expenses", "Indirect Expenses", "Dr", []]
+];
+const FINANCE_TABS = [["coa", "Chart of Accounts"], ["periods", "Periods"],
+  ["bank", "Bank & BRS"], ["gst", "GST"], ["tds", "TDS"],
+  ["assets", "Fixed Assets"], ["accruals", "Accruals"], ["yearend", "Year-End"]];
 const P2P_LEDGERS = [
   ["Trade Payables", "Sundry Creditors", "Cr"],
   ["GRNI - Goods Received Not Invoiced", "Current Liabilities", "Cr"],
@@ -81,7 +131,7 @@ function defaultLedgers() {
 }
 
 
-const MODULES = ["Dashboard", "Companies", "Projects", "Vouchers", "Purchase", "Ledgers", "Reports", "Users", "Backup & Data"];
+const MODULES = ["Dashboard", "Companies", "Projects", "Vouchers", "Purchase", "Finance", "Ledgers", "Reports", "Users", "Backup & Data"];
 const PERMISSIONS = ["Admin", "HOD", "Approval", "Draft", "View"];
 const COMPANY_STATUSES = ["Ltd Company", "Private Limited", "LLP", "Partnership", "Proprietorship", "Trust", "Society", "Other"];
 const DEMO_HASHES = {
@@ -167,7 +217,7 @@ function sampleProjects() {
 function emptyState() {
   const companies = [defaultCompany()];
   const projects = [defaultProject(companies[0].id)];
-  return withP2PDefaults({ version: 4, ledgers: defaultLedgers(), vouchers: [], companies, projects,
+  return withP2PDefaults({ version: 5, ledgers: defaultLedgers(), vouchers: [], companies, projects,
     users: seedUsers(companies, projects).slice(0, 1) });
 }
 
@@ -210,7 +260,7 @@ function sampleState() {
     v(0, 8, "PV-205", "Payment", "Salary Expense", "Bank Account", 48000, 0, 0, "Staff salary"),
     v(0, 10, "CV-401", "Contra", "Cash", "Bank Account", 10000, 0, 0, "Cash withdrawn for office use")
   ];
-  const st = withP2PDefaults({ version: 4, ledgers, vouchers, companies, projects, users: seedUsers(companies, projects) });
+  const st = withP2PDefaults({ version: 5, ledgers, vouchers, companies, projects, users: seedUsers(companies, projects) });
   seedP2P(st);
   return st;
 }
@@ -289,7 +339,8 @@ function sanitizeState(raw) {
       name: l.name.trim(),
       group: GROUPS.includes(l.group) ? l.group : "Current Assets",
       openingBalance: Math.max(0, round2(l.openingBalance)),
-      openingType: l.openingType === "Cr" ? "Cr" : "Dr"
+      openingType: l.openingType === "Cr" ? "Cr" : "Dr",
+      groupId: str(l.groupId), active: l.active === false ? false : true
     }));
   const hadMasters = Array.isArray(raw.companies) && raw.companies.length > 0;
   let companies = sanitizeCompanies(raw.companies);
@@ -314,7 +365,7 @@ function sanitizeState(raw) {
         id: String(t.id || uid()),
         date: /^\d{4}-\d{2}-\d{2}$/.test(t.date) ? t.date : todayISO(),
         number: String(t.number || "V-1").trim(),
-        type: ["Receipt", "Payment", "Journal", "Contra"].includes(t.type) ? t.type : "Journal",
+        type: ["Receipt", "Payment", "Journal", "Contra", "Depreciation", "Opening", "Closing"].includes(t.type) ? t.type : "Journal",
         debitLedgerId: t.debitLedgerId,
         creditLedgerId: t.creditLedgerId,
         amount: round2(t.amount),
@@ -328,7 +379,7 @@ function sanitizeState(raw) {
         immutable: Boolean(t.immutable)
       };
     });
-  const base = { version: 4, ledgers, vouchers, companies, projects, users };
+  const base = { version: 5, ledgers, vouchers, companies, projects, users };
   return sanitizeP2P(raw, base);
 }
 
@@ -373,7 +424,7 @@ function migrateLegacy() {
 }
 
 function loadState() {
-  for (const key of [STORAGE_KEY, V3_STORAGE_KEY, V2_STORAGE_KEY]) {
+  for (const key of [STORAGE_KEY, V4_STORAGE_KEY, V3_STORAGE_KEY, V2_STORAGE_KEY]) {
     try {
       const saved = localStorage.getItem(key);
       if (saved) {
@@ -759,77 +810,70 @@ function deleteLedger(ledger) {
   }
 }
 
+function reportOpts() {
+  return { companyId: $("#reportCompanyFilter")?.value || "",
+    projectId: $("#reportProjectFilter")?.value || "",
+    from: $("#reportFrom")?.value || "", to: $("#reportTo")?.value || "" };
+}
 function renderReports() {
-  const vouchers = reportVouchers();
-  const filtered = Boolean($("#reportCompanyFilter").value || $("#reportProjectFilter").value);
-  const balances = ledgerBalances(!filtered, vouchers);
+  const opts = reportOpts();
+  const vouchers = filteredVouchers(state, opts);
+  const tb = trialBalanceRows(state, opts);
   const body = $("#trialRows");
   body.innerHTML = "";
-  let debitTotal = 0, creditTotal = 0;
-  state.ledgers
-    .map((l) => ({ ledger: l, balance: balances.get(l.id) }))
-    .filter((row) => row.balance !== 0)
-    .sort((a, b) => a.ledger.group.localeCompare(b.ledger.group) || a.ledger.name.localeCompare(b.ledger.name))
-    .forEach(({ ledger, balance }) => {
-      const tr = document.createElement("tr");
-      tr.append(el("td", "amount", ledger.name));
-      tr.append(el("td", "", ledger.group));
-      tr.append(el("td", "right", balance > 0 ? money(balance) : "—"));
-      tr.append(el("td", "right", balance < 0 ? money(-balance) : "—"));
-      body.append(tr);
-      if (balance > 0) debitTotal += balance; else creditTotal += -balance;
-    });
+  tb.rows.sort((a, b) => a.root.localeCompare(b.root) || a.group.localeCompare(b.group) ||
+    a.name.localeCompare(b.name)).forEach((row) => {
+    const tr = document.createElement("tr");
+    const nameCell = el("td", "amount", row.name);
+    nameCell.title = "Click for ledger statement";
+    nameCell.style.cursor = "pointer";
+    nameCell.addEventListener("click", () => renderLedgerStatement(row.ledgerId));
+    tr.append(nameCell, el("td", "", row.group),
+      el("td", "right", row.opening ? `${money(Math.abs(row.opening))} ${row.opening > 0 ? "Dr" : "Cr"}` : "—"),
+      el("td", "right", row.debit ? money(row.debit) : "—"),
+      el("td", "right", row.credit ? money(row.credit) : "—"),
+      el("td", "right amount", row.closing ? `${money(Math.abs(row.closing))} ${row.closing > 0 ? "Dr" : "Cr"}` : money(0)));
+    body.append(tr);
+  });
   if (!body.children.length) {
     const tr = document.createElement("tr");
     const td = el("td", "", "No balances yet.");
-    td.colSpan = 4;
+    td.colSpan = 6;
     tr.append(td);
     body.append(tr);
   }
-  $("#trialDebitTotal").textContent = money(debitTotal);
-  $("#trialCreditTotal").textContent = money(creditTotal);
-  const diff = round2(debitTotal - creditTotal);
+  $("#trialDebitTotal").textContent = money(tb.totals.closingDebit);
+  $("#trialCreditTotal").textContent = money(tb.totals.closingCredit);
   const note = $("#trialNote");
-  if (diff === 0) {
-    note.textContent = "✓ Trial balance agrees — total debits equal total credits.";
-    note.className = "balance-note";
-  } else {
-    note.textContent = filtered
-      ? `Difference of ${money(Math.abs(diff))} in this filtered view (opening balances are included only in the all-companies view).`
-      : `Difference of ${money(Math.abs(diff))} — check opening balances (total Dr openings should equal total Cr openings).`;
-    note.className = "balance-note warn";
-  }
+  note.textContent = tb.totals.agrees
+    ? `✓ Trial balance agrees — closing Dr ${money(tb.totals.closingDebit)} = Cr ${money(tb.totals.closingCredit)} (opening + period Dr/Cr = closing).`
+    : `Difference of ${money(Math.abs(tb.totals.closingDebit - tb.totals.closingCredit))} — check opening balances (total Dr openings should equal total Cr openings)${opts.companyId || opts.projectId ? "; filtered views exclude global opening balances" : ""}.`;
+  note.className = "balance-note" + (tb.totals.agrees ? "" : " warn");
 
-  const movements = ledgerBalances(false, vouchers);
-  const fillPl = (container, groups, sign) => {
+  const pl = profitLossData(state, opts);
+  const prevOpts = previousPeriod(opts);
+  const prevPl = prevOpts ? profitLossData(state, prevOpts) : null;
+  const fillSection = (container, sections) => {
     container.innerHTML = "";
-    let total = 0;
-    state.ledgers
-      .filter((l) => groups.has(l.group))
-      .map((l) => ({ name: l.name, value: round2(sign * movements.get(l.id)) }))
-      .filter((row) => row.value !== 0)
-      .sort((a, b) => b.value - a.value)
-      .forEach((row) => {
-        total += row.value;
+    sections.forEach(([label, section]) => {
+      const head = document.createElement("div");
+      head.append(el("dt", "", label), el("dd", "", money(section.total)));
+      container.append(head);
+      section.rows.forEach((row) => {
         const div = document.createElement("div");
-        div.append(el("dt", "", row.name), el("dd", "", money(row.value)));
+        div.append(el("dt", "", `· ${row.name}`), el("dd", "", money(row.amount)));
         container.append(div);
       });
-    if (!container.children.length) {
-      const div = document.createElement("div");
-      div.append(el("dt", "", "None recorded"), el("dd", "", money(0)));
-      container.append(div);
-    }
-    const totalDiv = el("div", "total");
-    totalDiv.append(el("dt", "", "Total"), el("dd", "", money(total)));
-    container.append(totalDiv);
-    return round2(total);
+    });
   };
-  const income = fillPl($("#plIncome"), INCOME_GROUPS, -1);
-  const expenses = fillPl($("#plExpenses"), EXPENSE_GROUPS, 1);
-  const result = round2(income - expenses);
-  $("#plResultLabel").textContent = result >= 0 ? "Net profit" : "Net loss";
-  $("#plResult").textContent = money(Math.abs(result));
+  fillSection($("#plIncome"), [["Direct Income", pl.directIncome], ["Indirect Income", pl.indirectIncome]]);
+  fillSection($("#plExpenses"), [["Direct Expenses", pl.directExpenses], ["Indirect Expenses", pl.indirectExpenses]]);
+  const grossNode = $("#plGross");
+  if (grossNode) grossNode.textContent =
+    `Gross profit ${money(pl.grossProfit)} · Net profit ${money(pl.netProfit)}` +
+    (prevPl ? ` · Previous period net ${money(prevPl.netProfit)}` : "");
+  $("#plResultLabel").textContent = pl.netProfit >= 0 ? "Net profit" : "Net loss";
+  $("#plResult").textContent = money(Math.abs(pl.netProfit));
   const tax = taxSummary(vouchers);
   $("#repGstOutput").textContent = money(tax.output);
   $("#repGstInput").textContent = money(tax.input);
@@ -837,6 +881,100 @@ function renderReports() {
   $("#repTdsPayable").textContent = money(tax.tdsPayable);
   $("#repTdsReceivable").textContent = money(tax.tdsReceivable);
   renderBalanceSheet();
+  renderCashFlow(opts);
+  renderDayBook(opts);
+  renderGroupSummary(opts);
+}
+function renderCashFlow(opts) {
+  const node = $("#cashFlowRows");
+  if (!node) return;
+  const cf = cashFlowData(state, opts);
+  node.innerHTML = "";
+  const add = (label, value, total) => {
+    const div = el("div", total ? "total" : "");
+    div.append(el("dt", "", label), el("dd", "", money(value)));
+    node.append(div);
+  };
+  add("Opening cash & bank", cf.openingCash);
+  add("Net profit / (loss)", cf.netProfit);
+  add("Add: Depreciation", cf.depreciation);
+  cf.wcRows.forEach((r) => add(`Working capital: ${r.name}`, r.amount));
+  add("Cash from operations", cf.operating, true);
+  cf.invRows.forEach((r) => add(`Investing: ${r.name}`, r.amount));
+  add("Cash from investing", cf.investing, true);
+  cf.finRows.forEach((r) => add(`Financing: ${r.name}`, r.amount));
+  add("Cash from financing", cf.financing, true);
+  add("Net change in cash & bank", cf.netChange, true);
+  add("Closing cash & bank", cf.closingCash, true);
+  const note = $("#cashFlowNote");
+  if (note) {
+    note.textContent = cf.ties
+      ? "✓ Cash flow ties: opening + net change = closing cash & bank."
+      : "Cash flow does not tie — check opening balances / filters.";
+    note.className = "balance-note" + (cf.ties ? "" : " warn");
+  }
+}
+function renderDayBook(opts) {
+  const body = $("#dayBookRows");
+  if (!body) return;
+  body.innerHTML = "";
+  dayBookRows(state, opts).slice(-100).forEach((r) => {
+    const tr = document.createElement("tr");
+    const numberCell = el("td", "amount", r.number);
+    numberCell.style.cursor = "pointer";
+    numberCell.title = "Click for journal";
+    numberCell.addEventListener("click", () => showJournal(r.id));
+    tr.append(el("td", "", fmtDate(r.date)), numberCell, el("td", "", r.type),
+      el("td", "", r.narration || "—"),
+      el("td", "right", money(r.debit)), el("td", "right", money(r.credit)));
+    body.append(tr);
+  });
+  if (!body.children.length) {
+    const tr = document.createElement("tr");
+    const td = el("td", "", "No vouchers in this period.");
+    td.colSpan = 6; tr.append(td); body.append(tr);
+  }
+}
+function renderGroupSummary(opts) {
+  const body = $("#groupSummaryRows");
+  if (!body) return;
+  body.innerHTML = "";
+  groupSummaryRows(state, opts).forEach((r) => {
+    const tr = document.createElement("tr");
+    tr.append(el("td", "amount", r.group), el("td", "", r.root),
+      el("td", "right", r.opening ? `${money(Math.abs(r.opening))} ${r.opening > 0 ? "Dr" : "Cr"}` : "—"),
+      el("td", "right", money(r.debit)), el("td", "right", money(r.credit)),
+      el("td", "right amount", r.closing ? `${money(Math.abs(r.closing))} ${r.closing > 0 ? "Dr" : "Cr"}` : money(0)));
+    body.append(tr);
+  });
+}
+function renderLedgerStatement(ledgerId) {
+  const panel = $("#ledgerStatementPanel");
+  if (!panel) return;
+  const stmt = ledgerStatement(state, ledgerId, reportOpts());
+  panel.hidden = false;
+  $("#ledgerStatementTitle").textContent =
+    `Ledger: ${stmt.ledger.name} (${stmt.ledger.group}) · Opening ${money(Math.abs(stmt.opening))} ${stmt.opening >= 0 ? "Dr" : "Cr"} · Closing ${money(Math.abs(stmt.closing))} ${stmt.closing >= 0 ? "Dr" : "Cr"}`;
+  const body = $("#ledgerStatementRows");
+  body.innerHTML = "";
+  stmt.rows.forEach((r) => {
+    const tr = document.createElement("tr");
+    const numberCell = el("td", "amount", r.number);
+    numberCell.style.cursor = "pointer";
+    numberCell.addEventListener("click", () => showJournal(r.voucherId));
+    tr.append(el("td", "", fmtDate(r.date)), numberCell, el("td", "", r.type),
+      el("td", "", r.narration || "—"),
+      el("td", "right", r.debit ? money(r.debit) : "—"),
+      el("td", "right", r.credit ? money(r.credit) : "—"),
+      el("td", "right amount", `${money(Math.abs(r.balance))} ${r.balance >= 0 ? "Dr" : "Cr"}`));
+    body.append(tr);
+  });
+  if (!stmt.rows.length) {
+    const tr = document.createElement("tr");
+    const td = el("td", "", "No entries in this period.");
+    td.colSpan = 7; tr.append(td); body.append(tr);
+  }
+  panel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function fillLedgerSelect(select, selectedId) {
@@ -854,6 +992,7 @@ function fillLedgerSelect(select, selectedId) {
 
 function render() {
   ensureTaxLedgers();
+  ensureFinanceDefaults(state);
   renderFilterSelects();
   renderKpis();
   renderChart();
@@ -864,6 +1003,7 @@ function render() {
   renderUsers();
   renderLedgers();
   renderPurchase();
+  renderFinance();
   renderReports();
   fillLedgerSelect($("#debitLedger"));
   fillLedgerSelect($("#creditLedger"));
@@ -1398,7 +1538,7 @@ function exportCsv() {
 
 /* ---------- events ---------- */
 
-const VIEWS = ["dashboard", "companies", "projects", "vouchers", "purchase", "ledgers", "reports", "users", "data"];
+const VIEWS = ["dashboard", "companies", "projects", "vouchers", "purchase", "finance", "ledgers", "reports", "users", "data"];
 function showView(name) {
   const view = VIEWS.includes(name) ? name : "dashboard";
   document.querySelectorAll("[data-view-panel]").forEach((panel) => {
@@ -1406,7 +1546,7 @@ function showView(name) {
   });
   const crumb = $("#crumbView");
   if (crumb) crumb.textContent = { dashboard: "Dashboard", companies: "Companies", projects: "Projects",
-    vouchers: "Vouchers", purchase: "Purchase", ledgers: "Ledgers", reports: "Reports", users: "Users", data: "Backup & Data" }[view] || "Dashboard";
+    vouchers: "Vouchers", purchase: "Purchase", finance: "Finance", ledgers: "Ledgers", reports: "Reports", users: "Users", data: "Backup & Data" }[view] || "Dashboard";
   document.querySelectorAll(".nav[data-view]").forEach((link) => {
     const active = link.dataset.view === view;
     link.classList.toggle("active", active);
@@ -1452,6 +1592,15 @@ function init() {
   $("#ledgerSearch").addEventListener("input", renderLedgers);
   $("#exportBtn").addEventListener("click", exportCsv);
   $("#closeP2PDialog")?.addEventListener("click", () => $("#p2pDialog").close());
+  $("#closeFinanceDialog")?.addEventListener("click", () => $("#financeDialog").close());
+  $("#financeForm")?.addEventListener("submit", (event) => { event.preventDefault(); submitFinanceDialog(); });
+  ["#reportFrom", "#reportTo"].forEach((sel) => $(sel)?.addEventListener("change", renderReports));
+  document.querySelectorAll("[data-report-export]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.reportExport;
+      download(`nexora-${kind}.csv`, reportCsv(state, kind, reportOpts()), "text/csv;charset=utf-8;");
+      toast("Report exported to CSV (opens in Excel).");
+    }));
   $("#p2pForm")?.addEventListener("submit", (event) => { event.preventDefault(); submitP2PDialog(); });
   $("#printBtn").addEventListener("click", () => window.print());
 
@@ -1538,6 +1687,9 @@ function init() {
     if (projectId && projectById(projectId)?.companyId !== companyId) {
       error.textContent = "Selected project does not belong to the selected company."; return;
     }
+    try {
+      checkPeriodLock(state, $("#voucherDate").value || todayISO(), companyId);
+    } catch (err) { error.textContent = err.message; return; }
     const voucher = {
       id: editingVoucherId || uid(),
       date: $("#voucherDate").value || todayISO(),
@@ -1566,12 +1718,15 @@ function init() {
         l.name.toLowerCase() === name.toLowerCase())) {
       error.textContent = "A ledger with this name already exists."; return;
     }
+    const existingLedger = editingLedgerId ? ledgerById(editingLedgerId) : null;
     const ledger = {
       id: editingLedgerId || uid(),
       name,
       group: $("#ledgerGroup").value,
       openingBalance: Math.max(0, round2($("#openingBalance").value)),
-      openingType: $("#openingType").value
+      openingType: $("#openingType").value,
+      groupId: existingLedger?.group === $("#ledgerGroup").value ? (existingLedger.groupId || "") : "",
+      active: existingLedger ? existingLedger.active !== false : true
     };
     if (editingLedgerId) {
       state.ledgers = state.ledgers.map((l) => (l.id === editingLedgerId ? ledger : l));
@@ -1646,6 +1801,7 @@ function withP2PDefaults(st) {
   P2P_COLLECTIONS.forEach((key) => { if (!Array.isArray(st[key])) st[key] = []; });
   if (!st.periodLock || typeof st.periodLock !== "object") st.periodLock = { lockedUpto: "" };
   ensureP2PLedgers(st);
+  ensureFinanceDefaults(st);
   return st;
 }
 function ensureP2PLedgers(st) {
@@ -1664,6 +1820,12 @@ function sanitizeP2P(raw, base) {
   P2P_COLLECTIONS.forEach((key) => {
     if (Array.isArray(raw[key])) st[key] = raw[key].filter((d) => d && typeof d === "object");
   });
+  FINANCE_COLLECTIONS.forEach((key) => {
+    if (Array.isArray(raw[key]) && raw[key].length) {
+      st[key] = raw[key].filter((d) => d && typeof d === "object");
+    }
+  });
+  ensureFinanceDefaults(st);
   if (raw.periodLock && /^\d{4}-\d{2}-\d{2}$/.test(raw.periodLock.lockedUpto || "")) {
     st.periodLock = { lockedUpto: raw.periodLock.lockedUpto };
   }
@@ -1684,29 +1846,54 @@ function nextDocNumber(st, prefix, collection) {
   });
   return `${prefix}-${String(max + 1).padStart(3, "0")}`;
 }
-function checkPeriodLock(st, date) {
+function checkPeriodLock(st, date, companyId) {
   if (st.periodLock && st.periodLock.lockedUpto && date <= st.periodLock.lockedUpto) {
     throw new Error(`Period is locked up to ${st.periodLock.lockedUpto}; posting dated ${date} is blocked.`);
   }
+  const period = (st.accountingPeriods || []).find((pr) =>
+    (!companyId || pr.companyId === companyId) && date >= pr.startDate && date <= pr.endDate);
+  if (period && period.status !== "Open") {
+    throw new Error(`Accounting period ${period.label} is ${period.status}; posting dated ${date} is blocked.`);
+  }
 }
-/* Atomic balanced multi-line journal into the same voucher engine. */
+/* Central posting engine: the ONE service every module posts through.
+   Validates everything before mutating state (atomic), Dr = Cr > 0,
+   period open / not locked, ledgers exist and are active. Posted
+   journals are immutable; correction is via reversal / debit note. */
 function postJournal(st, doc) {
-  checkPeriodLock(st, doc.date);
-  const lines = doc.lines.filter((l) => l.ledgerId && (round2(l.debit) > 0 || round2(l.credit) > 0))
+  const date = doc.date || todayISO();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Posting date is invalid.");
+  const companyId = doc.companyId || st.companies[0]?.id || "";
+  checkPeriodLock(st, date, companyId);
+  const rawLines = doc.lines || [];
+  const lines = rawLines.filter((l) => l && l.ledgerId && (round2(l.debit) > 0 || round2(l.credit) > 0))
     .map((l) => ({ ledgerId: l.ledgerId, debit: round2(l.debit), credit: round2(l.credit) }));
-  const totalDr = round2(lines.reduce((s, l) => s + l.debit, 0));
-  const totalCr = round2(lines.reduce((s, l) => s + l.credit, 0));
+  if (lines.length !== rawLines.filter((l) => l && (round2(l.debit) > 0 || round2(l.credit) > 0)).length) {
+    throw new Error("Journal line is missing a ledger.");
+  }
+  lines.forEach((l) => {
+    const ledger = st.ledgers.find((x) => x.id === l.ledgerId);
+    if (!ledger) throw new Error("Journal line ledger does not exist.");
+    if (ledger.active === false) throw new Error(`Ledger "${ledger.name}" is inactive; posting blocked.`);
+    if (l.debit > 0 && l.credit > 0) throw new Error("A journal line cannot be both debit and credit.");
+  });
+  const totalDr = round2(lines.reduce((sum, l) => sum + l.debit, 0));
+  const totalCr = round2(lines.reduce((sum, l) => sum + l.credit, 0));
   if (!lines.length || totalDr <= 0) throw new Error("Journal has no posting lines.");
   if (totalDr !== totalCr) throw new Error(`Journal not balanced: Dr ${totalDr} vs Cr ${totalCr}.`);
   const firstDr = lines.find((l) => l.debit > 0), firstCr = lines.find((l) => l.credit > 0);
+  const docType = doc.sourceType || doc.docType || "Journal";
+  const docId = doc.sourceId || doc.docId || "";
   const voucher = {
-    id: uid(), date: doc.date, number: doc.number, type: "Journal",
+    id: uid(), date, number: doc.number || nextDocNumber(st, VOUCHER_PREFIX[doc.type] || "JV", "vouchers"),
+    type: doc.type || "Journal",
     debitLedgerId: firstDr.ledgerId, creditLedgerId: firstCr.ledgerId,
     amount: totalDr, gstRate: 0, tdsRate: 0, narration: doc.narration || "",
-    companyId: doc.companyId || st.companies[0]?.id || "", projectId: doc.projectId || "",
-    lines, source: { docType: doc.docType, docId: doc.docId }, immutable: true
+    companyId, projectId: doc.projectId || "",
+    lines, source: { docType, docId }, immutable: true
   };
   st.vouchers.push(voucher);
+  audit(st, "Post", docType, docId || voucher.id, voucher.number);
   return voucher.id;
 }
 function vendorByIdIn(st, id) { return st.vendors.find((v) => v.id === id); }
@@ -2098,45 +2285,34 @@ function vendorLedger(st, vendorId) {
   return events;
 }
 function balanceSheet(st, vouchers, includeOpening) {
-  const saved = state;
-  /* ledgerBalances reads global state ledgers; temporarily point it at st */
+  const list = vouchers || st.vouchers;
   const balances = new Map(st.ledgers.map((l) => [l.id, 0]));
   if (includeOpening) st.ledgers.forEach((l) =>
     balances.set(l.id, l.openingType === "Dr" ? l.openingBalance : -l.openingBalance));
-  (vouchers || st.vouchers).forEach((v) => {
-    const entries = Array.isArray(v.lines) && v.lines.length ? v.lines : null;
-    if (entries) entries.forEach((e) => {
-      if (balances.has(e.ledgerId)) balances.set(e.ledgerId, balances.get(e.ledgerId) + e.debit - e.credit);
-    });
-    else if (st === saved) voucherEntries(v).forEach((e) => {
-      if (balances.has(e.ledgerId)) balances.set(e.ledgerId, balances.get(e.ledgerId) + e.debit - e.credit);
-    });
-  });
+  list.forEach((v) => entriesFor(st, v).forEach((e) => {
+    if (balances.has(e.ledgerId)) balances.set(e.ledgerId, balances.get(e.ledgerId) + e.debit - e.credit);
+  }));
   const movements = new Map(st.ledgers.map((l) => [l.id, 0]));
-  (vouchers || st.vouchers).forEach((v) => {
-    const entries = Array.isArray(v.lines) && v.lines.length ? v.lines
-      : (st === saved ? voucherEntries(v) : []);
-    entries.forEach((e) => {
-      if (movements.has(e.ledgerId)) movements.set(e.ledgerId, movements.get(e.ledgerId) + e.debit - e.credit);
-    });
-  });
-  const BS_GROUPS = new Set(["Capital Account", "Cash-in-Hand", "Bank Accounts", "Sundry Debtors",
-    "Sundry Creditors", "Current Assets", "Current Liabilities", "Duties & Taxes",
-    "Fixed Assets", "Loans & Advances"]);
+  list.forEach((v) => entriesFor(st, v).forEach((e) => {
+    if (movements.has(e.ledgerId)) movements.set(e.ledgerId, movements.get(e.ledgerId) + e.debit - e.credit);
+  }));
   const assets = [], liabilities = [];
   let income = 0, expenses = 0;
   st.ledgers.forEach((l) => {
-    if (INCOME_GROUPS.has(l.group)) income += -movements.get(l.id);
-    if (EXPENSE_GROUPS.has(l.group)) expenses += movements.get(l.id);
-    if (!BS_GROUPS.has(l.group)) return;
+    const root = rootOfLedger(st, l);
+    if (root === "Income") income += -movements.get(l.id);
+    if (root === "Expenses") expenses += movements.get(l.id);
+    if (root !== "Assets" && root !== "Liabilities" && root !== "Equity") return;
     const bal = round2(balances.get(l.id));
     if (!bal) return;
-    if (bal > 0) assets.push({ name: l.name, group: l.group, amount: bal });
+    /* Contra accounts (e.g. Accumulated Depreciation, Cr in Assets) net
+       against their side as a negative row. */
+    if (root === "Assets") assets.push({ name: l.name, group: l.group, amount: bal });
     else liabilities.push({ name: l.name, group: l.group, amount: -bal });
   });
   const retained = round2(income - expenses);
-  const totalAssets = round2(assets.reduce((s, r) => s + r.amount, 0));
-  const totalLiabilities = round2(liabilities.reduce((s, r) => s + r.amount, 0));
+  const totalAssets = round2(assets.reduce((sum, r) => sum + r.amount, 0));
+  const totalLiabilities = round2(liabilities.reduce((sum, r) => sum + r.amount, 0));
   return { assets, liabilities, retained, income: round2(income), expenses: round2(expenses),
     totalAssets, totalLiabilities,
     totalLiabEquity: round2(totalLiabilities + retained),
@@ -2185,6 +2361,779 @@ function seedP2P(st) {
       lines: [{ itemId: support.id, qty: 1, rate: 20000 }] });
   } catch (err) { /* seed must never break sample data */ }
 }
+
+
+/* ================= Finance & Accounting module =================
+   Central GL: COA (5 roots), FY/periods, bank reconciliation, GST/TDS,
+   fixed assets & depreciation, accruals, year-end closing, and reports
+   (TB / P&L / BS / Cash Flow / Day Book / Group Summary) that all read
+   the same voucher engine Purchase posts into. INR only; FY April-March. */
+
+function financeLedger(st, name) {
+  ensureFinanceLedgers(st);
+  return st.ledgers.find((l) => l.name.toLowerCase() === name.toLowerCase()) ||
+    st.ledgers.find((l) => FINANCE_COA.some(([n, , , aliases]) =>
+      n.toLowerCase() === name.toLowerCase() &&
+      aliases.some((a) => a.toLowerCase() === l.name.toLowerCase())));
+}
+function ensureFinanceLedgers(st) {
+  /* Tax-credit ledgers are assets even if created under Duties & Taxes. */
+  st.ledgers.forEach((l) => {
+    if (["Input GST", "Input CGST", "Input SGST", "Input IGST", "TDS Receivable"]
+      .includes(l.name) && l.group === "Duties & Taxes") l.group = "Current Assets";
+  });
+  FINANCE_COA.forEach(([name, group, openingType, aliases]) => {
+    const exists = st.ledgers.some((l) => l.name.toLowerCase() === name.toLowerCase() ||
+      aliases.some((a) => a.toLowerCase() === l.name.toLowerCase()));
+    if (!exists) {
+      st.ledgers.push({ id: "ledger-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        name, group, openingBalance: 0, openingType, active: true });
+    }
+  });
+}
+function ensureAccountGroups(st) {
+  if (!Array.isArray(st.accountGroups)) st.accountGroups = [];
+  ["Assets", "Liabilities", "Equity", "Income", "Expenses"].forEach((root) => {
+    if (!st.accountGroups.some((g) => g.name === root && !g.parentId)) {
+      st.accountGroups.push({ id: "group-root-" + root.toLowerCase(), name: root, parentId: "", root });
+    }
+  });
+  GROUPS.forEach((group) => {
+    if (!st.accountGroups.some((g) => g.name === group && g.parentId)) {
+      const root = GROUP_ROOT[group] || "Assets";
+      st.accountGroups.push({ id: "group-" + group.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        name: group, parentId: "group-root-" + root.toLowerCase(), root });
+    }
+  });
+}
+function rootOfGroup(group) { return GROUP_ROOT[group] || "Assets"; }
+function rootOfLedger(st, ledger) {
+  if (ledger.groupId && Array.isArray(st.accountGroups)) {
+    let group = st.accountGroups.find((g) => g.id === ledger.groupId);
+    while (group && group.parentId) group = st.accountGroups.find((g) => g.id === group.parentId);
+    if (group) return group.name;
+  }
+  return rootOfGroup(ledger.group);
+}
+function fyStartYear(dateISO) {
+  const d = new Date((dateISO || todayISO()) + "T00:00:00");
+  return d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+}
+function createFinancialYear(st, data) {
+  const companyId = data.companyId || st.companies[0]?.id;
+  const startYear = Math.floor(Number(data.startYear) || fyStartYear(data.date));
+  const label = `${startYear}-${String(startYear + 1).slice(2)}`;
+  if (st.financialYears.some((fy) => fy.companyId === companyId && fy.label === label)) {
+    throw new Error(`Financial year ${label} already exists for this company.`);
+  }
+  const fy = { id: uid(), companyId, label,
+    startDate: `${startYear}-04-01`, endDate: `${startYear + 1}-03-31`, status: "Open" };
+  st.financialYears.push(fy);
+  const monthNames = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
+  for (let i = 0; i < 12; i++) {
+    const month = (3 + i) % 12, year = startYear + Math.floor((3 + i) / 12);
+    const lastDay = new Date(year, month + 1, 0).getDate();
+    const mm = String(month + 1).padStart(2, "0");
+    st.accountingPeriods.push({ id: uid(), fyId: fy.id, companyId,
+      label: `${monthNames[i]} ${year}`, startDate: `${year}-${mm}-01`,
+      endDate: `${year}-${mm}-${String(lastDay).padStart(2, "0")}`, status: "Open" });
+  }
+  audit(st, "Create", "FinancialYear", fy.id, label);
+  return fy;
+}
+function ensureFinanceDefaults(st) {
+  FINANCE_COLLECTIONS.forEach((key) => { if (!Array.isArray(st[key])) st[key] = []; });
+  ensureFinanceLedgers(st);
+  ensureAccountGroups(st);
+  st.ledgers.forEach((l) => {
+    if (l.active == null) l.active = true;
+    if (!l.groupId) {
+      const group = st.accountGroups.find((g) => g.name === l.group && g.parentId);
+      if (group) l.groupId = group.id;
+    }
+  });
+  (st.companies || []).forEach((company) => {
+    if (!st.financialYears.some((fy) => fy.companyId === company.id)) {
+      try { createFinancialYear(st, { companyId: company.id }); } catch { /* already exists */ }
+    }
+  });
+  if (!st.bankAccounts.length) {
+    const bank = st.ledgers.find((l) => l.name === "Bank Account");
+    if (bank) st.bankAccounts.push({ id: uid(), name: "Bank Account", bankName: "",
+      accountNo: "", ifsc: "", ledgerId: bank.id, companyId: st.companies[0]?.id || "", status: "Active" });
+  }
+  return st;
+}
+function setPeriodStatus(st, periodId, status) {
+  const period = st.accountingPeriods.find((pr) => pr.id === periodId);
+  if (!period) throw new Error("Accounting period not found.");
+  if (!["Open", "Closed", "Locked"].includes(status)) throw new Error("Invalid period status.");
+  period.status = status;
+  audit(st, "Period" + status, "AccountingPeriod", period.id, period.label);
+  return period;
+}
+function openingBalanceCheck(st) {
+  let debit = 0, credit = 0;
+  st.ledgers.forEach((l) => {
+    if (l.openingType === "Dr") debit += l.openingBalance || 0;
+    else credit += l.openingBalance || 0;
+  });
+  debit = round2(debit); credit = round2(credit);
+  return { debit, credit, diff: round2(debit - credit), balanced: round2(debit - credit) === 0 };
+}
+function createAccountGroup(st, data) {
+  const name = str(data.name);
+  if (!name) throw new Error("Group name is required.");
+  const parent = st.accountGroups.find((g) => g.id === data.parentId) ||
+    st.accountGroups.find((g) => g.name === (data.root || "Assets") && !g.parentId);
+  if (!parent) throw new Error("Select a parent group.");
+  if (st.accountGroups.some((g) => g.name.toLowerCase() === name.toLowerCase() && g.parentId === parent.id)) {
+    throw new Error("A group with this name already exists under the parent.");
+  }
+  let rootGroup = parent;
+  while (rootGroup.parentId) rootGroup = st.accountGroups.find((g) => g.id === rootGroup.parentId);
+  const group = { id: uid(), name, parentId: parent.id, root: rootGroup.name };
+  st.accountGroups.push(group);
+  audit(st, "Create", "AccountGroup", group.id, name);
+  return group;
+}
+
+/* Entries of a voucher resolved against a specific state (tax ledgers too). */
+function entriesFor(st, v) {
+  if (Array.isArray(v.lines) && v.lines.length) {
+    return v.lines.filter((l) => l.ledgerId && (l.debit > 0 || l.credit > 0))
+      .map((l) => ({ ledgerId: l.ledgerId, debit: round2(l.debit), credit: round2(l.credit) }));
+  }
+  const gst = gstOf(v), tds = tdsOf(v), net = netOf(v);
+  const byName = (name) => st.ledgers.find((l) => l.name.toLowerCase() === name.toLowerCase())?.id;
+  const entries = [];
+  const add = (ledgerId, debit, credit) => {
+    if (ledgerId && (debit > 0 || credit > 0)) entries.push({ ledgerId, debit: round2(debit), credit: round2(credit) });
+  };
+  if (v.type === "Receipt") {
+    add(v.debitLedgerId, net, 0);
+    if (tds) add(byName("TDS Receivable"), tds, 0);
+    add(v.creditLedgerId, 0, v.amount);
+    if (gst) add(byName("GST Payable"), 0, gst);
+  } else if (v.type === "Payment") {
+    add(v.debitLedgerId, v.amount, 0);
+    if (gst) add(byName("Input GST"), gst, 0);
+    if (tds) add(byName("TDS Payable"), 0, tds);
+    add(v.creditLedgerId, 0, net);
+  } else {
+    add(v.debitLedgerId, v.amount, 0);
+    add(v.creditLedgerId, 0, v.amount);
+  }
+  return entries;
+}
+function filteredVouchers(st, opts) {
+  const o = opts || {};
+  return st.vouchers.filter((v) =>
+    (!o.companyId || v.companyId === o.companyId) &&
+    (!o.projectId || v.projectId === o.projectId) &&
+    (!o.from || v.date >= o.from) && (!o.to || v.date <= o.to));
+}
+function movementMap(st, vouchers) {
+  const map = new Map(st.ledgers.map((l) => [l.id, { debit: 0, credit: 0 }]));
+  vouchers.forEach((v) => entriesFor(st, v).forEach((e) => {
+    const row = map.get(e.ledgerId);
+    if (row) { row.debit = round2(row.debit + e.debit); row.credit = round2(row.credit + e.credit); }
+  }));
+  return map;
+}
+function signedOpening(ledger) {
+  return ledger.openingType === "Dr" ? (ledger.openingBalance || 0) : -(ledger.openingBalance || 0);
+}
+
+/* ---------- reports data ---------- */
+function trialBalanceRows(st, opts) {
+  const o = opts || {};
+  const unfiltered = !o.companyId && !o.projectId;
+  const before = o.from ? filteredVouchers(st, { ...o, from: "", to: prevDay(o.from) }) : [];
+  const period = filteredVouchers(st, o);
+  const beforeMap = movementMap(st, before);
+  const periodMap = movementMap(st, period);
+  const rows = st.ledgers.map((l) => {
+    const opening = round2((unfiltered && o.includeOpening !== false ? signedOpening(l) : 0) +
+      beforeMap.get(l.id).debit - beforeMap.get(l.id).credit);
+    const debit = periodMap.get(l.id).debit, credit = periodMap.get(l.id).credit;
+    const closing = round2(opening + debit - credit);
+    return { ledgerId: l.id, name: l.name, group: l.group, root: rootOfLedger(st, l),
+      opening, debit, credit, closing };
+  }).filter((r) => r.opening || r.debit || r.credit || r.closing);
+  const totals = {
+    openingDebit: round2(rows.filter((r) => r.opening > 0).reduce((s, r) => s + r.opening, 0)),
+    openingCredit: round2(rows.filter((r) => r.opening < 0).reduce((s, r) => s - r.opening, 0)),
+    debit: round2(rows.reduce((s, r) => s + r.debit, 0)),
+    credit: round2(rows.reduce((s, r) => s + r.credit, 0)),
+    closingDebit: round2(rows.filter((r) => r.closing > 0).reduce((s, r) => s + r.closing, 0)),
+    closingCredit: round2(rows.filter((r) => r.closing < 0).reduce((s, r) => s - r.closing, 0))
+  };
+  totals.agrees = totals.closingDebit === totals.closingCredit;
+  return { rows, totals };
+}
+function prevDay(iso) {
+  const d = new Date(iso + "T00:00:00");
+  d.setDate(d.getDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+function previousPeriod(opts) {
+  const o = opts || {};
+  if (!o.from || !o.to) return null;
+  const from = new Date(o.from + "T00:00:00"), to = new Date(o.to + "T00:00:00");
+  const days = Math.round((to - from) / 86400000) + 1;
+  const prevTo = new Date(from); prevTo.setDate(prevTo.getDate() - 1);
+  const prevFrom = new Date(prevTo); prevFrom.setDate(prevFrom.getDate() - days + 1);
+  const iso = (d) => d.toISOString().slice(0, 10);
+  return { ...o, from: iso(prevFrom), to: iso(prevTo) };
+}
+function profitLossData(st, opts) {
+  const map = movementMap(st, filteredVouchers(st, opts));
+  const section = (group) => {
+    const rows = st.ledgers.filter((l) => l.group === group)
+      .map((l) => ({ name: l.name, amount: round2(
+        rootOfLedger(st, l) === "Income"
+          ? map.get(l.id).credit - map.get(l.id).debit
+          : map.get(l.id).debit - map.get(l.id).credit) }))
+      .filter((r) => r.amount !== 0);
+    return { rows, total: round2(rows.reduce((s, r) => s + r.amount, 0)) };
+  };
+  const directIncome = section("Direct Income"), directExpenses = section("Direct Expenses");
+  const indirectIncome = section("Indirect Income"), indirectExpenses = section("Indirect Expenses");
+  const grossProfit = round2(directIncome.total - directExpenses.total);
+  const netProfit = round2(grossProfit + indirectIncome.total - indirectExpenses.total);
+  return { directIncome, directExpenses, indirectIncome, indirectExpenses, grossProfit, netProfit,
+    income: round2(directIncome.total + indirectIncome.total),
+    expenses: round2(directExpenses.total + indirectExpenses.total) };
+}
+function balanceSheetAsOf(st, opts) {
+  const o = opts || {};
+  const vouchers = filteredVouchers(st, { ...o, from: "" });
+  const unfiltered = !o.companyId && !o.projectId;
+  return balanceSheet(st, vouchers, unfiltered);
+}
+function cashFlowData(st, opts) {
+  const o = opts || {};
+  const cashLedgers = st.ledgers.filter((l) => CASH_BANK_GROUPS.has(l.group));
+  const cashIds = new Set(cashLedgers.map((l) => l.id));
+  const unfiltered = !o.companyId && !o.projectId;
+  const openingOf = (ledger) => {
+    let bal = unfiltered ? signedOpening(ledger) : 0;
+    if (o.from) filteredVouchers(st, { ...o, from: "", to: prevDay(o.from) })
+      .forEach((v) => entriesFor(st, v).forEach((e) => {
+        if (e.ledgerId === ledger.id) bal += e.debit - e.credit;
+      }));
+    return round2(bal);
+  };
+  const periodMap = movementMap(st, filteredVouchers(st, o));
+  const changeOf = (ledger) => round2(periodMap.get(ledger.id).debit - periodMap.get(ledger.id).credit);
+  const openingCash = round2(cashLedgers.reduce((s, l) => s + openingOf(l), 0));
+  const closingCash = round2(openingCash + cashLedgers.reduce((s, l) => s + changeOf(l), 0));
+  const pl = profitLossData(st, o);
+  const depreciation = round2(st.ledgers
+    .filter((l) => l.name.toLowerCase() === "depreciation expense")
+    .reduce((s, l) => s + changeOf(l), 0));
+  let workingCapital = 0, investing = 0, financing = 0;
+  const wcRows = [], invRows = [], finRows = [];
+  st.ledgers.forEach((l) => {
+    if (cashIds.has(l.id)) return;
+    const root = rootOfLedger(st, l);
+    if (root === "Income" || root === "Expenses") return;
+    const change = changeOf(l);
+    if (!change) return;
+    const contribution = round2(-change);
+    if (l.name.toLowerCase() === "accumulated depreciation") return; /* via depreciation add-back */
+    if (l.group === "Fixed Assets") { investing += contribution; invRows.push({ name: l.name, amount: contribution }); }
+    else if (l.group === "Capital Account" || /loan/i.test(l.name)) {
+      financing += contribution; finRows.push({ name: l.name, amount: contribution });
+    } else { workingCapital += contribution; wcRows.push({ name: l.name, amount: contribution }); }
+  });
+  const operating = round2(pl.netProfit + depreciation + workingCapital);
+  investing = round2(investing); financing = round2(financing);
+  const netChange = round2(operating + investing + financing);
+  return { openingCash, closingCash, netProfit: pl.netProfit, depreciation,
+    workingCapital: round2(workingCapital), wcRows, operating,
+    investing, invRows, financing, finRows, netChange,
+    ties: round2(openingCash + netChange) === closingCash };
+}
+function dayBookRows(st, opts) {
+  return filteredVouchers(st, opts)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number))
+    .map((v) => ({ id: v.id, date: v.date, number: v.number, type: v.type,
+      narration: v.narration, company: st.companies.find((c) => c.id === v.companyId)?.name || "",
+      project: st.projects.find((pr) => pr.id === v.projectId)?.name || "",
+      debit: round2(entriesFor(st, v).reduce((s, e) => s + e.debit, 0)),
+      credit: round2(entriesFor(st, v).reduce((s, e) => s + e.credit, 0)) }));
+}
+function groupSummaryRows(st, opts) {
+  const tb = trialBalanceRows(st, opts);
+  const byGroup = {};
+  tb.rows.forEach((r) => {
+    if (!byGroup[r.group]) byGroup[r.group] = { group: r.group, root: r.root, opening: 0, debit: 0, credit: 0, closing: 0 };
+    const g = byGroup[r.group];
+    g.opening = round2(g.opening + r.opening); g.debit = round2(g.debit + r.debit);
+    g.credit = round2(g.credit + r.credit); g.closing = round2(g.closing + r.closing);
+  });
+  return Object.values(byGroup).sort((a, b) => a.root.localeCompare(b.root) || a.group.localeCompare(b.group));
+}
+function ledgerStatement(st, ledgerId, opts) {
+  const o = opts || {};
+  const ledger = st.ledgers.find((l) => l.id === ledgerId);
+  if (!ledger) throw new Error("Ledger not found.");
+  const unfiltered = !o.companyId && !o.projectId;
+  let balance = unfiltered ? signedOpening(ledger) : 0;
+  if (o.from) filteredVouchers(st, { ...o, from: "", to: prevDay(o.from) })
+    .forEach((v) => entriesFor(st, v).forEach((e) => {
+      if (e.ledgerId === ledgerId) balance += e.debit - e.credit;
+    }));
+  balance = round2(balance);
+  const opening = balance;
+  const rows = [];
+  filteredVouchers(st, o)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number))
+    .forEach((v) => entriesFor(st, v).forEach((e) => {
+      if (e.ledgerId !== ledgerId) return;
+      balance = round2(balance + e.debit - e.credit);
+      rows.push({ voucherId: v.id, date: v.date, number: v.number, type: v.type,
+        narration: v.narration, debit: e.debit, credit: e.credit, balance });
+    }));
+  return { ledger, opening, rows, closing: balance };
+}
+const csvCell = (v) => `"${String(v == null ? "" : v).replaceAll('"', '""')}"`;
+function toCsv(rows) { return rows.map((r) => r.map(csvCell).join(",")).join("\n"); }
+function reportCsv(st, kind, opts) {
+  if (kind === "trial") {
+    const tb = trialBalanceRows(st, opts);
+    return toCsv([["Ledger", "Group", "Root", "Opening Dr", "Opening Cr", "Period Debit", "Period Credit", "Closing Dr", "Closing Cr"],
+      ...tb.rows.map((r) => [r.name, r.group, r.root,
+        r.opening > 0 ? r.opening : 0, r.opening < 0 ? -r.opening : 0, r.debit, r.credit,
+        r.closing > 0 ? r.closing : 0, r.closing < 0 ? -r.closing : 0]),
+      ["Total", "", "", tb.totals.openingDebit, tb.totals.openingCredit, tb.totals.debit,
+        tb.totals.credit, tb.totals.closingDebit, tb.totals.closingCredit]]);
+  }
+  if (kind === "pl") {
+    const pl = profitLossData(st, opts);
+    const rows = [["Section", "Ledger", "Amount"]];
+    [["Direct Income", pl.directIncome], ["Direct Expenses", pl.directExpenses],
+     ["Indirect Income", pl.indirectIncome], ["Indirect Expenses", pl.indirectExpenses]]
+      .forEach(([label, section]) => {
+        section.rows.forEach((r) => rows.push([label, r.name, r.amount]));
+        rows.push([label, "Total", section.total]);
+      });
+    rows.push(["Gross Profit", "", pl.grossProfit], ["Net Profit", "", pl.netProfit]);
+    return toCsv(rows);
+  }
+  if (kind === "bs") {
+    const bs = balanceSheetAsOf(st, opts);
+    return toCsv([["Side", "Ledger", "Group", "Amount"],
+      ...bs.assets.map((r) => ["Assets", r.name, r.group, r.amount]),
+      ["Assets", "Total assets", "", bs.totalAssets],
+      ...bs.liabilities.map((r) => ["Liabilities & Equity", r.name, r.group, r.amount]),
+      ["Liabilities & Equity", "Retained earnings (P&L)", "", bs.retained],
+      ["Liabilities & Equity", "Total liabilities + retained", "", bs.totalLiabEquity]]);
+  }
+  if (kind === "daybook") {
+    return toCsv([["Date", "Voucher", "Type", "Company", "Project", "Narration", "Debit", "Credit"],
+      ...dayBookRows(st, opts).map((r) => [r.date, r.number, r.type, r.company, r.project, r.narration, r.debit, r.credit])]);
+  }
+  throw new Error("Unknown report export.");
+}
+
+/* ---------- bank & BRS ---------- */
+function createBankAccount(st, data) {
+  const ledger = st.ledgers.find((l) => l.id === data.ledgerId) ||
+    financeLedger(st, "Bank Account");
+  const account = { id: data.id || uid(), name: str(data.name) || ledger.name,
+    bankName: str(data.bankName), accountNo: str(data.accountNo),
+    ifsc: str(data.ifsc).toUpperCase(), ledgerId: ledger.id,
+    companyId: data.companyId || st.companies[0]?.id || "", status: "Active" };
+  const idx = st.bankAccounts.findIndex((b) => b.id === account.id);
+  if (idx >= 0) st.bankAccounts[idx] = account; else st.bankAccounts.push(account);
+  audit(st, idx >= 0 ? "Update" : "Create", "BankAccount", account.id, account.name);
+  return account;
+}
+function parseBankCsv(text) {
+  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const rows = [];
+  lines.forEach((line, index) => {
+    const cells = line.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+    if (index === 0 && /date/i.test(cells[0])) return; /* header */
+    let date = cells[0] || "";
+    const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(date);
+    if (dmy) date = `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const description = cells[1] || "";
+    let amount = 0;
+    if (cells.length >= 4) amount = round2((Number(cells[3]) || 0) - (Number(cells[2]) || 0));
+    else amount = round2(Number(cells[2]) || 0);
+    if (amount) rows.push({ date, description, amount });
+  });
+  return rows;
+}
+function importBankStatement(st, data) {
+  const account = st.bankAccounts.find((b) => b.id === data.bankAccountId);
+  if (!account) throw new Error("Select a bank account.");
+  const rows = parseBankCsv(data.csvText);
+  if (!rows.length) throw new Error("No statement lines found. CSV format: Date,Description,Debit,Credit (or Date,Description,Amount).");
+  const imported = rows.map((r) => ({ id: uid(), bankAccountId: account.id, ...r,
+    status: "Unmatched", matchedVoucherId: "" }));
+  st.bankStatements.push(...imported);
+  audit(st, "Import", "BankStatement", account.id, `${imported.length} lines`);
+  return imported;
+}
+function bankBookEntries(st, account) {
+  const entries = [];
+  st.vouchers.forEach((v) => entriesFor(st, v).forEach((e) => {
+    if (e.ledgerId !== account.ledgerId) return;
+    entries.push({ voucherId: v.id, number: v.number, date: v.date,
+      amount: round2(e.debit - e.credit), narration: v.narration });
+  }));
+  return entries.sort((a, b) => a.date.localeCompare(b.date));
+}
+function autoMatchBank(st, bankAccountId) {
+  const account = st.bankAccounts.find((b) => b.id === bankAccountId);
+  if (!account) throw new Error("Select a bank account.");
+  const alreadyMatched = new Set(st.bankStatements
+    .filter((l) => l.bankAccountId === bankAccountId && l.matchedVoucherId)
+    .map((l) => l.matchedVoucherId + "|" + l.amount));
+  const book = bankBookEntries(st, account);
+  let matched = 0;
+  st.bankStatements.filter((l) => l.bankAccountId === bankAccountId && l.status !== "Matched")
+    .forEach((line) => {
+      const candidates = book.filter((e) => e.amount === line.amount &&
+        !alreadyMatched.has(e.voucherId + "|" + e.amount))
+        .sort((a, b) => Math.abs(new Date(a.date) - new Date(line.date)) -
+          Math.abs(new Date(b.date) - new Date(line.date)));
+      const best = candidates[0];
+      if (best && Math.abs(new Date(best.date) - new Date(line.date)) <= 7 * 86400000) {
+        line.status = "Matched"; line.matchedVoucherId = best.voucherId;
+        alreadyMatched.add(best.voucherId + "|" + best.amount);
+        matched++;
+        st.bankReconciliations.push({ id: uid(), bankAccountId, statementLineId: line.id,
+          voucherId: best.voucherId, matchedAt: new Date().toISOString(), method: "Auto" });
+      }
+    });
+  audit(st, "AutoMatch", "BankReconciliation", bankAccountId, `${matched} matched`);
+  return matched;
+}
+function manualMatchBank(st, statementLineId, voucherId) {
+  const line = st.bankStatements.find((l) => l.id === statementLineId);
+  if (!line) throw new Error("Statement line not found.");
+  if (!voucherId) {
+    line.status = "Unmatched"; line.matchedVoucherId = "";
+    st.bankReconciliations = st.bankReconciliations.filter((r) => r.statementLineId !== statementLineId);
+    return line;
+  }
+  line.status = "Matched"; line.matchedVoucherId = voucherId;
+  st.bankReconciliations.push({ id: uid(), bankAccountId: line.bankAccountId,
+    statementLineId, voucherId, matchedAt: new Date().toISOString(), method: "Manual" });
+  audit(st, "ManualMatch", "BankReconciliation", line.bankAccountId, line.description);
+  return line;
+}
+function brsSummary(st, bankAccountId) {
+  const account = st.bankAccounts.find((b) => b.id === bankAccountId);
+  if (!account) throw new Error("Select a bank account.");
+  const ledger = st.ledgers.find((l) => l.id === account.ledgerId);
+  const bookBalance = round2(signedOpening(ledger) +
+    bankBookEntries(st, account).reduce((s, e) => s + e.amount, 0));
+  const lines = st.bankStatements.filter((l) => l.bankAccountId === bankAccountId);
+  const statementBalance = round2(lines.reduce((s, l) => s + l.amount, 0));
+  const unmatchedLines = lines.filter((l) => l.status !== "Matched");
+  const matchedVoucherIds = new Set(lines.filter((l) => l.matchedVoucherId).map((l) => l.matchedVoucherId));
+  const unmatchedBook = bankBookEntries(st, account).filter((e) => !matchedVoucherIds.has(e.voucherId));
+  return { bookBalance, statementBalance,
+    difference: round2(bookBalance - statementBalance),
+    unmatchedStatementCount: unmatchedLines.length,
+    unmatchedStatementAmount: round2(unmatchedLines.reduce((s, l) => s + l.amount, 0)),
+    unmatchedBookCount: unmatchedBook.length,
+    unmatchedBookAmount: round2(unmatchedBook.reduce((s, e) => s + e.amount, 0)),
+    matchedCount: lines.length - unmatchedLines.length };
+}
+
+/* ---------- GST / TDS ---------- */
+function ledgerMovementByName(st, name, opts) {
+  const ledger = st.ledgers.find((l) => l.name.toLowerCase() === name.toLowerCase());
+  if (!ledger) return 0;
+  const map = movementMap(st, filteredVouchers(st, opts));
+  const row = map.get(ledger.id);
+  return round2(row.debit - row.credit);
+}
+function gstFinanceSummary(st, opts) {
+  const input = {
+    cgst: ledgerMovementByName(st, "Input CGST", opts),
+    sgst: ledgerMovementByName(st, "Input SGST", opts),
+    igst: ledgerMovementByName(st, "Input IGST", opts),
+    legacy: ledgerMovementByName(st, "Input GST", opts)
+  };
+  const output = {
+    cgst: round2(-ledgerMovementByName(st, "Output CGST", opts)),
+    sgst: round2(-ledgerMovementByName(st, "Output SGST", opts)),
+    igst: round2(-ledgerMovementByName(st, "Output IGST", opts)),
+    legacy: round2(-ledgerMovementByName(st, "GST Payable", opts))
+  };
+  const totalInput = round2(input.cgst + input.sgst + input.igst + input.legacy);
+  const totalOutput = round2(output.cgst + output.sgst + output.igst + output.legacy);
+  return { input, output, totalInput, totalOutput, netPayable: round2(totalOutput - totalInput) };
+}
+function gstSetOff(st, data) {
+  const date = data.date || todayISO();
+  const summary = gstFinanceSummary(st, { companyId: data.companyId, projectId: data.projectId, to: date });
+  const pairs = [["Output CGST", "Input CGST", summary.output.cgst, summary.input.cgst],
+    ["Output SGST", "Input SGST", summary.output.sgst, summary.input.sgst],
+    ["Output IGST", "Input IGST", summary.output.igst, summary.input.igst],
+    ["GST Payable", "Input GST", summary.output.legacy, summary.input.legacy]];
+  const lines = [];
+  let setOffTotal = 0;
+  pairs.forEach(([outName, inName, outAmt, inAmt]) => {
+    const amount = round2(Math.min(Math.max(outAmt, 0), Math.max(inAmt, 0)));
+    if (amount > 0) {
+      lines.push({ ledgerId: financeLedger(st, outName).id, debit: amount, credit: 0 });
+      lines.push({ ledgerId: financeLedger(st, inName).id, debit: 0, credit: amount });
+      setOffTotal = round2(setOffTotal + amount);
+    }
+  });
+  if (!lines.length) throw new Error("Nothing to set off: input credit or output liability is zero.");
+  const challan = { id: uid(), type: "GST Set-off", date, amount: setOffTotal,
+    challanNo: str(data.challanNo), section: "", companyId: data.companyId || st.companies[0]?.id,
+    projectId: data.projectId || "", journalRef: "" };
+  challan.journalRef = postJournal(st, { date, number: nextDocNumber(st, "GST", "taxChallans"),
+    sourceType: "GSTSetOff", sourceId: challan.id, companyId: challan.companyId,
+    projectId: challan.projectId, narration: "GST input credit set-off against output liability", lines });
+  st.taxChallans.push(challan);
+  audit(st, "SetOff", "GST", challan.id, money(setOffTotal));
+  return challan;
+}
+function gstr1Rows(st, opts) {
+  return filteredVouchers(st, opts).filter((v) => v.type === "Receipt" && gstOf(v) > 0)
+    .map((v) => ({ date: v.date, number: v.number,
+      party: st.ledgers.find((l) => l.id === v.creditLedgerId)?.name || "",
+      taxable: v.amount, gstRate: v.gstRate, gst: gstOf(v), total: round2(v.amount + gstOf(v)) }));
+}
+function gstr3bSummary(st, opts) {
+  const gst = gstFinanceSummary(st, opts);
+  return { outwardTaxable: round2(gstr1Rows(st, opts).reduce((s, r) => s + r.taxable, 0)),
+    outputGst: gst.totalOutput, inputGst: gst.totalInput, netPayable: gst.netPayable,
+    cgst: gst, note: "Summary of entered data only; not a filed return." };
+}
+function tdsFinanceSummary(st, opts) {
+  const bySection = {};
+  (st.vendorInvoices || []).filter((inv) => inv.status !== "Reversed" && inv.tdsAmount > 0)
+    .filter((inv) => (!opts?.companyId || inv.companyId === opts.companyId) &&
+      (!opts?.from || inv.billDate >= opts.from) && (!opts?.to || inv.billDate <= opts.to))
+    .forEach((inv) => {
+      const vendor = vendorByIdIn(st, inv.vendorId);
+      const section = vendor?.tdsSection || "Unspecified";
+      if (!bySection[section]) bySection[section] = { section, taxable: 0, tds: 0, count: 0 };
+      bySection[section].taxable = round2(bySection[section].taxable + inv.taxable);
+      bySection[section].tds = round2(bySection[section].tds + inv.tdsAmount);
+      bySection[section].count++;
+    });
+  filteredVouchers(st, opts).filter((v) => v.type === "Payment" && tdsOf(v) > 0).forEach((v) => {
+    const section = "Unspecified (voucher)";
+    if (!bySection[section]) bySection[section] = { section, taxable: 0, tds: 0, count: 0 };
+    bySection[section].taxable = round2(bySection[section].taxable + v.amount);
+    bySection[section].tds = round2(bySection[section].tds + tdsOf(v));
+    bySection[section].count++;
+  });
+  return { sections: Object.values(bySection),
+    payableBalance: round2(-ledgerMovementByName(st, "TDS Payable", opts)),
+    receivable: round2(ledgerMovementByName(st, "TDS Receivable", opts)) };
+}
+function payTaxChallan(st, data) {
+  const date = data.date || todayISO();
+  const amount = round2(data.amount);
+  if (amount <= 0) throw new Error("Enter a challan amount greater than zero.");
+  const bankLedgerId = data.bankLedgerId || financeLedger(st, "Bank Account").id;
+  if (!st.ledgers.some((l) => l.id === bankLedgerId)) throw new Error("Select a bank/cash ledger.");
+  const type = data.type === "GST" ? "GST Challan" : "TDS Challan";
+  const debitLedger = type === "GST Challan" ? financeLedger(st, "GST Payable")
+    : financeLedger(st, "TDS Payable");
+  const challan = { id: uid(), type, date, amount, challanNo: str(data.challanNo),
+    section: str(data.section), bankLedgerId,
+    companyId: data.companyId || st.companies[0]?.id, projectId: data.projectId || "", journalRef: "" };
+  challan.journalRef = postJournal(st, { date,
+    number: nextDocNumber(st, type === "GST Challan" ? "GST" : "TDS", "taxChallans"),
+    sourceType: type, sourceId: challan.id, companyId: challan.companyId,
+    projectId: challan.projectId,
+    narration: `${type} payment ${challan.challanNo || ""} ${challan.section || ""}`.trim(),
+    lines: [{ ledgerId: debitLedger.id, debit: amount, credit: 0 },
+            { ledgerId: bankLedgerId, debit: 0, credit: amount }] });
+  st.taxChallans.push(challan);
+  audit(st, "Challan", type, challan.id, challan.challanNo || money(amount));
+  return challan;
+}
+function form26qRows(st, opts) {
+  return (st.vendorInvoices || []).filter((inv) => inv.status !== "Reversed" && inv.tdsAmount > 0)
+    .filter((inv) => (!opts?.companyId || inv.companyId === opts.companyId) &&
+      (!opts?.from || inv.billDate >= opts.from) && (!opts?.to || inv.billDate <= opts.to))
+    .map((inv) => {
+      const vendor = vendorByIdIn(st, inv.vendorId);
+      return { date: inv.billDate, vendor: vendor?.name || "", pan: vendor?.pan || "",
+        section: vendor?.tdsSection || "", taxable: inv.taxable,
+        rate: vendor?.tdsRate || 0, tds: inv.tdsAmount, invoice: inv.number };
+    });
+}
+
+/* ---------- fixed assets & depreciation ---------- */
+function createFixedAsset(st, data) {
+  if (!str(data.name)) throw new Error("Asset name is required.");
+  const cost = round2(data.cost);
+  if (cost <= 0) throw new Error("Asset cost must be greater than zero.");
+  const asset = { id: data.id || uid(), code: str(data.code) || ("FA-" + String(st.fixedAssets.length + 1).padStart(3, "0")),
+    name: str(data.name), category: str(data.category) || "Plant & Machinery",
+    purchaseDate: data.purchaseDate || todayISO(), cost,
+    salvageValue: Math.max(0, round2(data.salvageValue)),
+    method: data.method === "WDV" ? "WDV" : "SLM",
+    rate: Math.max(0, Number(data.rate) || 0),
+    lifeYears: Math.max(0, Number(data.lifeYears) || 0),
+    accumulatedDepreciation: Math.max(0, round2(data.accumulatedDepreciation)),
+    lastDepreciationDate: data.lastDepreciationDate || "",
+    glLedgerId: data.glLedgerId || financeLedger(st, "Plant & Machinery").id,
+    companyId: data.companyId || st.companies[0]?.id || "", projectId: data.projectId || "",
+    status: data.status === "Disposed" ? "Disposed" : "Active" };
+  const idx = st.fixedAssets.findIndex((a) => a.id === asset.id);
+  if (idx >= 0) st.fixedAssets[idx] = asset; else st.fixedAssets.push(asset);
+  audit(st, idx >= 0 ? "Update" : "Create", "FixedAsset", asset.id, asset.name);
+  return asset;
+}
+function assetNbv(asset) { return round2(asset.cost - (asset.accumulatedDepreciation || 0)); }
+function depreciationAmount(asset, months) {
+  const nbv = assetNbv(asset);
+  const depreciable = Math.max(0, round2(nbv - (asset.salvageValue || 0)));
+  if (!depreciable || months <= 0) return 0;
+  let amount;
+  if (asset.method === "WDV") amount = nbv * (asset.rate || 0) / 100 * months / 12;
+  else {
+    const life = asset.lifeYears > 0 ? asset.lifeYears : (asset.rate > 0 ? 100 / asset.rate : 0);
+    if (!life) return 0;
+    amount = (asset.cost - (asset.salvageValue || 0)) / life * months / 12;
+  }
+  return round2(Math.min(amount, depreciable));
+}
+function runDepreciation(st, data) {
+  const date = data.date || todayISO();
+  const months = Math.max(1, Math.floor(Number(data.months) || 1));
+  const assets = st.fixedAssets.filter((a) => a.status !== "Disposed" &&
+    (!data.companyId || a.companyId === data.companyId) && a.purchaseDate <= date);
+  const lines = [];
+  let total = 0;
+  const details = [];
+  assets.forEach((asset) => {
+    const amount = depreciationAmount(asset, months);
+    if (amount > 0) { details.push({ asset, amount }); total = round2(total + amount); }
+  });
+  if (!total) throw new Error("No depreciation due for the selected period/assets.");
+  lines.push({ ledgerId: financeLedger(st, "Depreciation Expense").id, debit: total, credit: 0 });
+  lines.push({ ledgerId: financeLedger(st, "Accumulated Depreciation").id, debit: 0, credit: total });
+  const journalRef = postJournal(st, { date, type: "Depreciation",
+    number: nextDocNumber(st, "DEP", "vouchers"), sourceType: "Depreciation", sourceId: "",
+    companyId: data.companyId || st.companies[0]?.id, projectId: data.projectId || "",
+    narration: `Depreciation for ${months} month(s) on ${details.length} asset(s)`, lines });
+  details.forEach(({ asset, amount }) => {
+    asset.accumulatedDepreciation = round2((asset.accumulatedDepreciation || 0) + amount);
+    asset.lastDepreciationDate = date;
+  });
+  audit(st, "DepreciationRun", "FixedAsset", "", `${money(total)} · ${details.length} assets`);
+  return { journalRef, total, details: details.map((d) => ({ name: d.asset.name, amount: d.amount })) };
+}
+
+/* ---------- accruals / prepaid / provisions ---------- */
+function createAccrual(st, data) {
+  const date = data.date || todayISO();
+  const amount = round2(data.amount);
+  if (amount <= 0) throw new Error("Enter an amount greater than zero.");
+  const type = ["Prepaid", "Provision", "Accrual"].includes(data.type) ? data.type : "Provision";
+  const expenseLedgerId = data.expenseLedgerId || financeLedger(st, "Admin Expenses").id;
+  const bankLedgerId = data.bankLedgerId || financeLedger(st, "Bank Account").id;
+  const accrual = { id: uid(), number: nextDocNumber(st, "ACC", "accruals"), type, date, amount,
+    narration: str(data.narration) || type, expenseLedgerId, bankLedgerId,
+    reversalDate: data.reversalDate || "", status: "Open",
+    companyId: data.companyId || st.companies[0]?.id, projectId: data.projectId || "", journalRef: "" };
+  const lines = type === "Prepaid"
+    ? [{ ledgerId: financeLedger(st, "Prepaid Expenses").id, debit: amount, credit: 0 },
+       { ledgerId: bankLedgerId, debit: 0, credit: amount }]
+    : [{ ledgerId: expenseLedgerId, debit: amount, credit: 0 },
+       { ledgerId: financeLedger(st, "Salary Payable").id, debit: 0, credit: amount }];
+  accrual.journalRef = postJournal(st, { date, number: accrual.number, sourceType: "Accrual",
+    sourceId: accrual.id, companyId: accrual.companyId, projectId: accrual.projectId,
+    narration: `${type}: ${accrual.narration}`, lines });
+  st.accruals.push(accrual);
+  audit(st, "Create", "Accrual", accrual.id, accrual.number);
+  return accrual;
+}
+function reverseAccrual(st, id, date) {
+  const accrual = st.accruals.find((a) => a.id === id);
+  if (!accrual) throw new Error("Accrual not found.");
+  if (accrual.status === "Reversed") throw new Error("Accrual already reversed.");
+  const reversalDate = date || accrual.reversalDate || todayISO();
+  const original = st.vouchers.find((v) => v.id === accrual.journalRef);
+  if (!original) throw new Error("Original accrual journal not found.");
+  const journalRef = postJournal(st, { date: reversalDate, number: "REV-" + accrual.number,
+    sourceType: "AccrualReversal", sourceId: accrual.id, companyId: accrual.companyId,
+    projectId: accrual.projectId, narration: `Reversal of ${accrual.number}`,
+    lines: entriesFor(st, original).map((e) => ({ ledgerId: e.ledgerId, debit: e.credit, credit: e.debit })) });
+  accrual.status = "Reversed";
+  accrual.reversalJournalRef = journalRef;
+  audit(st, "Reverse", "Accrual", accrual.id, accrual.number);
+  return accrual;
+}
+function dueAccruals(st, asOf) {
+  return st.accruals.filter((a) => a.status === "Open" && a.reversalDate &&
+    a.reversalDate <= (asOf || todayISO()));
+}
+
+/* ---------- year-end closing ---------- */
+function closeFinancialYear(st, data) {
+  const fy = st.financialYears.find((f) => f.id === data.fyId) ||
+    st.financialYears.find((f) => f.companyId === (data.companyId || st.companies[0]?.id) && f.status === "Open");
+  if (!fy) throw new Error("Select an open financial year to close.");
+  if (fy.status === "Closed") throw new Error(`Financial year ${fy.label} is already closed.`);
+  const date = data.date || fy.endDate;
+  const opts = { companyId: fy.companyId, from: fy.startDate, to: fy.endDate };
+  const map = movementMap(st, filteredVouchers(st, opts));
+  const lines = [];
+  let plNet = 0;
+  st.ledgers.forEach((l) => {
+    const root = rootOfLedger(st, l);
+    if (root !== "Income" && root !== "Expenses") return;
+    const balance = round2(map.get(l.id).debit - map.get(l.id).credit);
+    if (!balance) return;
+    plNet = round2(plNet - balance);
+    lines.push(balance > 0
+      ? { ledgerId: l.id, debit: 0, credit: balance }
+      : { ledgerId: l.id, debit: -balance, credit: 0 });
+  });
+  if (!lines.length) throw new Error("No profit & loss balances to close for this financial year.");
+  const retained = financeLedger(st, "Retained Earnings");
+  if (plNet > 0) lines.push({ ledgerId: retained.id, debit: 0, credit: plNet });
+  else if (plNet < 0) lines.push({ ledgerId: retained.id, debit: -plNet, credit: 0 });
+  const closing = { id: uid(), fyId: fy.id, companyId: fy.companyId, date,
+    profit: plNet, journalRef: "", openingBalances: [] };
+  closing.journalRef = postJournal(st, { date, type: "Closing",
+    number: nextDocNumber(st, "CL", "vouchers"), sourceType: "YearEndClosing",
+    sourceId: closing.id, companyId: fy.companyId, projectId: "",
+    narration: `Year-end closing FY ${fy.label}: P&L transferred to Retained Earnings`, lines });
+  const tb = trialBalanceRows(st, { companyId: fy.companyId, to: fy.endDate, includeOpening: false });
+  closing.openingBalances = tb.rows
+    .filter((r) => ["Assets", "Liabilities", "Equity"].includes(r.root) && r.closing !== 0)
+    .map((r) => ({ ledgerId: r.ledgerId, name: r.name, balance: r.closing,
+      type: r.closing > 0 ? "Dr" : "Cr" }));
+  fy.status = "Closed";
+  st.accountingPeriods.filter((pr) => pr.fyId === fy.id).forEach((pr) => { pr.status = "Locked"; });
+  st.yearEndClosings.push(closing);
+  const nextStartYear = Number(fy.startDate.slice(0, 4)) + 1;
+  if (!st.financialYears.some((f) => f.companyId === fy.companyId &&
+      f.startDate === `${nextStartYear}-04-01`)) {
+    createFinancialYear(st, { companyId: fy.companyId, startYear: nextStartYear });
+  }
+  audit(st, "Close", "FinancialYear", fy.id, fy.label);
+  return closing;
+}
+function financeRole(permission) {
+  return { Admin: "Approver", HOD: "Checker", Approval: "Approver",
+    Draft: "Maker", View: "Auditor" }[permission] || "Auditor";
+}
+
 
 /* ---------- Purchase UI ---------- */
 let purchaseTab = "vendors";
@@ -2386,9 +3335,9 @@ function showVendorLedger(vendor) {
 
 /* Generic P2P dialog: header fields + optional lines editor */
 let p2pDialogContext = null;
-function fieldHtml(container, key, label, type, options, value) {
+function fieldHtml(container, key, label, type, options, value, prefix) {
   const wrap = el("div", "master-field");
-  const lab = el("label", "", label); lab.htmlFor = "p2p-" + key;
+  const lab = el("label", "", label); lab.htmlFor = (prefix || "p2p") + "-" + key;
   wrap.append(lab);
   let input;
   if (type === "select") {
@@ -2401,7 +3350,7 @@ function fieldHtml(container, key, label, type, options, value) {
     input.value = value == null ? "" : value;
     if (type === "number") { input.min = "0"; input.step = "any"; }
   }
-  input.id = "p2p-" + key;
+  input.id = (prefix || "p2p") + "-" + key;
   wrap.append(input);
   container.append(wrap);
   return input;
@@ -2609,9 +3558,10 @@ function submitP2PDialog() {
 function renderBalanceSheet() {
   const assetsNode = $("#bsAssets"), liabNode = $("#bsLiabilities");
   if (!assetsNode || !liabNode) return;
-  const vouchers = reportVouchers();
-  const filtered = Boolean($("#reportCompanyFilter").value || $("#reportProjectFilter").value);
-  const bs = balanceSheet(state, vouchers, !filtered);
+  const opts = reportOpts();
+  const bs = balanceSheetAsOf(state, opts);
+  const prevOpts = previousPeriod(opts);
+  const prevBs = prevOpts ? balanceSheetAsOf(state, { ...prevOpts, to: prevOpts.to }) : null;
   const fill = (node, rows, extra) => {
     node.innerHTML = "";
     rows.forEach((r) => {
@@ -2635,13 +3585,415 @@ function renderBalanceSheet() {
   $("#bsTotalAssets").textContent = money(bs.totalAssets);
   $("#bsTotalLiab").textContent = money(bs.totalLiabEquity);
   const note = $("#bsNote");
-  note.textContent = bs.balanced
-    ? "✓ Balance sheet balances — Assets = Liabilities + Retained earnings."
-    : filtered
+  note.textContent = (bs.balanced
+    ? "✓ Balance sheet balances — Assets = Liabilities + Equity (incl. current profit)."
+    : (opts.companyId || opts.projectId)
       ? "Filtered view: opening balances are included only in the all-companies view, so this may not balance."
-      : "Balance sheet does not balance — check opening balances.";
+      : "Balance sheet does not balance — check opening balances.") +
+    (prevBs ? ` Previous period: Assets ${money(prevBs.totalAssets)}.` : "");
   note.className = "balance-note" + (bs.balanced ? "" : " warn");
 }
+
+/* ---------- Finance UI ---------- */
+let financeTab = "coa";
+let financeDialogContext = null;
+function financeVal(key) { return $("#fin-" + key)?.value ?? ""; }
+function renderFinance() {
+  const tabsNode = $("#financeTabs"), bodyNode = $("#financeBody");
+  if (!tabsNode || !bodyNode) return;
+  tabsNode.innerHTML = "";
+  FINANCE_TABS.forEach(([key, label]) => {
+    const btn = el("button", "p2p-tab" + (financeTab === key ? " active" : ""), label);
+    btn.type = "button";
+    btn.addEventListener("click", () => { financeTab = key; renderFinance(); });
+    tabsNode.append(btn);
+  });
+  bodyNode.innerHTML = "";
+  const head = el("div", "panel-heading wrap");
+  const titleWrap = el("div");
+  const roles = state.users.map((u) => `${u.login}: ${financeRole(u.permission)}`).join(" · ");
+  titleWrap.append(el("h2", "", FINANCE_TABS.find(([k]) => k === financeTab)[1]),
+    el("p", "muted", `Central General Ledger · roles (display only, no login enforcement): ${roles}`));
+  head.append(titleWrap);
+  const actions = el("div", "actions");
+  const newLabels = { coa: "＋ New group", periods: "＋ New FY", bank: "＋ Bank account",
+    assets: "＋ Fixed asset", accruals: "＋ Accrual / Prepaid" };
+  if (newLabels[financeTab]) {
+    const btn = el("button", "primary", newLabels[financeTab]);
+    btn.type = "button";
+    btn.addEventListener("click", () => openFinanceDialog(financeTab));
+    actions.append(btn);
+  }
+  if (financeTab === "coa") {
+    const btn = el("button", "secondary", "＋ New ledger");
+    btn.type = "button";
+    btn.addEventListener("click", () => openLedgerDialog(null));
+    actions.append(btn);
+  }
+  head.append(actions);
+  bodyNode.append(head);
+
+  if (financeTab === "coa") {
+    const balances = ledgerBalances(true);
+    const rows = [];
+    const walk = (parentId, depth) => {
+      state.accountGroups.filter((g) => g.parentId === parentId)
+        .sort((a, b) => a.name.localeCompare(b.name)).forEach((g) => {
+          rows.push([`${"— ".repeat(depth)}${g.name}`, g.parentId ? "Sub-group" : "Root",
+            rootOfGroup(g.name) === g.name ? g.name : (g.root || ""), "", ""]);
+          state.ledgers.filter((l) => l.groupId === g.id)
+            .sort((a, b) => a.name.localeCompare(b.name)).forEach((l) => {
+              const bal = balances.get(l.id) || 0;
+              rows.push([`${"— ".repeat(depth + 1)}${l.name}`, "Ledger", l.group,
+                { text: bal === 0 ? money(0) : `${money(Math.abs(bal))} ${bal > 0 ? "Dr" : "Cr"}`, right: true },
+                l.active === false ? "Inactive" : "Active"]);
+            });
+          walk(g.id, depth + 1);
+        });
+    };
+    walk("", 0);
+    bodyNode.append(p2pTable(
+      [{ label: "ACCOUNT" }, { label: "TYPE" }, { label: "GROUP / ROOT" }, { label: "BALANCE", right: true }, { label: "STATUS" }],
+      rows, "No chart of accounts yet."));
+  } else if (financeTab === "periods") {
+    const check = openingBalanceCheck(state);
+    const note = el("p", "balance-note" + (check.balanced ? "" : " warn"),
+      check.balanced
+        ? `✓ Opening balances agree: Dr ${money(check.debit)} = Cr ${money(check.credit)}. FY can go live.`
+        : `Opening balances do not agree: Dr ${money(check.debit)} vs Cr ${money(check.credit)} (difference ${money(Math.abs(check.diff))}). Fix ledger openings before go-live.`);
+    bodyNode.append(note);
+    bodyNode.append(p2pTable(
+      [{ label: "FINANCIAL YEAR" }, { label: "COMPANY" }, { label: "FROM" }, { label: "TO" }, { label: "STATUS" }],
+      state.financialYears.map((fy) => [fy.label, companyById(fy.companyId)?.name || "—",
+        fmtDate(fy.startDate), fmtDate(fy.endDate), fy.status]),
+      "No financial years yet."));
+    bodyNode.append(el("h3", "report-sub", "Accounting periods"));
+    bodyNode.append(p2pTable(
+      [{ label: "PERIOD" }, { label: "COMPANY" }, { label: "FROM" }, { label: "TO" }, { label: "STATUS" }, { label: "" }],
+      [...state.accountingPeriods].sort((a, b) => a.startDate.localeCompare(b.startDate)).map((pr) => [
+        pr.label, companyById(pr.companyId)?.name || "—", fmtDate(pr.startDate), fmtDate(pr.endDate), pr.status,
+        actionCell(["Open", "Closed", "Locked"].filter((s) => s !== pr.status).map((s) =>
+          smallBtn(s === "Open" ? "Reopen" : s, () => {
+            try { setPeriodStatus(state, pr.id, s); save(); render(); } catch (err) { toast(err.message); }
+          })))]),
+      "No accounting periods yet."));
+  } else if (financeTab === "bank") {
+    bodyNode.append(p2pTable(
+      [{ label: "BANK ACCOUNT" }, { label: "BANK" }, { label: "ACCOUNT NO" }, { label: "LEDGER" }, { label: "" }],
+      state.bankAccounts.map((b) => [b.name, b.bankName || "—", b.accountNo || "—",
+        ledgerById(b.ledgerId)?.name || "—",
+        actionCell([smallBtn("Import CSV", () => openFinanceDialog("bankImport", b)),
+          smallBtn("Auto-match", () => {
+            try { const n = autoMatchBank(state, b.id); save(); render(); toast(`${n} statement line(s) matched.`); }
+            catch (err) { toast(err.message); }
+          })])]),
+      "No bank accounts yet."));
+    state.bankAccounts.forEach((b) => {
+      const summary = brsSummary(state, b.id);
+      bodyNode.append(el("h3", "report-sub", `BRS — ${b.name}`));
+      const dl = el("dl", "summary-list");
+      [["Book balance", summary.bookBalance], ["Statement balance (imported lines)", summary.statementBalance],
+       ["Difference (book − statement)", summary.difference],
+       [`Unmatched statement lines (${summary.unmatchedStatementCount})`, summary.unmatchedStatementAmount],
+       [`Unmatched book entries (${summary.unmatchedBookCount})`, summary.unmatchedBookAmount]]
+        .forEach(([label, value]) => {
+          const div = document.createElement("div");
+          div.append(el("dt", "", label), el("dd", "", money(value)));
+          dl.append(div);
+        });
+      bodyNode.append(dl);
+      const lines = state.bankStatements.filter((l) => l.bankAccountId === b.id);
+      if (lines.length) {
+        bodyNode.append(p2pTable(
+          [{ label: "DATE" }, { label: "DESCRIPTION" }, { label: "AMOUNT", right: true }, { label: "STATUS" }, { label: "" }],
+          lines.map((l) => [fmtDate(l.date), l.description, { text: money(l.amount), right: true }, l.status,
+            actionCell([l.status === "Matched"
+              ? smallBtn("Unmatch", () => { manualMatchBank(state, l.id, ""); save(); render(); })
+              : smallBtn("Match", () => openFinanceDialog("bankMatch", l))])]),
+          "No statement lines."));
+      }
+    });
+  } else if (financeTab === "gst") {
+    const gst = gstFinanceSummary(state, {});
+    const dl = el("dl", "summary-list");
+    [["Input CGST", gst.input.cgst], ["Input SGST", gst.input.sgst], ["Input IGST", gst.input.igst],
+     ["Input GST (legacy)", gst.input.legacy], ["Total input credit", gst.totalInput],
+     ["Output CGST", gst.output.cgst], ["Output SGST", gst.output.sgst], ["Output IGST", gst.output.igst],
+     ["Output GST / GST Payable (legacy)", gst.output.legacy], ["Total output liability", gst.totalOutput],
+     ["Net GST payable / (credit carry-forward)", gst.netPayable]]
+      .forEach(([label, value]) => {
+        const div = document.createElement("div");
+        div.append(el("dt", "", label), el("dd", "", money(value)));
+        dl.append(div);
+      });
+    bodyNode.append(dl);
+    const row = el("div", "data-actions");
+    const setOffBtn = el("button", "primary", "Post GST set-off journal");
+    setOffBtn.type = "button";
+    setOffBtn.addEventListener("click", () => openFinanceDialog("gstSetOff"));
+    const challanBtn = el("button", "secondary", "Pay GST challan");
+    challanBtn.type = "button";
+    challanBtn.addEventListener("click", () => openFinanceDialog("gstChallan"));
+    const gstr1Btn = el("button", "secondary", "Export GSTR-1 data CSV");
+    gstr1Btn.type = "button";
+    gstr1Btn.addEventListener("click", () => {
+      download("nexora-gstr1.csv", toCsv([["Date", "Voucher", "Party", "Taxable", "GST Rate %", "GST", "Total"],
+        ...gstr1Rows(state, {}).map((r) => [r.date, r.number, r.party, r.taxable, r.gstRate, r.gst, r.total])]),
+        "text/csv;charset=utf-8;");
+      toast("GSTR-1 data exported (summary of entered data).");
+    });
+    const gstr3bBtn = el("button", "secondary", "Export GSTR-3B summary CSV");
+    gstr3bBtn.type = "button";
+    gstr3bBtn.addEventListener("click", () => {
+      const s = gstr3bSummary(state, {});
+      download("nexora-gstr3b.csv", toCsv([["Particulars", "Amount"],
+        ["Outward taxable supplies", s.outwardTaxable], ["Output GST", s.outputGst],
+        ["Input GST credit", s.inputGst], ["Net GST payable", s.netPayable]]),
+        "text/csv;charset=utf-8;");
+      toast("GSTR-3B summary exported (summary of entered data).");
+    });
+    row.append(setOffBtn, challanBtn, gstr1Btn, gstr3bBtn);
+    bodyNode.append(row);
+    bodyNode.append(el("p", "muted small-note",
+      "Set-off posts Dr Output GST / Cr Input GST component-wise (CGST/SGST/IGST/legacy). GST figures summarise entered data; Nexora does not file returns."));
+  } else if (financeTab === "tds") {
+    const tds = tdsFinanceSummary(state, {});
+    bodyNode.append(p2pTable(
+      [{ label: "SECTION" }, { label: "ENTRIES", right: true }, { label: "TAXABLE", right: true }, { label: "TDS", right: true }],
+      tds.sections.map((s) => [s.section, { text: String(s.count), right: true },
+        { text: money(s.taxable), right: true }, { text: money(s.tds), right: true }]),
+      "No TDS deductions recorded yet."));
+    const dl = el("dl", "summary-list");
+    [["TDS payable balance", tds.payableBalance], ["TDS receivable", tds.receivable]]
+      .forEach(([label, value]) => {
+        const div = document.createElement("div");
+        div.append(el("dt", "", label), el("dd", "", money(value)));
+        dl.append(div);
+      });
+    bodyNode.append(dl);
+    const row = el("div", "data-actions");
+    const challanBtn = el("button", "primary", "Pay TDS challan");
+    challanBtn.type = "button";
+    challanBtn.addEventListener("click", () => openFinanceDialog("tdsChallan"));
+    const exportBtn = el("button", "secondary", "Export 26Q data CSV");
+    exportBtn.type = "button";
+    exportBtn.addEventListener("click", () => {
+      download("nexora-26q.csv", toCsv([["Date", "Vendor", "PAN", "Section", "Taxable", "Rate %", "TDS", "Invoice"],
+        ...form26qRows(state, {}).map((r) => [r.date, r.vendor, r.pan, r.section, r.taxable, r.rate, r.tds, r.invoice])]),
+        "text/csv;charset=utf-8;");
+      toast("26Q data exported (summary of entered data).");
+    });
+    row.append(challanBtn, exportBtn);
+    bodyNode.append(row);
+    if (state.taxChallans.length) {
+      bodyNode.append(el("h3", "report-sub", "Tax challans / set-offs"));
+      bodyNode.append(p2pTable(
+        [{ label: "DATE" }, { label: "TYPE" }, { label: "CHALLAN NO" }, { label: "SECTION" }, { label: "AMOUNT", right: true }, { label: "" }],
+        state.taxChallans.map((c) => [fmtDate(c.date), c.type, c.challanNo || "—", c.section || "—",
+          { text: money(c.amount), right: true },
+          actionCell([c.journalRef ? journalButton(c.journalRef) : null])]),
+        "No challans yet."));
+    }
+  } else if (financeTab === "assets") {
+    bodyNode.append(p2pTable(
+      [{ label: "ASSET" }, { label: "CATEGORY" }, { label: "PURCHASED" }, { label: "METHOD" },
+       { label: "COST", right: true }, { label: "ACCUM. DEP.", right: true }, { label: "NBV", right: true }, { label: "STATUS" }],
+      state.fixedAssets.map((a) => [`${a.code} · ${a.name}`, a.category, fmtDate(a.purchaseDate),
+        a.method === "WDV" ? `WDV ${a.rate}%` : `SLM ${a.lifeYears ? a.lifeYears + " yrs" : a.rate + "%"}`,
+        { text: money(a.cost), right: true },
+        { text: money(a.accumulatedDepreciation), right: true },
+        { text: money(assetNbv(a)), right: true }, a.status]),
+      "No fixed assets registered yet."));
+    const row = el("div", "data-actions");
+    const runBtn = el("button", "primary", "Run depreciation");
+    runBtn.type = "button";
+    runBtn.addEventListener("click", () => openFinanceDialog("depreciation"));
+    row.append(runBtn);
+    bodyNode.append(row);
+    bodyNode.append(el("p", "muted small-note",
+      "Depreciation run posts Dr Depreciation Expense / Cr Accumulated Depreciation (voucher type Depreciation). Registering an asset does not post its purchase — buy it through Purchase (Fixed Asset item) or a payment voucher."));
+  } else if (financeTab === "accruals") {
+    const due = dueAccruals(state);
+    if (due.length) bodyNode.append(el("p", "balance-note warn",
+      `${due.length} accrual(s) due for auto-reversal on/before today.`));
+    bodyNode.append(p2pTable(
+      [{ label: "NUMBER" }, { label: "TYPE" }, { label: "DATE" }, { label: "NARRATION" },
+       { label: "AMOUNT", right: true }, { label: "REVERSAL DATE" }, { label: "STATUS" }, { label: "" }],
+      state.accruals.map((a) => [a.number, a.type, fmtDate(a.date), a.narration,
+        { text: money(a.amount), right: true }, a.reversalDate ? fmtDate(a.reversalDate) : "—", a.status,
+        actionCell([journalButton(a.journalRef),
+          a.status === "Open" ? smallBtn("Reverse now", () => {
+            try { reverseAccrual(state, a.id, todayISO()); save(); render(); toast("Accrual reversed."); }
+            catch (err) { toast(err.message); }
+          }) : null])]),
+      "No accruals yet."));
+  } else if (financeTab === "yearend") {
+    bodyNode.append(p2pTable(
+      [{ label: "FINANCIAL YEAR" }, { label: "COMPANY" }, { label: "STATUS" }, { label: "" }],
+      state.financialYears.map((fy) => [fy.label, companyById(fy.companyId)?.name || "—", fy.status,
+        actionCell([fy.status === "Open" ? smallBtn("Close FY", () => openFinanceDialog("yearEnd", fy)) : null])]),
+      "No financial years yet."));
+    if (state.yearEndClosings.length) {
+      bodyNode.append(el("h3", "report-sub", "Closings"));
+      bodyNode.append(p2pTable(
+        [{ label: "DATE" }, { label: "COMPANY" }, { label: "PROFIT / (LOSS)", right: true }, { label: "OPENING BALANCES CARRIED" }, { label: "" }],
+        state.yearEndClosings.map((c) => [fmtDate(c.date), companyById(c.companyId)?.name || "—",
+          { text: money(c.profit), right: true },
+          c.openingBalances.map((o) => `${o.name} ${money(o.balance)} ${o.type}`).join("; ") || "—",
+          actionCell([journalButton(c.journalRef)])]),
+        "No closings yet."));
+    }
+    bodyNode.append(el("p", "muted small-note",
+      "Closing posts P&L balances to Retained Earnings (voucher type Closing), locks the FY periods and creates the next FY. Balance-sheet opening balances are snapshotted above; reports are date-filtered, so next-FY trial balance starts from carried balances."));
+  }
+}
+function openFinanceDialog(kind, existing) {
+  const fields = $("#financeFields");
+  fields.innerHTML = "";
+  $("#financeError").textContent = "";
+  const titles = { coa: "New account group", periods: "New financial year", bank: "Bank account",
+    bankImport: "Import bank statement CSV", bankMatch: "Match statement line",
+    gstSetOff: "GST set-off", gstChallan: "GST challan payment", tdsChallan: "TDS challan payment",
+    assets: "Fixed asset", depreciation: "Run depreciation", accruals: "Accrual / Prepaid / Provision",
+    yearEnd: "Close financial year" };
+  $("#financeDialogTitle").textContent = titles[kind] || "Finance";
+  $("#financeSubmit").textContent = "Save";
+  const companyOptions = state.companies.map((c) => ({ value: c.id, label: c.name }));
+  const projectOptions = [{ value: "", label: "No project" },
+    ...state.projects.map((p) => ({ value: p.id, label: p.name }))];
+  const bankLedgerOptions = state.ledgers.filter((l) => CASH_BANK_GROUPS.has(l.group))
+    .map((l) => ({ value: l.id, label: l.name }));
+  const expenseOptions = state.ledgers.filter((l) => rootOfLedger(state, l) === "Expenses")
+    .map((l) => ({ value: l.id, label: l.name }));
+  const F = (key, label, type, options, value) => fieldHtml(fields, key, label, type, options, value, "fin");
+  if (kind === "coa") {
+    F("name", "Group Name *", "text", null, "");
+    F("parentId", "Parent Group", "select",
+      state.accountGroups.map((g) => ({ value: g.id, label: g.parentId ? `${g.root} / ${g.name}` : g.name })),
+      "group-root-assets");
+  } else if (kind === "periods") {
+    F("companyId", "Company", "select", companyOptions, state.companies[0]?.id);
+    F("startYear", "FY Start Year (April)", "number", null, fyStartYear(todayISO()) + 1);
+  } else if (kind === "bank") {
+    F("name", "Account Name *", "text", null, "");
+    F("bankName", "Bank Name", "text", null, "");
+    F("accountNo", "Account No", "text", null, "");
+    F("ifsc", "IFSC", "text", null, "");
+    F("ledgerId", "GL Ledger", "select", bankLedgerOptions, bankLedgerOptions[0]?.value);
+    F("companyId", "Company", "select", companyOptions, state.companies[0]?.id);
+  } else if (kind === "bankImport") {
+    const wrap = el("div", "master-field span-2");
+    const lab = el("label", "", "Paste CSV: Date,Description,Debit,Credit (or Date,Description,Amount)");
+    lab.htmlFor = "fin-csvText";
+    const area = document.createElement("textarea");
+    area.id = "fin-csvText"; area.rows = 8;
+    area.placeholder = "2026-12-01,Customer receipt,,50000\n2026-12-05,Office rent,25000,";
+    wrap.append(lab, area);
+    fields.append(wrap);
+    const fileWrap = el("div", "master-field span-2");
+    const fileLab = el("label", "", "…or choose a CSV file");
+    fileLab.htmlFor = "fin-csvFile";
+    const file = document.createElement("input");
+    file.type = "file"; file.id = "fin-csvFile"; file.accept = ".csv,text/csv";
+    file.addEventListener("change", () => {
+      const chosen = file.files[0];
+      if (chosen) chosen.text().then((text) => { area.value = text; });
+    });
+    fileWrap.append(fileLab, file);
+    fields.append(fileWrap);
+  } else if (kind === "bankMatch") {
+    const account = state.bankAccounts.find((b) => b.id === existing.bankAccountId);
+    F("voucherId", "Book entry (same amount)", "select",
+      bankBookEntries(state, account).filter((e) => e.amount === existing.amount)
+        .map((e) => ({ value: e.voucherId, label: `${e.number} · ${fmtDate(e.date)} · ${money(e.amount)}` })), "");
+  } else if (kind === "gstSetOff") {
+    F("date", "Set-off Date", "date", null, todayISO());
+    F("companyId", "Company", "select", companyOptions, state.companies[0]?.id);
+    F("projectId", "Project", "select", projectOptions, "");
+  } else if (kind === "gstChallan" || kind === "tdsChallan") {
+    F("date", "Payment Date", "date", null, todayISO());
+    F("amount", "Amount (₹)", "number", null, "");
+    F("challanNo", "Challan No", "text", null, "");
+    if (kind === "tdsChallan") F("section", "TDS Section", "text", null, "");
+    F("bankLedgerId", "Bank/Cash Ledger", "select", bankLedgerOptions, bankLedgerOptions[0]?.value);
+    F("companyId", "Company", "select", companyOptions, state.companies[0]?.id);
+    F("projectId", "Project", "select", projectOptions, "");
+  } else if (kind === "assets") {
+    F("name", "Asset Name *", "text", null, "");
+    F("code", "Code", "text", null, "");
+    F("category", "Category", "text", null, "Plant & Machinery");
+    F("purchaseDate", "Purchase Date", "date", null, todayISO());
+    F("cost", "Cost (₹)", "number", null, "");
+    F("salvageValue", "Salvage Value (₹)", "number", null, 0);
+    F("method", "Method", "select", opts(["SLM", "WDV"]), "SLM");
+    F("lifeYears", "Useful Life (years, SLM)", "number", null, 5);
+    F("rate", "Rate % (WDV)", "number", null, 15);
+    F("companyId", "Company", "select", companyOptions, state.companies[0]?.id);
+    F("projectId", "Project", "select", projectOptions, "");
+  } else if (kind === "depreciation") {
+    F("date", "Depreciation Date", "date", null, todayISO());
+    F("months", "Months", "number", null, 1);
+    F("companyId", "Company", "select", companyOptions, state.companies[0]?.id);
+    F("projectId", "Project", "select", projectOptions, "");
+  } else if (kind === "accruals") {
+    F("type", "Type", "select", opts(["Provision", "Accrual", "Prepaid"]), "Provision");
+    F("date", "Date", "date", null, todayISO());
+    F("amount", "Amount (₹)", "number", null, "");
+    F("narration", "Narration", "text", null, "");
+    F("expenseLedgerId", "Expense Ledger (provision/accrual)", "select", expenseOptions, expenseOptions[0]?.value);
+    F("bankLedgerId", "Bank/Cash Ledger (prepaid)", "select", bankLedgerOptions, bankLedgerOptions[0]?.value);
+    F("reversalDate", "Auto-reversal Date", "date", null, "");
+    F("companyId", "Company", "select", companyOptions, state.companies[0]?.id);
+    F("projectId", "Project", "select", projectOptions, "");
+  } else if (kind === "yearEnd") {
+    F("date", "Closing Date", "date", null, existing.endDate);
+    const wrap = el("div", "master-field span-2");
+    wrap.append(el("p", "hint",
+      `Close FY ${existing.label}? P&L balances move to Retained Earnings, periods lock, next FY is created. This cannot be undone except by reversal journal.`));
+    fields.append(wrap);
+  }
+  financeDialogContext = { kind, existingId: existing?.id || null };
+  $("#financeDialog").showModal();
+}
+function submitFinanceDialog() {
+  const ctx = financeDialogContext;
+  if (!ctx) return;
+  try {
+    if (ctx.kind === "coa") createAccountGroup(state, { name: financeVal("name"), parentId: financeVal("parentId") });
+    else if (ctx.kind === "periods") createFinancialYear(state, { companyId: financeVal("companyId"), startYear: financeVal("startYear") });
+    else if (ctx.kind === "bank") createBankAccount(state, { name: financeVal("name"), bankName: financeVal("bankName"),
+      accountNo: financeVal("accountNo"), ifsc: financeVal("ifsc"), ledgerId: financeVal("ledgerId"),
+      companyId: financeVal("companyId") });
+    else if (ctx.kind === "bankImport") importBankStatement(state, { bankAccountId: ctx.existingId, csvText: financeVal("csvText") });
+    else if (ctx.kind === "bankMatch") manualMatchBank(state, ctx.existingId, financeVal("voucherId"));
+    else if (ctx.kind === "gstSetOff") gstSetOff(state, { date: financeVal("date"),
+      companyId: financeVal("companyId"), projectId: financeVal("projectId") });
+    else if (ctx.kind === "gstChallan" || ctx.kind === "tdsChallan") payTaxChallan(state, {
+      type: ctx.kind === "gstChallan" ? "GST" : "TDS", date: financeVal("date"),
+      amount: financeVal("amount"), challanNo: financeVal("challanNo"), section: financeVal("section"),
+      bankLedgerId: financeVal("bankLedgerId"), companyId: financeVal("companyId"),
+      projectId: financeVal("projectId") });
+    else if (ctx.kind === "assets") createFixedAsset(state, { name: financeVal("name"), code: financeVal("code"),
+      category: financeVal("category"), purchaseDate: financeVal("purchaseDate"), cost: financeVal("cost"),
+      salvageValue: financeVal("salvageValue"), method: financeVal("method"),
+      lifeYears: financeVal("lifeYears"), rate: financeVal("rate"),
+      companyId: financeVal("companyId"), projectId: financeVal("projectId") });
+    else if (ctx.kind === "depreciation") runDepreciation(state, { date: financeVal("date"),
+      months: financeVal("months"), companyId: financeVal("companyId"), projectId: financeVal("projectId") });
+    else if (ctx.kind === "accruals") createAccrual(state, { type: financeVal("type"), date: financeVal("date"),
+      amount: financeVal("amount"), narration: financeVal("narration"),
+      expenseLedgerId: financeVal("expenseLedgerId"), bankLedgerId: financeVal("bankLedgerId"),
+      reversalDate: financeVal("reversalDate"), companyId: financeVal("companyId"),
+      projectId: financeVal("projectId") });
+    else if (ctx.kind === "yearEnd") closeFinancialYear(state, { fyId: ctx.existingId, date: financeVal("date") });
+    save(); render();
+    $("#financeDialog").close();
+    toast("Saved.");
+  } catch (err) {
+    $("#financeError").textContent = err.message;
+  }
+}
+
 
 init();
 
@@ -2653,6 +4005,15 @@ window.Nexora = {
     createVendorInvoice, createDebitNote, createVendorPayment, reverseP2PDocument,
     vendorAgeing, vendorLedger, vendorAdvanceBalance, invoiceOutstanding,
     balanceSheet, verifyBooks, ensureP2PLedgers },
+  finance: { postJournal, createFinancialYear, setPeriodStatus, openingBalanceCheck,
+    createAccountGroup, createBankAccount, importBankStatement, parseBankCsv,
+    autoMatchBank, manualMatchBank, brsSummary, gstFinanceSummary, gstSetOff,
+    gstr1Rows, gstr3bSummary, tdsFinanceSummary, payTaxChallan, form26qRows,
+    createFixedAsset, depreciationAmount, assetNbv, runDepreciation,
+    createAccrual, reverseAccrual, dueAccruals, closeFinancialYear, financeRole,
+    trialBalanceRows, profitLossData, balanceSheetAsOf, cashFlowData, dayBookRows,
+    groupSummaryRows, ledgerStatement, reportCsv, entriesFor, rootOfLedger,
+    ensureFinanceDefaults },
   sanitizeState, sampleState, emptyState, vouchersFor, taxSummary,
   ledgerBalances, voucherEntries, validateCompany, validateProject,
   validateUser, passwordPolicyError, hashPassword
