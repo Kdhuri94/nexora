@@ -50,7 +50,8 @@ async function main() {
 }
 if (require.main === module) main().catch((e) => {
   // Schema-version errors are safe + must be clear; others redacted.
+  const safeCode = e && /^[A-Z0-9_]{3,12}$/.test(e.code || "") ? ` code=${e.code}` : "";
   console.error(/Schema version mismatch/.test(e.message) ? e.message
-    : "Startup failed (details redacted)");
+    : `Startup failed (details redacted)${safeCode}`);
   process.exit(1); });
 module.exports = { main };
