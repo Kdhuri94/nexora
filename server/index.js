@@ -14,13 +14,16 @@ async function main() {
   const store = new Store();
   let persist = null;
   if (process.env.DATABASE_URL) {
+    console.log("Startup stage: connecting to database");
     const pool = await persistLib.connect(process.env.DATABASE_URL);
+    console.log("Startup stage: database connected");
     const mig = await pool.query(
       "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1")
       .catch(() => null);
     const version = mig && mig.rows.length ? mig.rows[0].version : null;
     if (version !== persistLib.EXPECTED_SCHEMA_VERSION)
       throw new Error(`Schema version mismatch: expected v${persistLib.EXPECTED_SCHEMA_VERSION}, found ${version === null ? "none (not migrated)" : "v" + version}. Run the migration script (server/migrate-schema.js) as owner first; app runs as app_user only.`);
+    console.log("Startup stage: loading state");
     await persistLib.loadState(pool, store);
     persist = persistLib.makeSync(pool, store);
     console.log(`PostgreSQL persistence ON: ${store.users.length} users, ` +
@@ -43,7 +46,7 @@ async function main() {
       password: bootstrapPw, role: "Admin", mustChangePassword: true });
     console.log("Bootstrap admin created; forced password change on first login. Remove ADMIN_BOOTSTRAP_PASSWORD from env after first login.");
   }
-  if (persist) await persist();
+  if (persist) { console.log("Startup stage: initial sync"); await persist(); }
   const port = Number(process.env.PORT || 8080);
   createApp(store, { persist }).listen(port, () =>
     console.log(`Nexora API on :${port} (HTTPS via host TLS)`));
@@ -51,7 +54,8 @@ async function main() {
 if (require.main === module) main().catch((e) => {
   // Schema-version errors are safe + must be clear; others redacted.
   const safeCode = e && /^[A-Z0-9_]{3,12}$/.test(e.code || "") ? ` code=${e.code}` : "";
+  const safeName = e && /^[A-Za-z]{3,30}$/.test(e.name || "") ? ` name=${e.name}` : "";
   console.error(/Schema version mismatch/.test(e.message) ? e.message
-    : `Startup failed (details redacted)${safeCode}`);
+    : `Startup failed (details redacted)${safeCode}${safeName}`);
   process.exit(1); });
 module.exports = { main };
