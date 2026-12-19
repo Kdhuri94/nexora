@@ -239,3 +239,6 @@ dialog{background:#120c20;color:#f4f0ff;border:1px solid #3b2a5e;box-shadow:0 30
 .module-card span{background:#3b1470;color:#e9d5ff}.module-card small{color:#b8add1}.module-card:hover{background:linear-gradient(145deg,#2b1452,#120a24);border-color:#8b5cf6}
 @media(max-width:680px){.sidebar{box-shadow:0 10px 28px #000}}
 @media print{body{background:#fff;color:#111}.metric,.panel,.stat{background:#fff;border-color:#ddd;box-shadow:none}td,th,.amount,.summary-list dt,.summary-list dd{color:#111}}
+
+/* LedgerFlow logo */
+.brand-logo{width:42px;height:42px;border-radius:12px;display:block;box-shadow:0 8px 24px rgba(168,85,247,.45)}
