@@ -553,6 +553,7 @@ function loadState() {
 }
 
 let state = loadState();
+try{let c=state.companies.find(x=>x.id==="company-srel")||state.companies[0]; if(c)c.name="Kiran Infra"; let pr=state.projects.find(x=>x.id==="project-evio")||state.projects[0]; if(pr)pr.name="The Classique"; localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch(e){}
 let editingVoucherId = null;
 let editingLedgerId = null;
 let editingCompanyId = null;
