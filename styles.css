@@ -242,3 +242,36 @@ dialog{background:#120c20;color:#f4f0ff;border:1px solid #3b2a5e;box-shadow:0 30
 
 /* LedgerFlow logo */
 .brand-logo{width:42px;height:42px;border-radius:12px;display:block;box-shadow:0 8px 24px rgba(168,85,247,.45)}
+
+/* v3 masters: companies, projects, users, filters */
+.filter-panel{padding:16px 20px;margin-bottom:20px}
+.filter-row{display:flex;gap:14px;align-items:end;flex-wrap:wrap}
+.filter-row label{display:grid;gap:7px;font-size:12px;font-weight:650;color:#c9bfe6}
+.filter-row select{min-width:220px;padding:10px;border:1px solid #342852;border-radius:8px;background:#0d0916;color:#f4f0ff;font-size:13px}
+.filter-row p{margin:0 0 10px}
+.report-title{font-size:17px;margin:4px 0 16px;color:#e9d5ff}
+.wide-dialog{width:min(920px,calc(100% - 30px))}
+.master-fields{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px}
+.master-field{min-width:0}
+.master-field.span-2{grid-column:span 2}
+.master-field>label{display:block;font-size:12px;font-weight:650;color:#c9bfe6;margin:11px 0 0}
+.master-field input,.master-field select,.master-field textarea{display:block;width:100%;box-sizing:border-box;margin-top:7px;padding:10px;border:1px solid #342852;border-radius:8px;font-size:13px;color:#f4f0ff;background:#0d0916;font-family:inherit}
+.master-field input[readonly]{background:#24163f;color:#cbb8ea}
+.master-field textarea{resize:vertical}
+.check-box{display:flex;flex-wrap:wrap;gap:7px;margin-top:7px;padding:10px;border:1px solid #342852;border-radius:8px;background:#0d0916;max-height:150px;overflow-y:auto}
+.check-item{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#e9e4ff;background:#1d1038;border:1px solid #342852;border-radius:999px;padding:6px 11px;cursor:pointer}
+.check-item input{width:auto;margin:0;accent-color:#a855f7}
+.check-item:has(input:checked){background:#3b1470;border-color:#8b5cf6;color:#fff}
+.single-check{margin-top:14px}
+.module-grid{grid-template-columns:repeat(4,1fr)}
+@media(max-width:1100px){.module-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:680px){
+  .master-fields{grid-template-columns:1fr}
+  .master-field.span-2{grid-column:span 1}
+  .filter-row label,.filter-row select{width:100%}
+  .module-grid{grid-template-columns:1fr 1fr}
+}
+@media print{
+  .filter-panel{display:none!important}
+  .report-title{color:#111}
+}
