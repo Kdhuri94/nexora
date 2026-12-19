@@ -842,3 +842,48 @@ body::after{
   .dash-note-card{background:#fff;box-shadow:none}
   .dash-note-card h2,.dash-note-card .muted,.dash-note-card .summary-list dt{color:#111}
 }
+
+/* ===== v4.3: pure black background, blue where data is ===== */
+html,body{background:#000!important}
+body::before,body::after{display:none!important}
+.shell{background:#030303!important;border-color:rgba(90,140,255,.18)!important;box-shadow:0 40px 100px rgba(0,0,0,.9),0 0 0 1px rgba(90,140,255,.08),0 0 70px rgba(47,107,255,.14)!important}
+.sidebar{background:#000!important;border-right:1px solid rgba(90,140,255,.14)}
+.main{background:#000!important}
+.metric,.stat,.panel,.module-card,.dash-note-card,.filter-card,.card{
+  background:
+    radial-gradient(130% 95% at 50% 118%,rgba(47,107,255,.55),transparent 62%),
+    linear-gradient(165deg,#0a1f4d 0%,#081738 52%,#06122e 100%)!important;
+  border:1px solid rgba(120,170,255,.28)!important;
+  box-shadow:0 22px 48px rgba(0,0,0,.65),0 14px 34px rgba(20,70,220,.28),inset 0 1px 0 rgba(190,216,255,.22)!important;
+  color:#f4f8ff;
+}
+.dash-note-card{
+  background:
+    radial-gradient(420px 220px at 85% -10%,rgba(220,238,255,.9),transparent 62%),
+    linear-gradient(168deg,#6aa6ff 0%,#2f6bff 38%,#123a8f 68%,#081738 100%)!important;
+}
+.module-card:hover{border-color:rgba(140,185,255,.55)!important;box-shadow:0 24px 52px rgba(0,0,0,.7),0 18px 44px rgba(47,107,255,.45),inset 0 1px 0 rgba(190,216,255,.3)!important}
+.metric strong,.stat strong,.panel h2,.panel h3,.module-card strong{color:#fff}
+.metric small,.stat small,.muted,.module-card small,.metric-head{color:#b9cdf5}
+table{background:transparent}
+thead th{background:rgba(47,107,255,.16)!important;color:#a9c6ff!important;border-bottom:1px solid rgba(120,170,255,.3)!important}
+tbody td{border-bottom:1px solid rgba(120,170,255,.14)!important;color:#eef4ff}
+tbody tr:hover{background:rgba(47,107,255,.14)!important}
+input,select,textarea,.search-input{
+  background:#07142e!important;border:1px solid rgba(120,170,255,.32)!important;color:#f4f8ff!important;
+}
+input:focus,select:focus,textarea:focus{border-color:#4f8cff!important;box-shadow:0 0 0 3px rgba(79,140,255,.3)!important;outline:none}
+dialog,.modal{background:linear-gradient(165deg,#0a1f4d,#06122e)!important;border:1px solid rgba(120,170,255,.35)!important;color:#f4f8ff;box-shadow:0 34px 80px rgba(0,0,0,.8),0 0 60px rgba(47,107,255,.35)}
+dialog::backdrop{background:rgba(0,0,0,.78);backdrop-filter:blur(6px)}
+.chart{background:radial-gradient(120% 100% at 50% 120%,rgba(47,107,255,.4),transparent 60%),#06122e!important;border:1px solid rgba(120,170,255,.22)}
+.tag,.badge{background:rgba(47,107,255,.22)!important;border:1px solid rgba(120,170,255,.4)!important;color:#cfe2ff!important}
+.topbar-actions .pill,.add-user-pill,.icon-btn,.avatar-btn{background:#000!important;border:1px solid rgba(120,170,255,.35)!important;color:#eef4ff}
+.nav a .nav-icon,.nav-icon{background:#0a1430;border:1px solid rgba(120,170,255,.22)}
+.summary-list>div{border-color:rgba(120,170,255,.2)}
+.toast{background:#07142e;border:1px solid rgba(120,170,255,.4);box-shadow:0 16px 40px rgba(0,0,0,.7),0 0 34px rgba(47,107,255,.4)}
+@media print{
+  html,body,.shell,.sidebar,.main{background:#fff!important}
+  .metric,.stat,.panel,.module-card,.dash-note-card{background:#fff!important;border-color:#ccc!important;box-shadow:none!important;color:#111}
+  .metric strong,.stat strong,.panel h2,.module-card strong,tbody td{color:#111}
+  thead th{background:#eee!important;color:#111!important}
+}
