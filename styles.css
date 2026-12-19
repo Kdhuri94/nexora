@@ -1142,3 +1142,8 @@ button.secondary,.secondary{background:#0d1b28;border:1px solid #21405a;border-r
 .overlay-panel{position:fixed;right:24px;top:80px;width:min(520px,92vw);max-height:82vh;overflow:auto;background:linear-gradient(160deg,#0d1722,#070d14);border:1px solid #21405a;border-radius:18px;padding:24px;z-index:99;box-shadow:0 20px 60px rgba(0,0,0,.6)}
 .overlay-panel h3{color:#34d399;margin:16px 0 4px}
 .close-x{float:right;background:none;border:0;color:#fff;font-size:24px;cursor:pointer}
+/* Independent sidebar scroller */
+.sidebar,aside{position:sticky;top:0;height:100vh;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#10b981 #0a141f}
+.sidebar::-webkit-scrollbar,aside::-webkit-scrollbar{width:6px}
+.sidebar::-webkit-scrollbar-thumb,aside::-webkit-scrollbar-thumb{background:linear-gradient(#10b981,#2563eb);border-radius:99px}
+.main{height:100vh;overflow-y:auto}
