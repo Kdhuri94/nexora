@@ -2331,6 +2331,21 @@ function aiAnswer(q) {
   if (!s) { out.textContent = "Question liha."; return; }
   const bal = ledgerBalances(true);
   const rows = [];
+  if (/trend|dashboard/.test(s)) {
+    const cashIds = new Set(state.ledgers.filter((l) => /cash|bank/i.test(l.name)).map((l) => l.id));
+    const byMonth = {};
+    state.vouchers.forEach((v) => { const m = (v.date || "").slice(0, 7); if (!m) return; byMonth[m] = byMonth[m] || { in: 0, out: 0 }; voucherEntries(v).forEach((e) => { if (cashIds.has(e.ledgerId)) { byMonth[m].in += e.debit; byMonth[m].out += e.credit; } }); });
+    const months = Object.keys(byMonth).sort().slice(-12);
+    const max = Math.max(1, ...months.map((m) => Math.max(byMonth[m].in, byMonth[m].out)));
+    out.innerHTML = "<h3>Cash flow trend (monthly)</h3>";
+    months.forEach((m) => {
+      const d = byMonth[m], div = document.createElement("div");
+      div.innerHTML = `<p>${m} · In ${money(d.in)} · Out ${money(d.out)} · Net ${money(d.in - d.out)}</p><div style="background:var(--accent,#8cc8ff);height:10px;width:${Math.round(d.in / max * 100)}%"></div><div style="background:var(--negative,#ff8a80);height:10px;width:${Math.round(d.out / max * 100)}%"></div>`;
+      out.append(div);
+    });
+    if (!months.length) out.textContent = "No vouchers yet for trend.";
+    return;
+  }
   if (/cash\s*flow|cashflow/.test(s)) {
     const months = { jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12 };
     const mm = s.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(20\d\d)?/);
