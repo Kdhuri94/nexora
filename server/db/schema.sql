@@ -4,7 +4,7 @@ BEGIN;
 -- Migration bookkeeping: applied by MIGRATE_DATABASE_URL (owner) only.
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
-INSERT INTO schema_migrations(version) VALUES (1),(2) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES (1),(2),(3) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS revoked_tokens (
   jti text PRIMARY KEY, revoked_at timestamptz NOT NULL DEFAULT now());
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -134,4 +134,141 @@ CREATE TRIGGER trg_voucher_immutable BEFORE UPDATE OR DELETE ON vouchers
 -- GRANT SELECT, INSERT ON journal_lines, audit_log TO nexora_app;
 -- GRANT SELECT, INSERT, UPDATE ON companies, users, ledgers, accounting_periods,
 --   vouchers, master_change_requests, masters TO nexora_app;
+COMMIT;
+
+-- ===== Schema v3: P2P P2 masters + config (single plant MAIN) =====
+-- Applied only by owner migration (MIGRATE_DATABASE_URL). Idempotent.
+BEGIN;
+INSERT INTO schema_migrations(version) VALUES (3) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS p2p_vendors (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  code text NOT NULL, name text NOT NULL, search_term text,
+  vendor_group text NOT NULL DEFAULT 'DOMESTIC',
+  status text NOT NULL DEFAULT 'Active' CHECK (status IN ('Active','Blocked','Inactive')),
+  posting_block boolean NOT NULL DEFAULT false,
+  purchasing_block boolean NOT NULL DEFAULT false,
+  address text NOT NULL, city text, state text NOT NULL,
+  state_code text NOT NULL CHECK (state_code ~ '^[0-9]{2}$'),
+  pin text NOT NULL CHECK (pin ~ '^[1-9][0-9]{5}$'),
+  country text NOT NULL DEFAULT 'IN', phone text, email text, contact_person text,
+  pan text CHECK (pan IS NULL OR pan ~ '^[A-Z]{5}[0-9]{4}[A-Z]$'),
+  gstin text CHECK (gstin IS NULL OR gstin ~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$'),
+  gst_registration_type text NOT NULL DEFAULT 'regular'
+    CHECK (gst_registration_type IN ('regular','composition','unregistered','sez','import')),
+  msme boolean NOT NULL DEFAULT false, udyam_number text, msme_type text
+    CHECK (msme_type IS NULL OR msme_type IN ('micro','small','medium')),
+  tds_applicable boolean NOT NULL DEFAULT false, tds_section text, tds_nature text,
+  lower_deduction_cert_no text, lower_deduction_rate_percent numeric(7,4),
+  lower_deduction_valid_from date, lower_deduction_valid_to date,
+  lower_deduction_limit_paise bigint CHECK (lower_deduction_limit_paise IS NULL OR lower_deduction_limit_paise >= 0),
+  pan_missing boolean NOT NULL DEFAULT false,
+  payment_terms_days int NOT NULL DEFAULT 30 CHECK (payment_terms_days BETWEEN 0 AND 365),
+  payment_method text NOT NULL DEFAULT 'NEFT',
+  currency text NOT NULL DEFAULT 'INR',
+  credit_limit_paise bigint CHECK (credit_limit_paise IS NULL OR credit_limit_paise >= 0),
+  bank_name text, beneficiary_name text,
+  bank_account_encrypted text, bank_account_masked text, bank_account_last4 text,
+  ifsc text CHECK (ifsc IS NULL OR ifsc ~ '^[A-Z]{4}0[A-Z0-9]{6}$'),
+  reconciliation_ledger_id uuid REFERENCES ledgers(id),
+  advance_ledger_id uuid REFERENCES ledgers(id),
+  incoterms text, gr_based_iv boolean NOT NULL DEFAULT true,
+  purchasing_group text, approved_vendor boolean NOT NULL DEFAULT false,
+  evaluation_score numeric(7,4), plant text NOT NULL DEFAULT 'MAIN' CHECK (plant = 'MAIN'),
+  approval_status text NOT NULL DEFAULT 'PendingApproval'
+    CHECK (approval_status IN ('PendingApproval','Approved','Rejected')),
+  created_by uuid REFERENCES users(id), approved_by uuid REFERENCES users(id),
+  idempotency_key text, is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, code), UNIQUE (company_id, idempotency_key),
+  CHECK (gst_registration_type <> 'unregistered' OR gstin IS NULL),
+  CHECK (NOT msme OR (udyam_number IS NOT NULL AND msme_type IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_p2p_vendors_company_status ON p2p_vendors(company_id, approval_status);
+CREATE INDEX IF NOT EXISTS idx_p2p_vendors_gstin ON p2p_vendors(company_id, gstin);
+CREATE TABLE IF NOT EXISTS p2p_items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  code text NOT NULL, name text NOT NULL, description text,
+  type text NOT NULL CHECK (type IN ('stock','consumable','service','asset','project_material')),
+  base_uom text NOT NULL DEFAULT 'NOS', purchase_uom text NOT NULL DEFAULT 'NOS',
+  conversion_numerator numeric(18,4) NOT NULL DEFAULT 1 CHECK (conversion_numerator > 0),
+  conversion_denominator numeric(18,4) NOT NULL DEFAULT 1 CHECK (conversion_denominator > 0),
+  material_group text NOT NULL, hsn_sac text NOT NULL,
+  gst_rate_percent numeric(7,4) NOT NULL CHECK (gst_rate_percent >= 0),
+  gst_rate_effective_from date NOT NULL DEFAULT CURRENT_DATE,
+  tax_code text,
+  itc_eligibility text NOT NULL DEFAULT 'eligible'
+    CHECK (itc_eligibility IN ('eligible','blocked_17_5','partial')),
+  itc_percent numeric(7,4),
+  valuation_method text NOT NULL DEFAULT 'weighted_average'
+    CHECK (valuation_method IN ('weighted_average','fifo','standard')),
+  valuation_class text,
+  default_gl_ledger_id uuid REFERENCES ledgers(id),
+  default_cost_centre text, default_project_id text,
+  batch_managed boolean NOT NULL DEFAULT false,
+  serial_managed boolean NOT NULL DEFAULT false,
+  shelf_life_days int CHECK (shelf_life_days IS NULL OR shelf_life_days >= 0),
+  reorder_level numeric(18,3),
+  plant text NOT NULL DEFAULT 'MAIN' CHECK (plant = 'MAIN'),
+  storage_location text NOT NULL DEFAULT 'MAIN',
+  lead_time_days int CHECK (lead_time_days IS NULL OR lead_time_days >= 0),
+  preferred_vendor_id uuid REFERENCES p2p_vendors(id),
+  last_po_price_paise bigint CHECK (last_po_price_paise IS NULL OR last_po_price_paise >= 0),
+  status text NOT NULL DEFAULT 'Active' CHECK (status IN ('Active','Blocked','Inactive')),
+  created_by uuid REFERENCES users(id), idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, code), UNIQUE (company_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_p2p_items_company_type ON p2p_items(company_id, type);
+CREATE TABLE IF NOT EXISTS p2p_numbering (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  doc_type text NOT NULL, type_code text NOT NULL, fy text,
+  prefix text NOT NULL DEFAULT '', suffix text NOT NULL DEFAULT '',
+  padding int NOT NULL DEFAULT 5 CHECK (padding BETWEEN 1 AND 10),
+  next_number bigint NOT NULL DEFAULT 1 CHECK (next_number >= 1),
+  active boolean NOT NULL DEFAULT true, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, doc_type, fy)
+);
+CREATE TABLE IF NOT EXISTS p2p_tolerances (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  tolerance_key text NOT NULL, percent numeric(7,4),
+  amount_paise bigint CHECK (amount_paise IS NULL OR amount_paise >= 0),
+  days int CHECK (days IS NULL OR days >= 0),
+  vendor_group text, item_category text, role text,
+  effective_from date NOT NULL DEFAULT CURRENT_DATE, effective_to date,
+  active boolean NOT NULL DEFAULT true, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (effective_to IS NULL OR effective_to >= effective_from)
+);
+CREATE TABLE IF NOT EXISTS p2p_approval_rules (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  doc_type text NOT NULL, level int NOT NULL DEFAULT 1 CHECK (level >= 1),
+  min_amount_paise bigint NOT NULL DEFAULT 0 CHECK (min_amount_paise >= 0),
+  max_amount_paise bigint CHECK (max_amount_paise IS NULL OR max_amount_paise >= min_amount_paise),
+  approver_role text NOT NULL CHECK (approver_role IN ('Checker','Approver','Admin')),
+  effective_from date NOT NULL DEFAULT CURRENT_DATE, effective_to date,
+  active boolean NOT NULL DEFAULT true, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, doc_type, level)
+);
+CREATE TABLE IF NOT EXISTS p2p_master_changes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  entity text NOT NULL CHECK (entity IN ('vendor','item')),
+  entity_id uuid NOT NULL, changes jsonb NOT NULL,
+  bank_change boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending','Approved','Rejected')),
+  requested_by uuid NOT NULL REFERENCES users(id),
+  decided_by uuid REFERENCES users(id), reason text,
+  created_at timestamptz NOT NULL DEFAULT now(), decided_at timestamptz,
+  version int NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_p2p_changes_company_status ON p2p_master_changes(company_id, status);
 COMMIT;

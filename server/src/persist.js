@@ -56,6 +56,55 @@ async function ensureAppRole(pool, pw) {
   return true;
 }
 
+
+/* P2 tables: camelCase store objects <-> snake_case columns. */
+const P2P_TABLES = [
+  ["p2pVendors", "p2p_vendors", ["id","companyId","code","name","searchTerm","vendorGroup","status","postingBlock","purchasingBlock","address","city","state","stateCode","pin","country","phone","email","contactPerson","pan","gstin","gstRegistrationType","msme","udyamNumber","msmeType","tdsApplicable","tdsSection","tdsNature","lowerDeductionCertNo","lowerDeductionRatePercent","lowerDeductionValidFrom","lowerDeductionValidTo","lowerDeductionLimitPaise","panMissing","paymentTermsDays","paymentMethod","currency","creditLimitPaise","bankName","beneficiaryName","bankAccountEncrypted","bankAccountMasked","bankAccountLast4","ifsc","reconciliationLedgerId","advanceLedgerId","incoterms","grBasedIv","purchasingGroup","approvedVendor","evaluationScore","plant","approvalStatus","createdBy","approvedBy","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pItems", "p2p_items", ["id","companyId","code","name","description","type","baseUom","purchaseUom","conversionNumerator","conversionDenominator","materialGroup","hsnSac","gstRatePercent","gstRateEffectiveFrom","taxCode","itcEligibility","itcPercent","valuationMethod","valuationClass","defaultGlLedgerId","defaultCostCentre","defaultProjectId","batchManaged","serialManaged","shelfLifeDays","reorderLevel","plant","storageLocation","leadTimeDays","preferredVendorId","lastPoPricePaise","status","createdBy","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pNumbering", "p2p_numbering", ["id","companyId","docType","typeCode","fy","prefix","suffix","padding","nextNumber","active","version","createdAt","updatedAt"]],
+  ["p2pTolerances", "p2p_tolerances", ["id","companyId","toleranceKey","percent","amountPaise","days","vendorGroup","itemCategory","role","effectiveFrom","effectiveTo","active","version","createdAt","updatedAt"]],
+  ["p2pApprovalRules", "p2p_approval_rules", ["id","companyId","docType","level","minAmountPaise","maxAmountPaise","approverRole","effectiveFrom","effectiveTo","active","version","createdAt","updatedAt"]],
+  ["p2pMasterChanges", "p2p_master_changes", ["id","companyId","entity","entityId","changes","bankChange","status","requestedBy","decidedBy","reason","createdAt","decidedAt","version"]],
+];
+const snake = (k) => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())
+  .replace("gstin", "gstin").replace("ifsc", "ifsc");
+const UUID_FIELDS = new Set(["id","companyId","reconciliationLedgerId","advanceLedgerId",
+  "createdBy","approvedBy","defaultGlLedgerId","preferredVendorId","entityId",
+  "requestedBy","decidedBy"]);
+async function loadP2P(pool, store) {
+  const exists = await pool.query(
+    "SELECT to_regclass('public.p2p_vendors') AS t").catch(() => null);
+  store.p2pSchemaReady = !!(exists && exists.rows[0].t);
+  for (const [key, table, fields] of P2P_TABLES) {
+    if (!store.p2pSchemaReady) { store[key] = []; continue; }
+    const rows = (await pool.query(`SELECT * FROM ${table}`)).rows;
+    store[key] = rows.map((r) => Object.fromEntries(fields.map((f) => {
+      let v = r[snake(f)];
+      if (v instanceof Date) v = f.endsWith("At") ? v.toISOString() : v.toISOString().slice(0, 10);
+      if (typeof v === "string" && /^-?\d+$/.test(v) && /Paise$|nextNumber/.test(f)) v = Number(v);
+      return [f, v === undefined ? null : v];
+    })));
+  }
+}
+async function syncP2P(client, store) {
+  if (store.p2pSchemaReady === false) return;
+  for (const [key, table, fields] of P2P_TABLES) {
+    const cols = fields.map(snake);
+    const updates = cols.slice(1).map((c) => `${c}=EXCLUDED.${c}`).join(",");
+    for (const row of store[key] || []) {
+      const vals = fields.map((f) => {
+        let v = row[f] === undefined ? null : row[f];
+        if (UUID_FIELDS.has(f)) v = uuidify(v);
+        if (f === "changes") v = JSON.stringify(v || {});
+        return v;
+      });
+      await client.query(
+        `INSERT INTO ${table}(${cols.join(",")}) VALUES(${cols.map((_, i) => "$" + (i + 1)).join(",")})
+         ON CONFLICT(id) DO UPDATE SET ${updates}`, vals);
+    }
+  }
+}
+
 async function loadState(pool, store) {
   const q = async (sql) => (await pool.query(sql)).rows;
   store.companies = (await q("SELECT * FROM companies")).map((r) =>
@@ -90,6 +139,7 @@ async function loadState(pool, store) {
        changes: r.changes, status: r.status, requestedBy: r.requested_by, decidedBy: r.decided_by }));
   store.masters = (await q("SELECT * FROM masters")).map((r) =>
     ({ companyId: r.company_id, entity: r.entity, entityId: r.entity_id, data: r.data }));
+  await loadP2P(pool, store);
   store.revokedTokens = new Set((await q("SELECT jti FROM revoked_tokens")).map((r) => r.jti));
   store.auditLog = (await q("SELECT * FROM audit_log ORDER BY seq")).map((r) =>
     ({ seq: Number(r.seq), at: new Date(r.at).toISOString(), userId: r.user_id,
@@ -177,6 +227,7 @@ async function syncOnce(pool, store) {
         `INSERT INTO masters(company_id,entity,entity_id,data) VALUES($1,$2,$3,$4)
          ON CONFLICT(company_id,entity,entity_id) DO UPDATE SET data=EXCLUDED.data`,
         [uuidify(m.companyId), m.entity, m.entityId, JSON.stringify(m.data || {})]);
+    await syncP2P(client, store);
     for (const jti of store.revokedTokens || [])
       await client.query("INSERT INTO revoked_tokens(jti) VALUES($1) ON CONFLICT DO NOTHING", [jti]);
     for (const a of store.auditLog)
@@ -195,5 +246,5 @@ async function syncOnce(pool, store) {
   } finally { client.release(); }
 }
 
-const EXPECTED_SCHEMA_VERSION = 2;
+const EXPECTED_SCHEMA_VERSION = 3;
 module.exports = { connect, ensureSchema, ensureAppRole, loadState, makeSync, uuidify, EXPECTED_SCHEMA_VERSION };

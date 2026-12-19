@@ -12,6 +12,7 @@ const { migrateExport } = require("./migrate");
 const reportLib = require("./reports");
 const searchLib = require("./search");
 const assistantLib = require("./assistant");
+const p2pLib = require("./p2p");
 
 function createUser(store, actor, { email, name, password, role, companyIds = [], mustChangePassword = false }) {
   validatePassword(password);
@@ -27,7 +28,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
   if (!secret) throw new Error("JWT_SECRET env var is required (never hard-code secrets)");
   let corsHeaders = {};
   const flushedReqs = new WeakSet();
-  const flush = async (req) => { if (persist && req.method === "POST" && !flushedReqs.has(req)) { flushedReqs.add(req); await persist(); } };
+  const flush = async (req) => { if (persist && ["POST","PATCH"].includes(req.method) && !flushedReqs.has(req)) { flushedReqs.add(req); await persist(); } };
   const send = async (req, res, status, body, extra = {}) => { await flush(req); res.writeHead(status,
     { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff",
       ...corsHeaders, ...extra });
@@ -75,16 +76,16 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         corsHeaders = { "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
           "Access-Control-Allow-Credentials": "true", "Vary": "Origin",
           "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token",
-          "Access-Control-Allow-Methods": "GET,POST,OPTIONS" };
+          "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS" };
       }
       if (req.method === "OPTIONS") { res.writeHead(204, corsHeaders); return res.end(); }
       const url = new URL(req.url, "http://x"), path = url.pathname;
-      const body = req.method === "POST" ? await readBody(req) : {};
+      const body = ["POST","PATCH"].includes(req.method) ? await readBody(req) : {};
       // CSRF (double-submit): SameSite=None cross-site cookie => every
       // mutating cookie-authenticated request must echo the nexora_csrf
       // cookie value in X-CSRF-Token. Bearer-only clients are exempt
       // (no ambient cookie authority to abuse).
-      if (req.method === "POST" && path !== "/auth/login") {
+      if (["POST","PATCH"].includes(req.method) && path !== "/auth/login") {
         const cookies = Object.fromEntries((req.headers.cookie || "").split(";")
           .map((c) => c.trim().split(/=(.*)/s).slice(0, 2)).filter((c) => c[0]));
         if (cookies.nexora_session) {
@@ -296,6 +297,124 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         const result = assistantLib.ask(ds, user, String(body.question || ""));
         store.audit(user, "assistant.ask", "assistant", companyId, null, { intent: result.intent, source: result.source });
         return send(req, res, result.status || 200, result);
+      }
+
+      /* P2: server P2P masters + config. Single plant (MAIN).
+         Schema v3 required in PostgreSQL; before MIGRATE env step the
+         endpoints answer 503 instead of silently using local data. */
+      if (path.startsWith("/api/p2p/")) {
+        p2pLib.ensureP2P(store);
+        const needCompany = (cid) => {
+          if (!cid) throw new HttpError(400, "companyId is required");
+          companyAccess(user, cid); return cid; };
+        let user;
+        const isWrite = ["POST", "PATCH"].includes(req.method);
+        if (isWrite) {
+          const nowMs = Date.now();
+          store._p2pHits = store._p2pHits || new Map();
+          const key = (req.headers.authorization || req.headers.cookie || "anon").slice(0, 80);
+          const hits = (store._p2pHits.get(key) || []).filter((t) => nowMs - t < 60000);
+          if (hits.length >= 120) throw new HttpError(429, "Rate limit: try again in a minute");
+          hits.push(nowMs); store._p2pHits.set(key, hits);
+        }
+        const schemaGate = () => {
+          if (pool && store.p2pSchemaReady === false)
+            throw new HttpError(503, "P2P schema v3 not migrated yet: set MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove MIGRATE_DATABASE_URL");
+        };
+        let m;
+        if (path === "/api/p2p/vendors" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          schemaGate();
+          const q = (url.searchParams.get("q") || "").toLowerCase();
+          const status = url.searchParams.get("status");
+          const rows = store.p2pVendors.filter((v) => v.companyId === cid && !v.isDeleted
+            && (!status || v.approvalStatus === status || v.status === status)
+            && (!q || [v.code, v.name, v.gstin, v.pan].join(" ").toLowerCase().includes(q)))
+            .map(p2pLib.publicVendor);
+          return send(req, res, 200, { plant: p2pLib.PLANT, ...p2pLib.listPage(rows, Object.fromEntries(url.searchParams)) });
+        }
+        if (path === "/api/p2p/vendors" && req.method === "POST") {
+          user = auth(req, "p2p:master:create"); const cid = needCompany(body.companyId);
+          schemaGate();
+          const out = p2pLib.createVendor(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] }, secret);
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/vendors\/([^/]+)\/approve$/)) && req.method === "POST") {
+          user = auth(req, "p2p:master:approve");
+          const v = store.p2pVendors.find((x) => x.id === m[1]);
+          if (!v) throw new HttpError(404, "Not found");
+          needCompany(v.companyId); schemaGate();
+          return send(req, res, 200, { vendor: p2pLib.approveVendor(store, user, v.companyId, v.id) });
+        }
+        if ((m = path.match(/^\/api\/p2p\/(vendors|items)\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); schemaGate();
+          const coll = m[1] === "vendors" ? store.p2pVendors : store.p2pItems;
+          const row = coll.find((x) => x.id === m[2] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, m[1] === "vendors"
+            ? { vendor: p2pLib.publicVendor(row) } : { item: row });
+        }
+        if ((m = path.match(/^\/api\/p2p\/(vendors|items)\/([^/]+)$/)) && req.method === "PATCH") {
+          user = auth(req, "p2p:master:create"); schemaGate();
+          const coll = m[1] === "vendors" ? store.p2pVendors : store.p2pItems;
+          const row = coll.find((x) => x.id === m[2] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          const cr = p2pLib.requestChange(store, user, row.companyId,
+            m[1] === "vendors" ? "vendor" : "item", row.id, body.changes || body);
+          return send(req, res, 201, { changeRequest: cr });
+        }
+        if (path === "/api/p2p/items" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          schemaGate();
+          const q = (url.searchParams.get("q") || "").toLowerCase();
+          const rows = store.p2pItems.filter((i) => i.companyId === cid && !i.isDeleted
+            && (!q || [i.code, i.name, i.hsnSac, i.materialGroup].join(" ").toLowerCase().includes(q)));
+          return send(req, res, 200, { plant: p2pLib.PLANT, ...p2pLib.listPage(rows, Object.fromEntries(url.searchParams)) });
+        }
+        if (path === "/api/p2p/items" && req.method === "POST") {
+          user = auth(req, "p2p:master:create"); const cid = needCompany(body.companyId);
+          schemaGate();
+          const out = p2pLib.createItem(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if (path === "/api/p2p/change-requests" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          schemaGate();
+          const rows = store.p2pMasterChanges.filter((c) => c.companyId === cid)
+            .map((c) => ({ ...c, changes: Object.fromEntries(Object.entries(c.changes || {})
+              .map(([k, v]) => [k, k === "bankAccount" ? "****" + String(v).slice(-4) : v])) }));
+          return send(req, res, 200, p2pLib.listPage(rows, Object.fromEntries(url.searchParams)));
+        }
+        if ((m = path.match(/^\/api\/p2p\/change-requests\/([^/]+)\/(approve|reject)$/)) && req.method === "POST") {
+          user = auth(req, "p2p:master:approve"); schemaGate();
+          const cr = store.p2pMasterChanges.find((x) => x.id === m[1]);
+          if (!cr) throw new HttpError(404, "Not found");
+          needCompany(cr.companyId);
+          return send(req, res, 200, p2pLib.decideChange(store, user, cr.id, m[2] === "approve", secret));
+        }
+        if (path === "/api/p2p/config" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          schemaGate();
+          return send(req, res, 200, { plant: p2pLib.PLANT, companyId: cid,
+            numbering: store.p2pNumbering.filter((x) => x.companyId === cid),
+            tolerances: store.p2pTolerances.filter((x) => x.companyId === cid),
+            approvalRules: store.p2pApprovalRules.filter((x) => x.companyId === cid) });
+        }
+        if (path === "/api/p2p/config/seed-defaults" && req.method === "POST") {
+          user = auth(req, "p2p:config:write"); const cid = needCompany(body.companyId);
+          schemaGate();
+          return send(req, res, 200, { created: p2pLib.seedDefaults(store, user, cid) });
+        }
+        if ((m = path.match(/^\/api\/p2p\/config\/(numbering|tolerances|approval-rules)$/)) && req.method === "POST") {
+          user = auth(req, "p2p:config:write"); const cid = needCompany(body.companyId);
+          schemaGate();
+          return send(req, res, 200, { row: p2pLib.upsertConfig(store, user, cid, m[1], body) });
+        }
+        throw new HttpError(404, "Route not found");
       }
       if (path === "/masters/change-request" && req.method === "POST") {
         const user = auth(req, "master:request"); companyAccess(user, body.companyId);

@@ -103,7 +103,9 @@ const P2P_COLLECTIONS = ["vendors", "items", "purchaseRequisitions", "purchaseOr
 const PURCHASE_TABS = [
   ["vendors", "Vendors"], ["items", "Items"], ["prs", "Requisitions"], ["pos", "Purchase Orders"],
   ["grns", "GRN"], ["invoices", "Vendor Invoices"], ["debitNotes", "Debit Notes"],
-  ["payments", "Payments"], ["outstanding", "Outstanding / Ageing"]
+  ["payments", "Payments"], ["outstanding", "Outstanding / Ageing"],
+  ["serverVendors", "Server Vendors"], ["serverItems", "Server Items"],
+  ["p2pConfig", "P2P Config"]
 ];
 
 const $ = (sel) => document.querySelector(sel);
@@ -4120,6 +4122,9 @@ function renderPurchase() {
   }
   head.append(actions);
   bodyNode.append(head);
+  if (["serverVendors", "serverItems", "p2pConfig"].includes(purchaseTab)) {
+    renderServerP2P(purchaseTab, bodyNode); return;
+  }
   const vendorName = (id) => vendorByIdIn(state, id)?.name || "—";
   const cp = (d) => `${companyById(d.companyId)?.name || "—"} / ${projectById(d.projectId)?.name || "No project"}`;
   if (purchaseTab === "vendors") {
@@ -4465,6 +4470,162 @@ function submitP2PDialog() {
     toast("Saved.");
   } catch (err) {
     $("#p2pError").textContent = err.message;
+  }
+}
+
+/* ---- P2 server masters (PostgreSQL via API; local tabs stay until P8) ---- */
+function spField(parent, id, label, type = "text", value = "", options = null) {
+  const wrap = el("label", "", label);
+  let input;
+  if (options) { input = document.createElement("select");
+    options.forEach(([v, t]) => { const o = document.createElement("option");
+      o.value = v; o.textContent = t; input.append(o); }); }
+  else { input = document.createElement("input"); input.type = type; }
+  input.id = "sp-" + id; input.value = value;
+  wrap.append(input); parent.append(wrap); return input;
+}
+const spVal = (id) => document.getElementById("sp-" + id)?.value.trim() ?? "";
+async function renderServerP2P(tab, bodyNode) {
+  const note = el("p", "muted",
+    "Server master (PostgreSQL, single plant MAIN). Login in Backup & Data → Server books first. " +
+    "Vendor create = PendingApproval; bank details are masked and changes need approval.");
+  bodyNode.append(note);
+  const status = el("p", "muted small-note", "Loading…"); status.setAttribute("aria-live", "polite");
+  bodyNode.append(status);
+  if (!window.NexoraApi) { status.textContent = "API not ready."; return; }
+  let companyId = "";
+  try {
+    const c = await window.NexoraApi.api("/companies", { quiet: true });
+    if (!c.res.ok || !c.data.companies?.length) {
+      status.textContent = "Server login required (Backup & Data → Server books), or no company on server.";
+      return;
+    }
+    companyId = c.data.companies[0].id;
+  } catch { status.textContent = "Server unreachable — free instance may be waking up (~50s). Retry."; return; }
+  const api = window.NexoraApi.api;
+  const showErr = (data, res) => { status.textContent = data.error || ("Request failed (" + res.status + ")"); };
+
+  if (tab === "p2pConfig") {
+    const seedBtn = el("button", "primary", "Seed numbering / tolerance / approval defaults");
+    seedBtn.type = "button";
+    seedBtn.addEventListener("click", async () => {
+      const { res, data } = await api("/api/p2p/config/seed-defaults",
+        { method: "POST", quiet: true, body: JSON.stringify({ companyId }) });
+      if (!res.ok) return showErr(data, res);
+      status.textContent = "Defaults seeded (" + data.created + " created). Reloading…";
+      renderPurchase();
+    });
+    bodyNode.append(seedBtn);
+    const { res, data } = await api("/api/p2p/config?companyId=" + encodeURIComponent(companyId), { quiet: true });
+    if (!res.ok) return showErr(data, res);
+    status.textContent = "Plant: " + data.plant + " · Numbering " + data.numbering.length +
+      " · Tolerances " + data.tolerances.length + " · Approval rules " + data.approvalRules.length;
+    bodyNode.append(el("h3", "", "Numbering (per company / doc type / FY)"));
+    bodyNode.append(p2pTable([{ label: "DOC" }, { label: "FY" }, { label: "PREFIX" }, { label: "NEXT" }],
+      data.numbering.map((n) => [n.docType, n.fy || "—", n.prefix, String(n.nextNumber)]),
+      "No numbering yet — seed defaults (Approver/Admin)."));
+    bodyNode.append(el("h3", "", "Tolerances (editable master, not hard-coded)"));
+    bodyNode.append(p2pTable([{ label: "KEY" }, { label: "%" }, { label: "AMOUNT (paise)" }, { label: "DAYS" }],
+      data.tolerances.map((t) => [t.toleranceKey, t.percent ?? "—",
+        t.amountPaise ?? "—", t.days ?? "—"]), "No tolerances yet."));
+    bodyNode.append(el("h3", "", "Approval rules"));
+    bodyNode.append(p2pTable([{ label: "DOC" }, { label: "LEVEL" }, { label: "APPROVER" }],
+      data.approvalRules.map((a) => [a.docType, String(a.level), a.approverRole]),
+      "No approval rules yet."));
+    const form = el("div", "form-row");
+    spField(form, "tolKey", "Tolerance key", "text", "PRICE_VAR");
+    spField(form, "tolPercent", "Percent", "number", "2");
+    spField(form, "tolAmount", "Amount (paise)", "number", "50000");
+    const save = el("button", "primary", "Save tolerance"); save.type = "button";
+    save.addEventListener("click", async () => {
+      const r2 = await api("/api/p2p/config/tolerances", { method: "POST", quiet: true,
+        body: JSON.stringify({ companyId, toleranceKey: spVal("tolKey"),
+          percent: spVal("tolPercent") || null,
+          amountPaise: spVal("tolAmount") ? Number(spVal("tolAmount")) : null }) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = "Tolerance saved."; renderPurchase();
+    });
+    form.append(save); bodyNode.append(form);
+    return;
+  }
+
+  const isVendor = tab === "serverVendors";
+  const listPath = (isVendor ? "/api/p2p/vendors" : "/api/p2p/items")
+    + "?companyId=" + encodeURIComponent(companyId) + "&pageSize=100";
+  const { res, data } = await api(listPath, { quiet: true });
+  if (!res.ok) return showErr(data, res);
+  status.textContent = data.total + (isVendor ? " server vendors" : " server items") + " · plant MAIN";
+  if (isVendor) {
+    bodyNode.append(p2pTable(
+      [{ label: "VENDOR" }, { label: "GSTIN / PAN" }, { label: "MSME" }, { label: "BANK" }, { label: "APPROVAL" }, { label: "" }],
+      data.rows.map((v) => [`${v.code} · ${v.name}`, `${v.gstin || "—"} / ${v.pan || "—"}`,
+        v.msme ? v.msmeType : "—", v.bankAccountMasked || "—", v.approvalStatus,
+        v.approvalStatus === "PendingApproval"
+          ? actionCell([smallBtn("Approve", async () => {
+              const r2 = await api(`/api/p2p/vendors/${v.id}/approve`,
+                { method: "POST", quiet: true, body: "{}" });
+              if (!r2.res.ok) return showErr(r2.data, r2.res);
+              renderPurchase();
+            })]) : ""]),
+      "No server vendors yet. Create below (Maker), then Checker/Approver approves."));
+    const form = el("div", "form-row");
+    spField(form, "name", "Vendor Name *"); spField(form, "vendorGroup", "Vendor Group", "text", "DOMESTIC");
+    spField(form, "address", "Address *"); spField(form, "city", "City");
+    spField(form, "state", "State *", "text", "Maharashtra"); spField(form, "stateCode", "State Code *", "text", "27");
+    spField(form, "pin", "PIN *"); spField(form, "pan", "PAN"); spField(form, "gstin", "GSTIN");
+    spField(form, "regType", "GST Registration", "text", "", [["regular","Regular"],["composition","Composition"],["unregistered","Unregistered"],["sez","SEZ"],["import","Import"]]);
+    spField(form, "udyam", "Udyam No. (MSME)"); spField(form, "msmeType", "MSME Type", "text", "", [["","Not MSME"],["micro","Micro"],["small","Small"],["medium","Medium"]]);
+    spField(form, "tdsSection", "TDS Section"); spField(form, "terms", "Payment Terms (days)", "number", "30");
+    spField(form, "bankName", "Bank Name"); spField(form, "beneficiary", "Beneficiary Name");
+    spField(form, "bankAccount", "Bank Account (masked after save)");
+    spField(form, "ifsc", "IFSC"); spField(form, "email", "Email", "email"); spField(form, "phone", "Mobile");
+    const btn = el("button", "primary", "Create vendor (pending approval)"); btn.type = "button";
+    btn.addEventListener("click", async () => {
+      const r2 = await api("/api/p2p/vendors", { method: "POST", quiet: true, body: JSON.stringify({
+        companyId, name: spVal("name"), vendorGroup: spVal("vendorGroup"),
+        address: spVal("address"), city: spVal("city"), state: spVal("state"),
+        stateCode: spVal("stateCode"), pin: spVal("pin"), pan: spVal("pan"), gstin: spVal("gstin"),
+        gstRegistrationType: spVal("regType"), msme: !!spVal("msmeType"),
+        udyamNumber: spVal("udyam"), msmeType: spVal("msmeType") || null,
+        tdsApplicable: !!spVal("tdsSection"), tdsSection: spVal("tdsSection"),
+        paymentTermsDays: Number(spVal("terms") || 30), bankName: spVal("bankName"),
+        beneficiaryName: spVal("beneficiary"), bankAccount: spVal("bankAccount"),
+        ifsc: spVal("ifsc"), email: spVal("email"), phone: spVal("phone") }) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = "Created " + r2.data.vendor.code + " (PendingApproval).";
+      renderPurchase();
+    });
+    form.append(btn); bodyNode.append(form);
+  } else {
+    bodyNode.append(p2pTable(
+      [{ label: "ITEM" }, { label: "TYPE" }, { label: "HSN/SAC" }, { label: "UOM" }, { label: "GST %" }, { label: "ITC" }],
+      data.rows.map((i) => [`${i.code} · ${i.name}`, i.type, i.hsnSac, i.baseUom,
+        String(i.gstRatePercent), i.itcEligibility]),
+      "No server items yet. Create below."));
+    const form = el("div", "form-row");
+    spField(form, "name", "Item Name *");
+    spField(form, "type", "Type", "text", "", [["stock","Stock"],["consumable","Consumable"],["service","Service"],["asset","Asset"],["project_material","Project material"]]);
+    spField(form, "materialGroup", "Material Group *"); spField(form, "hsnSac", "HSN/SAC *");
+    spField(form, "baseUom", "Base UoM", "text", "NOS"); spField(form, "purchaseUom", "Purchase UoM", "text", "NOS");
+    spField(form, "gstRate", "GST Rate % *", "number", "18");
+    spField(form, "itc", "ITC Eligibility", "text", "", [["eligible","Eligible"],["blocked_17_5","Blocked 17(5)"],["partial","Partial"]]);
+    spField(form, "itcPercent", "ITC % (partial)", "number", "");
+    spField(form, "valuation", "Valuation", "text", "", [["weighted_average","Weighted average"],["fifo","FIFO"],["standard","Standard"]]);
+    spField(form, "storage", "Storage Location", "text", "MAIN");
+    const btn = el("button", "primary", "Create item"); btn.type = "button";
+    btn.addEventListener("click", async () => {
+      const r2 = await api("/api/p2p/items", { method: "POST", quiet: true, body: JSON.stringify({
+        companyId, name: spVal("name"), type: spVal("type"),
+        materialGroup: spVal("materialGroup"), hsnSac: spVal("hsnSac"),
+        baseUom: spVal("baseUom"), purchaseUom: spVal("purchaseUom"),
+        gstRatePercent: spVal("gstRate"), itcEligibility: spVal("itc"),
+        itcPercent: spVal("itcPercent") || null, valuationMethod: spVal("valuation"),
+        storageLocation: spVal("storage") }) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = "Created " + r2.data.item.code + ".";
+      renderPurchase();
+    });
+    form.append(btn); bodyNode.append(form);
   }
 }
 function renderBalanceSheet() {

@@ -1,5 +1,11 @@
 # Nexora Changelog
 
+## P2P P2 — server Vendor/Item masters + config — 2026-12-20
+Single plant MAIN. Schema v3 tables, numbering/tolerance/approval masters,
+maker-checker vendor approval, bank-change Approver-only, masked encrypted
+bank account, Purchase tabs Server Vendors/Items/P2P Config (v9.6).
+Live DB migration pending Kiran MIGRATE env step; until then /api/p2p = 503.
+
 ## D3 dashboards — Executive / Controller / Approvals-Audit — 2026-12-20
 
 Frontend only (`index.html`, `app.js`, `styles.css`); no server/report

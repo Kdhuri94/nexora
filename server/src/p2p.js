@@ -1,0 +1,511 @@
+"use strict";
+/* P2: server-side P2P masters + configuration (single plant).
+   Vendor/Item masters, numbering, tolerance and approval masters.
+   Documents (PR/PO/GRN/Bill/Payment) are P3+ and intentionally absent. */
+const crypto = require("node:crypto");
+const { HttpError, uid, fyOf } = require("./core");
+
+const PLANT = "MAIN"; // Kiran decision 2026-12-20: single plant
+const nowISO = () => new Date().toISOString();
+const str = (v, max = 500) => String(v ?? "").trim().slice(0, max);
+const upper = (v, max = 500) => str(v, max).toUpperCase();
+const bool = (v) => v === true || v === "true" || v === "Yes" || v === 1;
+const intPaise = (v, field) => {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0) throw new HttpError(400, `${field} must be non-negative integer paise`);
+  return n;
+};
+const decimal = (v, field, { min = 0, max = 1000000 } = {}) => {
+  if (v === undefined || v === null || v === "") return null;
+  const s = String(v).trim();
+  if (!/^\d+(\.\d{1,4})?$/.test(s) || Number(s) < min || Number(s) > max)
+    throw new HttpError(400, `${field} must be a decimal between ${min} and ${max}`);
+  return s;
+};
+const dateOrNull = (v, field) => {
+  const s = str(v, 10);
+  if (!s) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s + "T00:00:00Z")))
+    throw new HttpError(400, `${field} must be YYYY-MM-DD`);
+  return s;
+};
+const oneOf = (v, allowed, field, fallback) => {
+  const s = str(v, 80) || fallback;
+  if (!allowed.includes(s)) throw new HttpError(400, `${field} must be one of: ${allowed.join(", ")}`);
+  return s;
+};
+
+/* GSTIN checksum (mod-36, standard GSTN algorithm). */
+function gstinChecksumOk(gstin) {
+  const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  let factor = 2, sum = 0;
+  for (let i = gstin.length - 2; i >= 0; i--) {
+    const digit = factor * chars.indexOf(gstin[i]);
+    factor = factor === 2 ? 1 : 2;
+    sum += Math.floor(digit / 36) + (digit % 36);
+  }
+  return chars[(36 - (sum % 36)) % 36] === gstin[gstin.length - 1];
+}
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const PIN_RE = /^[1-9][0-9]{5}$/;
+const UDYAM_RE = /^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/;
+
+function bankKey(secret) {
+  const material = process.env.P2P_BANK_ENCRYPTION_KEY || secret || "";
+  if (!material) throw new HttpError(500, "Bank encryption key not configured");
+  return crypto.createHash("sha256").update("nexora-p2p-bank:" + material).digest();
+}
+function encryptBank(secret, account) {
+  if (!account) return null;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", bankKey(secret), iv);
+  const enc = Buffer.concat([cipher.update(account, "utf8"), cipher.final()]);
+  return ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"),
+    enc.toString("base64")].join(".");
+}
+const maskAccount = (account) => account ? "****" + String(account).slice(-4) : null;
+function publicVendor(v) {
+  if (!v) return v;
+  const { bankAccountEncrypted, idempotencyKey, ...rest } = v;
+  return { ...rest, bankAccountMasked: v.bankAccountMasked || null,
+    bankAccountOnFile: !!bankAccountEncrypted };
+}
+const redactChanges = (changes) => {
+  const out = { ...changes };
+  if (out.bankAccount) out.bankAccount = maskAccount(out.bankAccount);
+  delete out.bankAccountEncrypted;
+  return out;
+};
+
+function ensureP2P(store) {
+  store.p2pVendors = store.p2pVendors || [];
+  store.p2pItems = store.p2pItems || [];
+  store.p2pNumbering = store.p2pNumbering || [];
+  store.p2pTolerances = store.p2pTolerances || [];
+  store.p2pApprovalRules = store.p2pApprovalRules || [];
+  store.p2pMasterChanges = store.p2pMasterChanges || [];
+  return store;
+}
+
+/* ---- numbering master: per company + doc type + FY, gapless allocation
+   inside the store transaction (single-process; DB unique constraint is
+   the backstop). Draft/final-number split for documents arrives in P3+. */
+const DOC_TYPES = ["VENDOR", "ITEM", "PR", "PO", "GRN", "SES", "BILL", "DN", "CN", "PAYMENT"];
+const DEFAULT_NUMBERING = [
+  ["VENDOR", "VND-", null], ["ITEM", "ITM-", null],
+  ["PR", "PR/", "fy"], ["PO", "PO/", "fy"], ["GRN", "GRN/", "fy"],
+  ["SES", "SES/", "fy"], ["BILL", "PB/", "fy"], ["DN", "DN/", "fy"],
+  ["CN", "CN/", "fy"], ["PAYMENT", "PAY/", "fy"]];
+function numberingRow(store, companyId, docType, fy) {
+  return store.p2pNumbering.find((n) => n.companyId === companyId && n.docType === docType
+    && (n.fy || null) === (fy || null) && n.active !== false);
+}
+function allocateNumber(store, companyId, docType, dateISO) {
+  const fy = ["VENDOR", "ITEM"].includes(docType) ? null : fyOf(dateISO || nowISO().slice(0, 10));
+  let row = numberingRow(store, companyId, docType, fy);
+  if (!row) {
+    const def = DEFAULT_NUMBERING.find(([d]) => d === docType);
+    if (!def) throw new HttpError(400, `Unknown document type ${docType}`);
+    row = { id: uid(), companyId, docType, typeCode: docType, fy,
+      prefix: def[1], suffix: "", padding: 5, nextNumber: 1, active: true,
+      createdAt: nowISO(), updatedAt: nowISO(), version: 1 };
+    store.p2pNumbering.push(row);
+  }
+  const number = row.nextNumber;
+  row.nextNumber += 1; row.updatedAt = nowISO(); row.version = (row.version || 1) + 1;
+  const formatted = row.prefix + (fy ? fy + "/" : "")
+    + String(number).padStart(row.padding || 5, "0") + (row.suffix || "");
+  return { number, formatted, fy, numberingId: row.id };
+}
+
+/* Defaults from spec Part 2 §E — configurable masters, NOT hard-coded
+   behaviour; Kiran to confirm values (P2P_DECISIONS.md). */
+const DEFAULT_TOLERANCES = [
+  ["PRICE_VAR", "2", 50000, null], ["QTY_VAR", "0", null, null],
+  ["DATE_VAR", null, null, 0], ["SMALL_DIFF", null, 100, null],
+  ["ITEM_AMT_NOREF", null, null, null], ["ITEM_AMT_REF", null, null, null],
+  ["COND_VAR", null, null, null], ["MAP_VAR", null, null, null],
+  ["OVER_DELIV", "5", null, null], ["UNDER_DELIV", "5", null, null]];
+function seedDefaults(store, actor, companyId) {
+  ensureP2P(store);
+  let created = 0;
+  for (const [docType, prefix, fyKind] of DEFAULT_NUMBERING) {
+    const fy = fyKind ? fyOf(nowISO().slice(0, 10)) : null;
+    if (!numberingRow(store, companyId, docType, fy)) {
+      store.p2pNumbering.push({ id: uid(), companyId, docType, typeCode: docType, fy,
+        prefix, suffix: "", padding: 5, nextNumber: 1, active: true,
+        createdAt: nowISO(), updatedAt: nowISO(), version: 1 }); created++;
+    }
+  }
+  for (const [key, percent, amountPaise, days] of DEFAULT_TOLERANCES) {
+    if (!store.p2pTolerances.some((t) => t.companyId === companyId && t.toleranceKey === key
+        && !t.vendorGroup && !t.itemCategory && !t.role && t.active !== false)) {
+      store.p2pTolerances.push({ id: uid(), companyId, toleranceKey: key,
+        percent, amountPaise, days, vendorGroup: null, itemCategory: null, role: null,
+        effectiveFrom: nowISO().slice(0, 10), effectiveTo: null, active: true,
+        createdAt: nowISO(), updatedAt: nowISO(), version: 1 }); created++;
+    }
+  }
+  if (!store.p2pApprovalRules.some((r) => r.companyId === companyId)) {
+    for (const docType of ["PR", "PO", "BILL", "PAYMENT", "VENDOR", "VENDOR_BANK"]) {
+      store.p2pApprovalRules.push({ id: uid(), companyId, docType, level: 1,
+        minAmountPaise: 0, maxAmountPaise: null,
+        approverRole: docType === "VENDOR_BANK" ? "Approver" : "Checker",
+        effectiveFrom: nowISO().slice(0, 10), effectiveTo: null, active: true,
+        createdAt: nowISO(), updatedAt: nowISO(), version: 1 }); created++;
+    }
+  }
+  if (created) store.audit(actor, "p2p.config.seed_defaults", "p2p_config", companyId, null, { created });
+  return created;
+}
+
+function validateVendorInput(store, companyId, data, existing = null) {
+  const v = { ...(existing || {}), ...data };
+  const errors = [];
+  const name = str(v.name, 200);
+  if (!name) errors.push("name is required (V01)");
+  const state = str(v.state, 80), stateCode = str(v.stateCode, 2);
+  if (!state) errors.push("state is required (V01)");
+  if (!/^\d{2}$/.test(stateCode)) errors.push("stateCode must be 2 digits (V01)");
+  if (!str(v.address, 500)) errors.push("address is required (V01)");
+  const pin = str(v.pin, 6);
+  if (!PIN_RE.test(pin)) errors.push("pin must be a valid Indian PIN (V01)");
+  const regType = oneOf(v.gstRegistrationType,
+    ["regular", "composition", "unregistered", "sez", "import"], "gstRegistrationType", "regular");
+  const gstin = upper(v.gstin, 15), pan = upper(v.pan, 10);
+  if (regType === "unregistered" && gstin)
+    errors.push("unregistered vendor must not have GSTIN; RCM logic applies (V03)");
+  if (["regular", "composition", "sez"].includes(regType)) {
+    if (!GSTIN_RE.test(gstin)) errors.push("gstin format invalid (V02)");
+    else if (!gstinChecksumOk(gstin)) errors.push("gstin checksum invalid (V02)");
+    else {
+      if (gstin.slice(0, 2) !== stateCode) errors.push("gstin state code must match stateCode (V02)");
+      if (pan && gstin.slice(2, 12) !== pan) errors.push("PAN inside GSTIN must equal pan (V02)");
+    }
+  }
+  const tdsApplicable = bool(v.tdsApplicable);
+  if (pan && !PAN_RE.test(pan)) errors.push("pan format invalid (V04)");
+  if (tdsApplicable && !pan && !bool(v.panMissing))
+    errors.push("pan is required when TDS applicable, or set panMissing (V04)");
+  const ifsc = upper(v.ifsc, 11);
+  if (ifsc && !IFSC_RE.test(ifsc)) errors.push("ifsc format invalid (V05)");
+  const bankAccount = str(v.bankAccount, 18).replace(/\s/g, "");
+  if (bankAccount && !/^\d{9,18}$/.test(bankAccount))
+    errors.push("bankAccount must be 9-18 digits (V05)");
+  const msme = bool(v.msme);
+  const udyam = upper(v.udyamNumber, 30);
+  if (msme) {
+    if (!UDYAM_RE.test(udyam)) errors.push("udyamNumber format invalid (V08)");
+    if (!["micro", "small", "medium"].includes(str(v.msmeType)))
+      errors.push("msmeType micro|small|medium required when msme (V08)");
+  }
+  const email = str(v.email, 200);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("email invalid");
+  const phone = str(v.phone, 15).replace(/[\s-]/g, "");
+  if (phone && !/^(\+91)?[6-9]\d{9}$/.test(phone)) errors.push("phone must be Indian mobile");
+  const certFrom = dateOrNull(v.lowerDeductionValidFrom, "lowerDeductionValidFrom");
+  const certTo = dateOrNull(v.lowerDeductionValidTo, "lowerDeductionValidTo");
+  if (certFrom && certTo && certTo < certFrom)
+    errors.push("lower-deduction certificate validity range invalid (V10)");
+  if (errors.length) { const e = new HttpError(400, errors.join("; ")); e.errors = errors; throw e; }
+  const warnings = [];
+  const others = store.p2pVendors.filter((x) => x.companyId === companyId
+    && x.id !== (existing && existing.id) && !x.isDeleted);
+  if (pan && others.some((x) => x.pan === pan)) warnings.push("duplicate PAN exists (V07)");
+  if (gstin && others.some((x) => x.gstin === gstin)) warnings.push("duplicate GSTIN exists (V07)");
+  if (bankAccount && others.some((x) => x.bankAccountMasked === maskAccount(bankAccount)
+      && x.bankAccountLast4 === bankAccount.slice(-4)))
+    warnings.push("same bank account last-4 exists on another vendor; verify (V07)");
+  if (v.beneficiaryName && name && str(v.beneficiaryName).toLowerCase() !== name.toLowerCase())
+    warnings.push("beneficiary name differs from vendor legal name (V05)");
+  return { warnings, fields: {
+    name, searchTerm: str(v.searchTerm, 100) || null,
+    vendorGroup: str(v.vendorGroup, 80) || "DOMESTIC",
+    status: oneOf(v.status, ["Active", "Blocked", "Inactive"], "status", "Active"),
+    postingBlock: bool(v.postingBlock), purchasingBlock: bool(v.purchasingBlock),
+    address: str(v.address, 500), city: str(v.city, 100) || null, state, stateCode, pin,
+    country: upper(v.country, 2) || "IN", phone: phone || null, email: email || null,
+    contactPerson: str(v.contactPerson, 200) || null,
+    pan: pan || null, gstin: gstin || null, gstRegistrationType: regType,
+    msme, udyamNumber: udyam || null, msmeType: msme ? str(v.msmeType) : null,
+    tdsApplicable, tdsSection: str(v.tdsSection, 20) || null,
+    tdsNature: str(v.tdsNature, 100) || null,
+    lowerDeductionCertNo: str(v.lowerDeductionCertNo, 50) || null,
+    lowerDeductionRatePercent: decimal(v.lowerDeductionRatePercent, "lowerDeductionRatePercent", { max: 100 }),
+    lowerDeductionValidFrom: certFrom, lowerDeductionValidTo: certTo,
+    lowerDeductionLimitPaise: intPaise(v.lowerDeductionLimitPaise, "lowerDeductionLimitPaise"),
+    panMissing: bool(v.panMissing),
+    paymentTermsDays: (() => { const n = Number(v.paymentTermsDays ?? 30);
+      if (!Number.isInteger(n) || n < 0 || n > 365) throw new HttpError(400, "paymentTermsDays 0-365");
+      return n; })(),
+    paymentMethod: oneOf(v.paymentMethod, ["NEFT", "RTGS", "UPI", "CHEQUE", "CASH"], "paymentMethod", "NEFT"),
+    currency: upper(v.currency, 3) || "INR",
+    creditLimitPaise: intPaise(v.creditLimitPaise, "creditLimitPaise"),
+    bankName: str(v.bankName, 200) || null, beneficiaryName: str(v.beneficiaryName, 200) || null,
+    ifsc: ifsc || null,
+    reconciliationLedgerId: str(v.reconciliationLedgerId, 80) || null,
+    advanceLedgerId: str(v.advanceLedgerId, 80) || null,
+    incoterms: str(v.incoterms, 50) || null,
+    grBasedIv: v.grBasedIv === undefined ? true : bool(v.grBasedIv),
+    purchasingGroup: str(v.purchasingGroup, 80) || null,
+    approvedVendor: bool(v.approvedVendor),
+    evaluationScore: decimal(v.evaluationScore, "evaluationScore", { max: 100 }),
+    plant: PLANT } };
+}
+
+function createVendor(store, actor, companyId, data, secret) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    if (data.idempotencyKey) {
+      const dup = store.p2pVendors.find((x) => x.companyId === companyId
+        && x.idempotencyKey === data.idempotencyKey);
+      if (dup) return { vendor: publicVendor(dup), warnings: [], idempotent: true };
+    }
+    const { fields, warnings } = validateVendorInput(store, companyId, data);
+    for (const ledgerId of [fields.reconciliationLedgerId, fields.advanceLedgerId])
+      if (ledgerId && !store.ledgers.some((l) => l.id === ledgerId && l.companyId === companyId))
+        throw new HttpError(400, `Unknown ledger ${ledgerId} for this company`);
+    const code = str(data.code, 30).toUpperCase().replace(/\s/g, "")
+      || allocateNumber(store, companyId, "VENDOR").formatted;
+    if (store.p2pVendors.some((x) => x.companyId === companyId && x.code === code && !x.isDeleted))
+      throw new HttpError(409, `Vendor code ${code} already exists`);
+    const bankAccount = str(data.bankAccount, 18).replace(/\s/g, "");
+    const vendor = { id: uid(), companyId, code, ...fields,
+      bankAccountEncrypted: encryptBank(secret, bankAccount),
+      bankAccountMasked: maskAccount(bankAccount),
+      bankAccountLast4: bankAccount ? bankAccount.slice(-4) : null,
+      approvalStatus: "PendingApproval", createdBy: actor.id, approvedBy: null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
+    store.p2pVendors.push(vendor);
+    store.audit(actor, "p2p.vendor.create", "p2p_vendor", vendor.id, null,
+      { code, name: vendor.name, approvalStatus: vendor.approvalStatus,
+        bankAccount: vendor.bankAccountMasked, warnings });
+    return { vendor: publicVendor(vendor), warnings };
+  });
+}
+
+const ITEM_TYPES = ["stock", "consumable", "service", "asset", "project_material"];
+function validateItemInput(store, companyId, data, existing = null) {
+  const v = { ...(existing || {}), ...data };
+  const name = str(v.name, 200);
+  if (!name) throw new HttpError(400, "name is required");
+  const type = oneOf(v.type, ITEM_TYPES, "type", "stock");
+  const hsnSac = str(v.hsnSac, 10);
+  if (!/^\d{4,8}$/.test(hsnSac)) throw new HttpError(400, "hsnSac must be 4-8 digits");
+  const gstRate = decimal(v.gstRatePercent, "gstRatePercent", { max: 100 });
+  if (gstRate === null) throw new HttpError(400, "gstRatePercent is required (effective-dated master value)");
+  const itc = oneOf(v.itcEligibility, ["eligible", "blocked_17_5", "partial"], "itcEligibility", "eligible");
+  const fields = {
+    name, description: str(v.description, 1000) || null, type,
+    baseUom: upper(v.baseUom, 10) || "NOS", purchaseUom: upper(v.purchaseUom, 10) || upper(v.baseUom, 10) || "NOS",
+    conversionNumerator: decimal(v.conversionNumerator ?? "1", "conversionNumerator"),
+    conversionDenominator: decimal(v.conversionDenominator ?? "1", "conversionDenominator"),
+    materialGroup: str(v.materialGroup, 80) || (() => { throw new HttpError(400, "materialGroup is required"); })(),
+    hsnSac, gstRatePercent: gstRate,
+    gstRateEffectiveFrom: dateOrNull(v.gstRateEffectiveFrom, "gstRateEffectiveFrom") || nowISO().slice(0, 10),
+    taxCode: str(v.taxCode, 30) || null, itcEligibility: itc,
+    itcPercent: itc === "partial" ? decimal(v.itcPercent, "itcPercent", { max: 100 })
+      : itc === "eligible" ? "100" : "0",
+    valuationMethod: oneOf(v.valuationMethod, ["weighted_average", "fifo", "standard"], "valuationMethod", "weighted_average"),
+    valuationClass: str(v.valuationClass, 80) || null,
+    defaultGlLedgerId: str(v.defaultGlLedgerId, 80) || null,
+    defaultCostCentre: str(v.defaultCostCentre, 80) || null,
+    defaultProjectId: str(v.defaultProjectId, 80) || null,
+    batchManaged: bool(v.batchManaged), serialManaged: bool(v.serialManaged),
+    shelfLifeDays: v.shelfLifeDays == null || v.shelfLifeDays === "" ? null
+      : (() => { const n = Number(v.shelfLifeDays);
+          if (!Number.isInteger(n) || n < 0) throw new HttpError(400, "shelfLifeDays invalid"); return n; })(),
+    reorderLevel: decimal(v.reorderLevel, "reorderLevel"),
+    plant: PLANT, storageLocation: str(v.storageLocation, 80) || "MAIN",
+    leadTimeDays: v.leadTimeDays == null || v.leadTimeDays === "" ? null
+      : (() => { const n = Number(v.leadTimeDays);
+          if (!Number.isInteger(n) || n < 0) throw new HttpError(400, "leadTimeDays invalid"); return n; })(),
+    preferredVendorId: str(v.preferredVendorId, 80) || null,
+    lastPoPricePaise: intPaise(v.lastPoPricePaise, "lastPoPricePaise"),
+    status: oneOf(v.status, ["Active", "Blocked", "Inactive"], "status", "Active") };
+  if (Number(fields.conversionNumerator) <= 0 || Number(fields.conversionDenominator) <= 0)
+    throw new HttpError(400, "UoM conversion must be > 0");
+  if (itc === "partial" && fields.itcPercent === null)
+    throw new HttpError(400, "itcPercent required for partial ITC");
+  if (fields.defaultGlLedgerId && !store.ledgers.some((l) =>
+      l.id === fields.defaultGlLedgerId && l.companyId === companyId))
+    throw new HttpError(400, "defaultGlLedgerId unknown for this company");
+  if (fields.preferredVendorId && !store.p2pVendors.some((x) =>
+      x.id === fields.preferredVendorId && x.companyId === companyId && !x.isDeleted))
+    throw new HttpError(400, "preferredVendorId unknown for this company");
+  return fields;
+}
+function createItem(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    if (data.idempotencyKey) {
+      const dup = store.p2pItems.find((x) => x.companyId === companyId
+        && x.idempotencyKey === data.idempotencyKey);
+      if (dup) return { item: dup, idempotent: true };
+    }
+    const fields = validateItemInput(store, companyId, data);
+    const code = str(data.code, 30).toUpperCase().replace(/\s/g, "")
+      || allocateNumber(store, companyId, "ITEM").formatted;
+    if (store.p2pItems.some((x) => x.companyId === companyId && x.code === code && !x.isDeleted))
+      throw new HttpError(409, `Item code ${code} already exists`);
+    const item = { id: uid(), companyId, code, ...fields, createdBy: actor.id,
+      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
+    store.p2pItems.push(item);
+    store.audit(actor, "p2p.item.create", "p2p_item", item.id, null,
+      { code, name: item.name, type: item.type });
+    return { item };
+  });
+}
+
+/* Master changes: never edit in place from the API. A change request is
+   approved by a different user; bank changes need Approver/Admin (spec M). */
+function requestChange(store, actor, companyId, entity, entityId, changes) {
+  ensureP2P(store);
+  const coll = entity === "vendor" ? store.p2pVendors : store.p2pItems;
+  const row = coll.find((x) => x.id === entityId && x.companyId === companyId && !x.isDeleted);
+  if (!row) throw new HttpError(404, "Not found");
+  if (!changes || typeof changes !== "object" || !Object.keys(changes).length)
+    throw new HttpError(400, "changes required");
+  const bankChange = entity === "vendor" && ["bankAccount", "ifsc", "bankName", "beneficiaryName"]
+    .some((k) => k in changes);
+  const cr = { id: uid(), companyId, entity, entityId, changes,
+    bankChange, status: "Pending", requestedBy: actor.id, decidedBy: null,
+    reason: str(changes._reason, 500) || null,
+    createdAt: nowISO(), decidedAt: null, version: 1 };
+  store.p2pMasterChanges.push(cr);
+  store.audit(actor, "p2p.master.change.request", "p2p_" + entity, entityId, null,
+    { changeRequestId: cr.id, bankChange, changes: redactChanges(changes) });
+  return { ...cr, changes: redactChanges(changes) };
+}
+function decideChange(store, actor, changeId, approve, secret) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const cr = store.p2pMasterChanges.find((x) => x.id === changeId);
+    if (!cr) throw new HttpError(404, "Not found");
+    if (cr.status !== "Pending") throw new HttpError(409, "Change request already decided");
+    if (cr.requestedBy === actor.id)
+      throw new HttpError(403, "Maker-checker: requester cannot approve own master change");
+    if (cr.bankChange && !["Approver", "Admin"].includes(actor.role))
+      throw new HttpError(403, "Vendor bank change approval needs Approver/Admin");
+    if (!cr.bankChange && !["Checker", "Approver", "Admin"].includes(actor.role))
+      throw new HttpError(403, "Master change approval needs Checker/Approver/Admin");
+    const coll = cr.entity === "vendor" ? store.p2pVendors : store.p2pItems;
+    const row = coll.find((x) => x.id === cr.entityId && x.companyId === cr.companyId);
+    if (!row) throw new HttpError(404, "Not found");
+    const old = cr.entity === "vendor" ? publicVendor(row) : { ...row };
+    if (approve) {
+      const { _reason, code, id, companyId, ...changes } = cr.changes;
+      if (cr.entity === "vendor") {
+        const { fields } = validateVendorInput(store, cr.companyId, changes, row);
+        Object.assign(row, fields);
+        if (changes.bankAccount) {
+          const acct = String(changes.bankAccount).replace(/\s/g, "");
+          row.bankAccountEncrypted = encryptBank(secret, acct);
+          row.bankAccountMasked = maskAccount(acct);
+          row.bankAccountLast4 = acct.slice(-4);
+        }
+      } else Object.assign(row, validateItemInput(store, cr.companyId, changes, row));
+      row.version = (row.version || 1) + 1; row.updatedAt = nowISO();
+    }
+    cr.status = approve ? "Approved" : "Rejected";
+    cr.decidedBy = actor.id; cr.decidedAt = nowISO();
+    store.audit(actor, approve ? "p2p.master.change.approve" : "p2p.master.change.reject",
+      "p2p_" + cr.entity, cr.entityId, old,
+      cr.entity === "vendor" ? publicVendor(row) : { ...row });
+    return { changeRequest: { ...cr, changes: redactChanges(cr.changes) },
+      master: cr.entity === "vendor" ? publicVendor(row) : row };
+  });
+}
+function approveVendor(store, actor, companyId, vendorId) {
+  ensureP2P(store);
+  const v = store.p2pVendors.find((x) => x.id === vendorId && x.companyId === companyId && !x.isDeleted);
+  if (!v) throw new HttpError(404, "Not found");
+  if (v.createdBy === actor.id)
+    throw new HttpError(403, "Maker-checker: creator cannot approve own vendor");
+  if (v.approvalStatus !== "PendingApproval") throw new HttpError(409, "Vendor is not pending approval");
+  v.approvalStatus = "Approved"; v.approvedBy = actor.id;
+  v.version = (v.version || 1) + 1; v.updatedAt = nowISO();
+  store.audit(actor, "p2p.vendor.approve", "p2p_vendor", v.id,
+    { approvalStatus: "PendingApproval" }, { approvalStatus: "Approved", code: v.code });
+  return publicVendor(v);
+}
+
+function upsertConfig(store, actor, companyId, kind, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    let row, coll, keyFields;
+    if (kind === "numbering") {
+      const docType = oneOf(data.docType, DOC_TYPES, "docType");
+      const fy = ["VENDOR", "ITEM"].includes(docType) ? null
+        : (str(data.fy, 7) || fyOf(nowISO().slice(0, 10)));
+      if (fy && !/^\d{4}-\d{2}$/.test(fy)) throw new HttpError(400, "fy must be YYYY-YY");
+      coll = store.p2pNumbering;
+      row = coll.find((x) => x.companyId === companyId && x.docType === docType && (x.fy || null) === fy);
+      const next = data.nextNumber === undefined ? (row ? row.nextNumber : 1) : Number(data.nextNumber);
+      if (!Number.isInteger(next) || next < 1) throw new HttpError(400, "nextNumber must be >= 1");
+      if (row && next < row.nextNumber)
+        throw new HttpError(409, "nextNumber cannot move backwards (gapless series)");
+      keyFields = { docType, typeCode: str(data.typeCode, 30) || docType, fy,
+        prefix: str(data.prefix, 30), suffix: str(data.suffix, 30),
+        padding: Math.min(10, Math.max(1, Number(data.padding) || 5)),
+        nextNumber: next, active: data.active === undefined ? true : bool(data.active) };
+    } else if (kind === "tolerances") {
+      const key = upper(data.toleranceKey, 40);
+      if (!/^[A-Z_]{3,40}$/.test(key)) throw new HttpError(400, "toleranceKey invalid");
+      coll = store.p2pTolerances;
+      row = coll.find((x) => x.companyId === companyId && x.toleranceKey === key
+        && (x.vendorGroup || null) === (str(data.vendorGroup, 80) || null)
+        && (x.itemCategory || null) === (str(data.itemCategory, 80) || null)
+        && (x.role || null) === (str(data.role, 30) || null));
+      keyFields = { toleranceKey: key,
+        percent: decimal(data.percent, "percent", { max: 1000 }),
+        amountPaise: intPaise(data.amountPaise, "amountPaise"),
+        days: data.days == null || data.days === "" ? null : Number(data.days),
+        vendorGroup: str(data.vendorGroup, 80) || null,
+        itemCategory: str(data.itemCategory, 80) || null,
+        role: str(data.role, 30) || null,
+        effectiveFrom: dateOrNull(data.effectiveFrom, "effectiveFrom") || nowISO().slice(0, 10),
+        effectiveTo: dateOrNull(data.effectiveTo, "effectiveTo"),
+        active: data.active === undefined ? true : bool(data.active) };
+      if (keyFields.days !== null && (!Number.isInteger(keyFields.days) || keyFields.days < 0))
+        throw new HttpError(400, "days must be non-negative integer");
+    } else if (kind === "approval-rules") {
+      const docType = upper(data.docType, 30);
+      if (!docType) throw new HttpError(400, "docType required");
+      const level = Number(data.level || 1);
+      coll = store.p2pApprovalRules;
+      row = coll.find((x) => x.companyId === companyId && x.docType === docType && x.level === level);
+      keyFields = { docType, level,
+        minAmountPaise: intPaise(data.minAmountPaise ?? 0, "minAmountPaise"),
+        maxAmountPaise: intPaise(data.maxAmountPaise, "maxAmountPaise"),
+        approverRole: oneOf(data.approverRole, ["Checker", "Approver", "Admin"], "approverRole", "Approver"),
+        effectiveFrom: dateOrNull(data.effectiveFrom, "effectiveFrom") || nowISO().slice(0, 10),
+        effectiveTo: dateOrNull(data.effectiveTo, "effectiveTo"),
+        active: data.active === undefined ? true : bool(data.active) };
+      if (keyFields.maxAmountPaise !== null && keyFields.maxAmountPaise < keyFields.minAmountPaise)
+        throw new HttpError(400, "maxAmountPaise < minAmountPaise");
+    } else throw new HttpError(404, "Unknown config kind");
+    const old = row ? { ...row } : null;
+    if (row) Object.assign(row, keyFields, { updatedAt: nowISO(), version: (row.version || 1) + 1 });
+    else { row = { id: uid(), companyId, ...keyFields, createdAt: nowISO(), updatedAt: nowISO(), version: 1 };
+      coll.push(row); }
+    store.audit(actor, "p2p.config.upsert", "p2p_config", row.id, old, { kind, ...keyFields });
+    return row;
+  });
+}
+
+function listPage(rows, q) {
+  const page = Math.max(1, Number(q.page) || 1);
+  const pageSize = Math.min(200, Math.max(1, Number(q.pageSize) || 50));
+  return { rows: rows.slice((page - 1) * pageSize, page * pageSize),
+    page, pageSize, total: rows.length };
+}
+
+module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
+  createVendor, createItem, requestChange, decideChange, approveVendor,
+  upsertConfig, publicVendor, listPage, gstinChecksumOk };

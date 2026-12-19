@@ -33,6 +33,10 @@ const PERMISSIONS = {
   "report:restricted": ["Approver", "Auditor", "Admin"],
   "master:request": ["Maker", "Checker", "Admin"],
   "master:approve": ["Checker", "Admin"],
+  "p2p:read": ROLES,
+  "p2p:master:create": ["Maker", "Checker", "Approver", "Admin"],
+  "p2p:master:approve": ["Checker", "Approver", "Admin"],
+  "p2p:config:write": ["Approver", "Admin"],
   "audit:read": ["Auditor", "Admin"],
   "import": ["Admin"],
   "admin:reset": ["Admin"],
@@ -112,6 +116,9 @@ class Store {
     this.companies = []; this.users = []; this.ledgers = []; this.periods = [];
     this.vouchers = []; this.journalLines = []; this.changeRequests = [];
     this.masters = []; this.auditLog = []; this.revokedTokens = new Set();
+    this.p2pVendors = []; this.p2pItems = []; this.p2pNumbering = [];
+    this.p2pTolerances = []; this.p2pApprovalRules = []; this.p2pMasterChanges = [];
+    this.p2pSchemaReady = true;
   }
   addCompany(company) {
     company.framework = normalizeFramework(company.framework);
@@ -121,7 +128,10 @@ class Store {
     const snapshot = structuredClone({ companies: this.companies, users: this.users,
       ledgers: this.ledgers, periods: this.periods, vouchers: this.vouchers,
       journalLines: this.journalLines, changeRequests: this.changeRequests,
-      masters: this.masters, auditLog: this.auditLog });
+      masters: this.masters, auditLog: this.auditLog,
+      p2pVendors: this.p2pVendors, p2pItems: this.p2pItems,
+      p2pNumbering: this.p2pNumbering, p2pTolerances: this.p2pTolerances,
+      p2pApprovalRules: this.p2pApprovalRules, p2pMasterChanges: this.p2pMasterChanges });
     try { return fn(); } catch (e) { Object.assign(this, snapshot); throw e; }
   }
   audit(user, action, entity, entityId, oldValue, newValue) {
