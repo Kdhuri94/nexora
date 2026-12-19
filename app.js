@@ -2331,7 +2331,23 @@ function aiAnswer(q) {
   if (!s) { out.textContent = "Question liha."; return; }
   const bal = ledgerBalances(true);
   const rows = [];
-  if (/trial|balance sheet|tb\b/.test(s)) {
+  if (/cash\s*flow|cashflow/.test(s)) {
+    const months = { jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12 };
+    const mm = s.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(20\d\d)?/);
+    const yr = (s.match(/20\d\d/) || [new Date().getFullYear()])[0];
+    const mon = mm ? months[mm[1]] : new Date().getMonth() + 1;
+    const prefix = `${yr}-${String(mon).padStart(2, "0")}`;
+    const cashIds = new Set(state.ledgers.filter((l) => /cash|bank/i.test(l.name)).map((l) => l.id));
+    let inflow = 0, outflow = 0;
+    state.vouchers.filter((v) => (v.date || "").startsWith(prefix)).forEach((v) => {
+      voucherEntries(v).forEach((e) => { if (cashIds.has(e.ledgerId)) { inflow += e.debit; outflow += e.credit; } });
+      rows.push(`${v.date} ${v.number || ""} ${v.type || ""} ${v.narration || ""} ${money(v.amount || 0)}`);
+    });
+    rows.unshift(`Cash flow ${prefix}: Inflow ${money(inflow)} · Outflow ${money(outflow)} · Net ${money(inflow - outflow)}`);
+    if (rows.length === 1) rows.push(`No cash/bank vouchers in ${prefix}.`);
+  } else if (/profit|p&l|pnl|income|expense/.test(s)) {
+    state.ledgers.filter((l) => /income|expense|revenue|sales|cost/i.test(l.group + l.name)).forEach((l) => { const b = bal.get(l.id) || 0; if (b) rows.push(`${l.name}: ${money(Math.abs(b))} ${b > 0 ? "Dr" : "Cr"}`); });
+  } else if (/trial|balance|tb\b/.test(s)) {
     let dr = 0, cr = 0;
     state.ledgers.filter((l) => !l.deleted).forEach((l) => { const b = bal.get(l.id) || 0; if (b > 0) dr += b; else cr -= b; if (b) rows.push(`${l.name}: ${money(Math.abs(b))} ${b > 0 ? "Dr" : "Cr"}`); });
     rows.push(`Total Dr ${money(dr)} = Cr ${money(cr)}`);
