@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="LedgerFlow — a free, browser-based ERP finance dashboard with ledgers, vouchers, GST/TDS summaries, trial balance and profit & loss reports.">
   <title>LedgerFlow | ERP Finance Dashboard</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=2.1">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -13,11 +13,11 @@
     <div class="brand"><span class="brand-mark" aria-hidden="true">L</span><span>LedgerFlow</span></div>
     <p class="nav-label">WORKSPACE</p>
     <nav aria-label="Main">
-      <a class="nav active" href="#dashboard"><span aria-hidden="true">▦</span> Dashboard</a>
-      <a class="nav" href="#vouchers"><span aria-hidden="true">⇄</span> Vouchers</a>
-      <a class="nav" href="#ledgers"><span aria-hidden="true">☰</span> Ledgers</a>
-      <a class="nav" href="#reports"><span aria-hidden="true">▤</span> Reports</a>
-      <a class="nav" href="#data"><span aria-hidden="true">⤓</span> Backup &amp; Data</a>
+      <a class="nav active" href="#dashboard" data-view="dashboard"><span aria-hidden="true">▦</span> Dashboard</a>
+      <a class="nav" href="#vouchers" data-view="vouchers"><span aria-hidden="true">⇄</span> Vouchers</a>
+      <a class="nav" href="#ledgers" data-view="ledgers"><span aria-hidden="true">☰</span> Ledgers</a>
+      <a class="nav" href="#reports" data-view="reports"><span aria-hidden="true">▤</span> Reports</a>
+      <a class="nav" href="#data" data-view="data"><span aria-hidden="true">⤓</span> Backup &amp; Data</a>
     </nav>
     <div class="sidebar-note">
       <strong>Local-first</strong>
@@ -27,7 +27,8 @@
   </aside>
 
   <main class="main" id="main">
-    <header class="topbar" id="dashboard">
+    <section class="view" id="dashboard" data-view-panel="dashboard">
+    <header class="topbar">
       <div>
         <p class="eyebrow">OVERVIEW</p>
         <h1>Finance dashboard</h1>
@@ -75,7 +76,23 @@
       </article>
     </section>
 
-    <section class="panel" id="vouchers">
+    <section class="module-grid" aria-label="Software modules">
+      <a class="module-card" href="#vouchers"><span aria-hidden="true">⇄</span><strong>Vouchers</strong><small>Receipt, payment, journal &amp; contra entries</small></a>
+      <a class="module-card" href="#ledgers"><span aria-hidden="true">☰</span><strong>Ledgers</strong><small>Ledger master, groups &amp; balances</small></a>
+      <a class="module-card" href="#reports"><span aria-hidden="true">▤</span><strong>Reports</strong><small>Trial balance &amp; profit &amp; loss</small></a>
+      <a class="module-card" href="#data"><span aria-hidden="true">⤓</span><strong>Backup &amp; Data</strong><small>JSON backup, restore &amp; sample data</small></a>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading wrap"><div><h2>Recent vouchers</h2><p class="muted">Latest entries across all voucher types</p></div><a class="secondary button-link" href="#vouchers">View all vouchers</a></div>
+      <div class="table-wrap"><table><thead><tr><th>DATE</th><th>VOUCHER</th><th>TYPE</th><th>DEBIT → CREDIT</th><th class="right">NET</th></tr></thead><tbody id="recentRows"></tbody></table>
+      <div id="recentEmpty" class="empty" hidden>No vouchers yet. Use New voucher or Load sample data.</div></div>
+    </section>
+    </section>
+
+    <section class="view" id="vouchers" data-view-panel="vouchers" hidden>
+    <div class="view-head"><p class="eyebrow">VOUCHERS</p><h2>Voucher entry &amp; register</h2><p class="muted">Create and manage receipt, payment, journal and contra vouchers.</p></div>
+    <section class="panel">
       <div class="panel-heading wrap">
         <div><h2>Vouchers</h2><p class="muted">Receipt, payment, journal and contra entries</p></div>
         <div class="actions">
@@ -85,6 +102,7 @@
           <select id="typeFilter">
             <option value="">All types</option><option>Receipt</option><option>Payment</option><option>Journal</option><option>Contra</option>
           </select>
+          <button class="primary" id="newVoucherBtn2" type="button">＋ New voucher</button>
           <button class="secondary" id="exportBtn" type="button">Export CSV ↓</button>
         </div>
       </div>
@@ -97,7 +115,11 @@
       </div>
     </section>
 
-    <section class="panel" id="ledgers">
+    </section>
+
+    <section class="view" id="ledgers" data-view-panel="ledgers" hidden>
+    <div class="view-head"><p class="eyebrow">LEDGERS</p><h2>Ledger master</h2><p class="muted">Create ledgers, assign groups and check live balances.</p></div>
+    <section class="panel">
       <div class="panel-heading wrap">
         <div><h2>Ledger master</h2><p class="muted">Accounts with groups and opening balances</p></div>
         <div class="actions">
@@ -115,7 +137,9 @@
       </div>
     </section>
 
-    <section id="reports" class="reports">
+    </section>
+
+    <section id="reports" class="view reports" data-view-panel="reports" hidden>
       <div class="section-head"><div><p class="eyebrow">REPORTS</p><h2>Trial balance &amp; profit &amp; loss</h2></div>
       <button class="secondary" id="printBtn" type="button">Print reports</button></div>
       <div class="grid-2">
@@ -139,7 +163,9 @@
       </div>
     </section>
 
-    <section class="panel" id="data">
+    <section class="view" id="data" data-view-panel="data" hidden>
+    <div class="view-head"><p class="eyebrow">BACKUP &amp; DATA</p><h2>Backup, restore &amp; sample data</h2><p class="muted">Keep a JSON backup of your ledgers and vouchers.</p></div>
+    <section class="panel">
       <div class="panel-heading wrap"><div><h2>Backup &amp; data</h2><p class="muted">Data is stored only in this browser (localStorage).</p></div></div>
       <div class="data-actions">
         <button class="secondary" id="backupBtn" type="button">Download JSON backup</button>
@@ -152,6 +178,7 @@
     </section>
 
     <section class="panel note-panel"><div><h2>About LedgerFlow</h2><p class="muted">A free, open-source ERP finance dashboard for small teams and learners. It records vouchers against a ledger master and summarises GST/TDS, trial balance and profit &amp; loss — entirely in your browser, with no server or sign-up.</p></div><span class="tag">Open source · MIT</span></section>
+    </section>
     <footer>LedgerFlow · ERP Finance Dashboard <span>Data is stored locally in this browser. Not a substitute for statutory accounting advice.</span></footer>
   </main>
 
@@ -201,6 +228,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js"></script>
+  <script src="app.js?v=2.1"></script>
 </body>
 </html>

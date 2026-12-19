@@ -1,5 +1,5 @@
 "use strict";
-/* LedgerFlow v2 — static, local-first ERP finance dashboard.
+/* LedgerFlow v2.1 — static, local-first ERP finance dashboard.
    Accounting model: every voucher expands into balanced debit/credit
    entries (see voucherEntries). Amount is the value before GST/TDS.
    Receipt: Dr bank/cash (net), Dr TDS Receivable, Cr income/customer, Cr GST Payable.
@@ -167,7 +167,8 @@ function loadState() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       const parsed = sanitizeState(JSON.parse(saved));
-      if (parsed) return parsed;
+      if (parsed && (parsed.ledgers.length || parsed.vouchers.length)) return parsed;
+      if (parsed) return sampleState();
     }
   } catch { /* fall through */ }
   return migrateLegacy() || sampleState();
@@ -394,6 +395,26 @@ function renderVouchers() {
   $("#emptyState").hidden = rows.length !== 0;
 }
 
+function renderRecentVouchers() {
+  const rows = [...state.vouchers]
+    .sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number))
+    .slice(0, 5);
+  const body = $("#recentRows");
+  body.innerHTML = "";
+  rows.forEach((v) => {
+    const tr = document.createElement("tr");
+    tr.append(el("td", "", fmtDate(v.date)));
+    tr.append(el("td", "amount", v.number));
+    const typeCell = document.createElement("td");
+    typeCell.append(el("span", "type " + v.type.toLowerCase(), v.type));
+    tr.append(typeCell);
+    tr.append(el("td", "", `${ledgerById(v.debitLedgerId)?.name || "?"} → ${ledgerById(v.creditLedgerId)?.name || "?"}`));
+    tr.append(el("td", "right amount", money(netOf(v))));
+    body.append(tr);
+  });
+  $("#recentEmpty").hidden = rows.length !== 0;
+}
+
 function renderLedgers() {
   const query = $("#ledgerSearch").value.trim().toLowerCase();
   const balances = ledgerBalances(true);
@@ -529,6 +550,7 @@ function render() {
   renderKpis();
   renderChart();
   renderVouchers();
+  renderRecentVouchers();
   renderLedgers();
   renderReports();
   fillLedgerSelect($("#debitLedger"));
@@ -658,6 +680,24 @@ function exportCsv() {
 
 /* ---------- events ---------- */
 
+const VIEWS = ["dashboard", "vouchers", "ledgers", "reports", "data"];
+function showView(name) {
+  const view = VIEWS.includes(name) ? name : "dashboard";
+  document.querySelectorAll("[data-view-panel]").forEach((panel) => {
+    panel.hidden = panel.dataset.viewPanel !== view;
+  });
+  document.querySelectorAll(".nav[data-view]").forEach((link) => {
+    const active = link.dataset.view === view;
+    link.classList.toggle("active", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  return view;
+}
+function viewFromHash() {
+  return showView(window.location.hash.replace(/^#/, ""));
+}
+
 function init() {
   const groupSelect = $("#ledgerGroup");
   GROUPS.forEach((group) => {
@@ -667,6 +707,7 @@ function init() {
   });
 
   $("#newVoucherBtn").addEventListener("click", () => openVoucherDialog(null));
+  $("#newVoucherBtn2").addEventListener("click", () => openVoucherDialog(null));
   $("#closeDialog").addEventListener("click", () => $("#voucherDialog").close());
   $("#newLedgerBtn").addEventListener("click", () => openLedgerDialog(null));
   $("#closeLedgerDialog").addEventListener("click", () => $("#ledgerDialog").close());
@@ -784,12 +825,8 @@ function init() {
     }).catch(() => toast("Could not read that backup file."));
   });
 
-  document.querySelectorAll(".nav").forEach((link) => {
-    link.addEventListener("click", () => {
-      document.querySelectorAll(".nav").forEach((n) => n.classList.remove("active"));
-      link.classList.add("active");
-    });
-  });
+  window.addEventListener("hashchange", viewFromHash);
+  viewFromHash();
 
   save();
   render();
