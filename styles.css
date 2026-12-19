@@ -1135,3 +1135,7 @@ button.secondary,.secondary{background:#0d1b28;border:1px solid #21405a;border-r
 .greet-sub{color:#94a3b8;margin:4px 0 0}
 .topbar-actions button,.topbar-actions a{background:linear-gradient(90deg,#10b981,#2563eb);color:#fff;border-radius:10px;padding:10px 18px;font-weight:700}
 .app-topbar{background:#060b10;border-bottom:1px solid #162635}
+.app-topbar{display:none!important}
+.design2-right{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.date-pill{background:#0d1b28;border:1px solid #21405a;border-radius:10px;padding:10px 14px}
+.circle-btn{width:40px;height:40px;border-radius:50%;background:#0d1b28;border:1px solid #21405a;color:#fff}

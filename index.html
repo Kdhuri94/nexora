@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=8.2">
+  <link rel="stylesheet" href="styles.css?v=8.3">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -52,33 +52,16 @@
   </aside>
 
   <main class="main" id="main">
-    <header class="app-topbar">
-      <nav class="breadcrumb" aria-label="Breadcrumb">
-        <a href="#dashboard">⌂ Home</a><span aria-hidden="true">/</span>
-        <span id="crumbView" aria-current="page">Dashboard</span>
-      </nav>
-      <div class="app-topbar-right">
-        <button class="circle-btn" id="topSearchBtn" type="button" aria-label="Search vouchers">⌕</button>
-        <details class="user-menu">
-          <summary aria-label="User menu"><span class="avatar top-avatar" aria-hidden="true">KD</span></summary>
-          <div class="user-menu-panel">
-            <p class="user-menu-name">Finance User<small>Administrator</small></p>
-            <a href="#users">Users &amp; roles</a>
-            <a href="#data">Backup &amp; Data</a>
-            <button type="button" id="themeToggleBtn">Switch theme</button>
-          </div>
-        </details>
-      </div>
-    </header>
+    
     <section class="view" id="dashboard" data-view-panel="dashboard">
       <header class="dash-header">
         <div>
           <h1 id="greetTitle">Good Morning, Kiran</h1><p class="greet-sub">Here's what's happening across Nexora Finance today.</p>
           <p class="muted" id="dashSubtitle">All companies · All projects</p>
         </div>
-        <div class="topbar-actions">
+        <div class="topbar-actions design2-right"><span class="date-pill">📅 20 Dec 2026</span><button class="secondary" type="button">Filters</button><button class="circle-btn" type="button" aria-label="Notifications">🔔</button><button class="circle-btn" type="button" aria-label="Help">?</button><span class="avatar top-avatar">KD</span>
           <button class="secondary" id="sampleBtn" type="button" hidden data-demo-only>Load sample data</button>
-          <button class="primary" id="newVoucherBtn" type="button">＋ New voucher</button>
+          <button class="primary" id="newVoucherBtn" type="button">+ Create New</button>
         </div>
       </header>
 
@@ -266,7 +249,7 @@
           <select id="voucherCompanyFilter"></select>
           <label class="sr-only" for="voucherProjectFilter">Filter by project</label>
           <select id="voucherProjectFilter"></select>
-          <button class="primary" id="newVoucherBtn2" type="button">＋ New voucher</button>
+          <button class="primary" id="newVoucherBtn2" type="button">+ Create New</button>
           <button class="secondary" id="exportBtn" type="button">Export CSV ↓</button>
         </div>
       </div>
@@ -559,6 +542,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=8.2"></script>
+  <script src="app.js?v=8.3"></script>
 </body>
 </html>
