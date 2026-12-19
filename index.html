@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=7.6">
+  <link rel="stylesheet" href="styles.css?v=7.7">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -224,7 +224,9 @@
       <section class="panel">
         <div class="panel-heading"><div><h2>Ask here</h2><p class="muted">Type a question — search vouchers, ledgers, cash, trial balance, GST/TDS.</p></div></div>
         <p><input id="aiQuestion" type="search" placeholder="e.g. salary vouchers, cash balance, trial balance" style="min-width:280px">
-        <button class="primary" type="button" id="aiAsk">Ask</button></p>
+        <button class="primary" type="button" id="aiAsk">Ask</button>
+        <button class="secondary" type="button" id="aiTrend">Trend dashboard</button>
+        <button class="secondary" type="button" id="aiCashflow">Cashflow Dec 2026</button></p>
         <div id="aiAnswer" aria-live="polite"></div>
       </section>
       <section class="panel">
@@ -557,6 +559,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=7.6"></script>
+  <script src="app.js?v=7.7"></script>
 </body>
 </html>

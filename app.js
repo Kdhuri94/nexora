@@ -2385,7 +2385,9 @@ function aiAnswer(q) {
 }
 function initAi() {
   const ask = $("#aiAsk"), q = $("#aiQuestion");
-  if (ask) ask.addEventListener("click", () => aiAnswer(q.value));
+  if (ask) ask.addEventListener("click", () => { try { aiAnswer(q.value); } catch (e) { $("#aiAnswer").textContent = "Error: " + e.message; } });
+  const trend = $("#aiTrend"); if (trend) trend.addEventListener("click", () => { q.value = "dashboard in trend"; aiAnswer(q.value); });
+  const cf = $("#aiCashflow"); if (cf) cf.addEventListener("click", () => { q.value = "cashflow dec 2026"; aiAnswer(q.value); });
   if (q) q.addEventListener("keydown", (e) => { if (e.key === "Enter") aiAnswer(q.value); });
   const copy = $("#aiCopy"), check = $("#aiCheck");
   if (check) check.addEventListener("click", checkAiStatus);
