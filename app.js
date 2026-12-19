@@ -1825,7 +1825,7 @@ function applyTypeDefaults() {
   updateVoucherCalc();
 }
 
-function openVoucherDialog(voucher) {
+function openVoucherDialog(voucher,presetType) {
   if (voucher) { toast("Posted vouchers cannot be edited. Use Reverse, then create a fresh voucher."); return; }
   editingVoucherId = null;
   $("#voucherEyebrow").textContent = voucher ? "EDIT ENTRY" : "NEW ENTRY";
@@ -1837,9 +1837,9 @@ function openVoucherDialog(voucher) {
     { emptyLabel: "No project", selected: voucher?.projectId || "" });
   fillLedgerSelect($("#debitLedger"), voucher?.debitLedgerId);
   fillLedgerSelect($("#creditLedger"), voucher?.creditLedgerId);
-  $("#voucherType").value = voucher ? voucher.type : "Receipt";
+  $("#voucherType").value = voucher ? voucher.type : (presetType||"Receipt");
   $("#voucherDate").value = voucher ? voucher.date : todayISO();
-  $("#voucherNo").value = voucher ? voucher.number : nextVoucherNumber("Receipt");
+  $("#voucherNo").value = voucher ? voucher.number : nextVoucherNumber(presetType||"Receipt");
   $("#amount").value = "";
   $("#gstRate").value = voucher ? String(voucher.gstRate) : "0";
   $("#tdsRate").value = voucher ? String(voucher.tdsRate) : "0";
@@ -5019,3 +5019,5 @@ window.LedgerFlow = window.Nexora;
     });
   });
 })();
+
+document.querySelectorAll("[data-entry-type]").forEach(b=>b.addEventListener("click",e=>{e.preventDefault();openVoucherDialog(null,b.dataset.entryType)}));
