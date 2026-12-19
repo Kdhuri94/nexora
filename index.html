@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=8.3">
+  <link rel="stylesheet" href="styles.css?v=8.4">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -59,7 +59,7 @@
           <h1 id="greetTitle">Good Morning, Kiran</h1><p class="greet-sub">Here's what's happening across Nexora Finance today.</p>
           <p class="muted" id="dashSubtitle">All companies · All projects</p>
         </div>
-        <div class="topbar-actions design2-right"><span class="date-pill">📅 20 Dec 2026</span><button class="secondary" type="button">Filters</button><button class="circle-btn" type="button" aria-label="Notifications">🔔</button><button class="circle-btn" type="button" aria-label="Help">?</button><span class="avatar top-avatar">KD</span>
+        <div class="topbar-actions design2-right"><span class="date-pill">📅 20 Dec 2026</span><button class="secondary" type="button">Filters</button><button class="circle-btn" type="button" aria-label="Notifications">🔔</button><button class="circle-btn" id="helpBtn" type="button" aria-label="Help">?</button><button class="avatar top-avatar" id="kdBtn" type="button">KD</button>
           <button class="secondary" id="sampleBtn" type="button" hidden data-demo-only>Load sample data</button>
           <button class="primary" id="newVoucherBtn" type="button">+ Create New</button>
         </div>
@@ -542,6 +542,18 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=8.3"></script>
-</body>
+  <script src="app.js?v=8.4"></script>
+<div id="helpPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Help & Knowledge Base</h2>
+<h3>Dashboard</h3><p>Income, expenses, profit, cash & bank, receivables, payables. Company/Project/Period filter.</p>
+<h3>Executive / Finance Controller / Approvals</h3><p>KPI, EBITDA, Trial Balance, Balance Sheet, audit chain, NOT AUDIT-READY status.</p>
+<h3>Vouchers</h3><p>Receipt, Payment, Journal, Contra. Balanced Dr=Cr, GST/TDS, reverse only, no edit/delete posted.</p>
+<h3>Purchase (P2P)</h3><p>Vendor, Item, PR, PO, GRN, 3-way invoice, debit note, payment allocation, ageing.</p>
+<h3>Finance</h3><p>COA, FY periods, BRS, GST set-off, TDS, fixed assets, accruals, year-end.</p>
+<h3>Reports</h3><p>Trial Balance, P&L, Balance Sheet, Cash Flow, Ledger, Day Book, Group Summary, GST/TDS.</p>
+<h3>AI Assistant & MCP</h3><p>Ask here in ERP. Claude connector: https://erp-finance-dashboard.onrender.com/mcp (read-only).</p>
+<h3>Roles</h3><p>Maker create, Checker masters, Approver approve, Auditor read-only. Maker cannot approve own.</p>
+<h3>Backup</h3><p>Data page: export CSV/JSON, restore all-or-nothing validation.</p></div>
+<div id="userPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>User Information</h2>
+<p><strong>Kiran Dhuri (KD)</strong></p><p>Role: Administrator / Finance User</p><p>Company: All companies access</p><p>Timezone: Asia/Kolkata</p><p>Permissions: Dashboard, Vouchers, Purchase, Finance, Reports, AI Assistant, Users & roles, Backup</p><p>Session: API login via Nexora backend when connected</p></div>
+<script>document.getElementById('helpBtn').onclick=()=>{document.getElementById('helpPanel').hidden=false};document.getElementById('kdBtn').onclick=()=>{document.getElementById('userPanel').hidden=false};</script></body>
 </html>
