@@ -1,3 +1,17 @@
+## v10.9 — AI Assistant tabs + MCP Connector panel (2026-12-20)
+- Ask Nexora / MCP Connector tabs; context badge (company + FY + role);
+  chips Cashflow/Trend/Open POs/Blocked bills; loading spinner, Cancel
+  (AbortController), Copy, Retry.
+- MCP panel: live status + latency, Test, endpoint copy, Quick Setup
+  snippets (Claude / Claude Code / Cursor JSON) with copy, 25 read-only
+  tools list, Recent MCP Activity (last 10, own calls; Admin all).
+- Personal MCP token: server generate/rotate/revoke, raw shown once,
+  SHA-256 hash + last4 only stored (masters, persisted), bound to user +
+  company, role read live; MCP server accepts Bearer nxr_mcp_ via API
+  internal verify (service secret), OBO still minted, never forwarded.
+- Tests: MCP token 16, server 36, reports 69, assistant 10,
+  log-redaction 10, MCP 69, MCP HTTP 25 — 0 failed.
+
 ## v10.5 — QA Wave 1 security/integrity/fixtures (2026-12-20)
 
 ## v10.6 — QA Wave 2 (2026-12-20)

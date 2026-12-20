@@ -189,6 +189,20 @@ const listen = (s) => new Promise((r) => s.listen(0, "127.0.0.1", () => r(s.addr
     verifyAuditChain(store.auditLog).ok, String(mcpAudits.length));
   ok("log redaction: fake secret absent", !logs.join(" ").includes("FAKESECRET") &&
     !logs.join(" ").includes(ap.access_token));
+  /* Personal nxr_mcp_ bearer token end-to-end */
+  const rawTok = "nxr_mcp_" + crypto.randomBytes(24).toString("base64url");
+  store.masters.push({ companyId: co.id, entity: "mcp_token", entityId: approver.id,
+    data: { hash: crypto.createHash("sha256").update(rawTok).digest("hex"),
+      last4: rawTok.slice(-4), createdAt: new Date().toISOString(), revokedAt: null } });
+  const cTok = await client(rawTok);
+  const tokTools = await cTok.listTools();
+  ok("nxr_mcp_ bearer lists 25 tools", tokTools.tools.length === 25, String(tokTools.tools.length));
+  const tokCo = parse(await cTok.callTool({ name: "list_companies", arguments: {} }));
+  ok("nxr_mcp_ bearer call works", JSON.stringify(tokCo).includes("Test Co"));
+  await cTok.close();
+  let bad = await fetch(`${base}/mcp`, { method: "POST", body: "{}",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer nxr_mcp_invalidtoken123" } });
+  ok("invalid nxr_mcp_ 401", bad.status === 401);
   await cAp.close(); await cMk.close(); mcp2.close(); api.close();
   console.log(`\n${pass} passed, 0 failed`);
 })().catch((e) => { console.error("FAIL", e); process.exit(1); });

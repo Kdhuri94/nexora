@@ -157,6 +157,19 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         const expect = Buffer.from(mcpServiceSecret || "");
         if (!mcpServiceSecret || given.length !== expect.length || !crypto.timingSafeEqual(given, expect))
           throw new HttpError(401, "Invalid MCP service credential");
+        if (path === "/internal/mcp/token/verify") {
+          const raw = String(body.token || "");
+          const hash = crypto.createHash("sha256").update(raw).digest("hex");
+          const rec = (store.masters || []).find((m) => m.entity === "mcp_token"
+            && m.data && m.data.hash === hash && !m.data.revokedAt);
+          if (!raw.startsWith("nxr_mcp_") || !rec)
+            throw new HttpError(401, "Invalid or revoked MCP token");
+          const owner = store.users.find((u) => u.id === rec.entityId && u.active);
+          if (!owner) throw new HttpError(401, "Token owner inactive");
+          rec.data.lastUsedAt = new Date().toISOString();
+          return send(req, res, 200, { userId: owner.id, role: owner.role,
+            companyId: rec.companyId, scope: "mcp:read" });
+        }
         const user = store.users.find((u) => u.id === body.userId && u.active);
         if (!user) throw new HttpError(404, "User not found or inactive");
         if (path === "/internal/mcp/obo") {
@@ -288,6 +301,59 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         return send(req, res, 200, { search: kind, companyId, source: ds.source,
           framework, footerNote: frameworkFooter(framework),
           generatedAt: new Date().toISOString(), generatedBy: user.email, ...result });
+      }
+      /* Personal MCP access token (read-only): raw token shown ONCE at
+         generate/rotate; only SHA-256 hash + last4 stored (masters table,
+         persisted). Bound to user + company; role read live at verify. */
+      if (path === "/api/mcp/token" && req.method === "GET") {
+        const user = auth(req, "report:read");
+        const rec = (store.masters || []).find((m) => m.entity === "mcp_token" && m.entityId === user.id);
+        if (!rec || rec.data.revokedAt) return send(req, res, 200, { token: null, role: user.role });
+        const co = store.companies.find((c) => c.id === rec.companyId);
+        return send(req, res, 200, { token: { masked: "nxr_mcp_••••••••••••" + rec.data.last4,
+          last4: rec.data.last4, createdAt: rec.data.createdAt,
+          lastUsedAt: rec.data.lastUsedAt || null, companyId: rec.companyId,
+          companyName: co ? co.name : null, role: user.role, scope: "mcp:read" } });
+      }
+      if (path === "/api/mcp/token" && req.method === "POST") {
+        const user = auth(req, "report:read");
+        const companyId = body.companyId || (user.companyIds && user.companyIds[0])
+          || (user.role === "Admin" && store.companies[0] && store.companies[0].id);
+        if (!companyId) throw new HttpError(400, "companyId is required");
+        companyAccess(user, companyId);
+        const raw = "nxr_mcp_" + crypto.randomBytes(24).toString("base64url");
+        const data = { hash: crypto.createHash("sha256").update(raw).digest("hex"),
+          last4: raw.slice(-4), createdAt: new Date().toISOString(),
+          lastUsedAt: null, revokedAt: null, scope: "mcp:read" };
+        store.masters = store.masters || [];
+        let rec = store.masters.find((m) => m.entity === "mcp_token" && m.entityId === user.id);
+        const rotated = !!(rec && !rec.data.revokedAt);
+        if (!rec) { rec = { companyId, entity: "mcp_token", entityId: user.id, data };
+          store.masters.push(rec); }
+        else { rec.companyId = companyId; rec.data = data; }
+        store.audit(user, rotated ? "mcp.token.rotate" : "mcp.token.generate",
+          "mcp_token", user.id, null, { last4: data.last4, companyId });
+        return send(req, res, 201, { token: raw, masked: "nxr_mcp_••••••••••••" + data.last4,
+          last4: data.last4, companyId, role: user.role, scope: "mcp:read",
+          note: "Shown once — copy it now. Only its hash is stored." });
+      }
+      if (path === "/api/mcp/token/revoke" && req.method === "POST") {
+        const user = auth(req, "report:read");
+        const rec = (store.masters || []).find((m) => m.entity === "mcp_token" && m.entityId === user.id);
+        if (rec && !rec.data.revokedAt) { rec.data.revokedAt = new Date().toISOString();
+          rec.data.hash = null;
+          store.audit(user, "mcp.token.revoke", "mcp_token", user.id, null, { last4: rec.data.last4 }); }
+        return send(req, res, 200, { ok: true, token: null });
+      }
+      if (path === "/api/mcp/activity" && req.method === "GET") {
+        const user = auth(req, "report:read");
+        const rows = (store.auditLog || [])
+          .filter((a) => a.action === "mcp.call" && (user.role === "Admin" || a.userId === user.id))
+          .slice(-10).reverse()
+          .map((a) => ({ at: a.at, user: a.userEmail, tool: a.entityId,
+            status: a.newValue ? a.newValue.status : null,
+            durationMs: a.newValue ? a.newValue.durationMs : null }));
+        return send(req, res, 200, { rows });
       }
       if (path === "/api/assistant/ask" && req.method === "POST") {
         if (process.env.ASSISTANT_ENABLED === "false") throw new HttpError(503, "Assistant disabled");

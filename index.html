@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=10.8">
+  <link rel="stylesheet" href="styles.css?v=10.9">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -204,33 +204,99 @@
     </section>
 
     <section class="view" id="ai" data-view-panel="ai" hidden>
-      <div class="view-head"><p class="eyebrow">CONTROL / AI ASSISTANT</p><h2>AI Assistant</h2><p class="muted">Search your Nexora books by asking Claude. Read-only — the AI can never change your data.</p></div>
-      <section class="panel">
-        <div class="panel-heading"><div><h2>Ask here</h2><p class="muted">Type a question — search vouchers, ledgers, cash, trial balance, GST/TDS.</p></div></div>
-        <p><input id="aiQuestion" type="search" placeholder="e.g. salary vouchers, cash balance, trial balance" style="min-width:280px">
-        <button class="primary" type="button" id="aiAsk">Ask</button>
-        <button class="secondary" type="button" id="aiTrend">Trend dashboard</button>
-        <button class="secondary" type="button" id="aiCashflow">Cashflow this month</button></p>
-        <div id="aiAnswer" aria-live="polite"></div>
+      <div class="view-head ai-head"><div><p class="eyebrow">CONTROL / AI ASSISTANT</p><h2>AI Assistant</h2><p class="muted">Query your server books or connect an external AI via MCP. Read-only — the AI can never change your data.</p></div>
+      <span class="tag" id="aiContext">Read-only</span></div>
+      <div class="ai-tabs" role="tablist" aria-label="AI Assistant tabs">
+        <button type="button" role="tab" id="aiTabAsk" aria-selected="true" aria-controls="aiPanelAsk" class="ai-tab active">Ask Nexora</button>
+        <button type="button" role="tab" id="aiTabMcp" aria-selected="false" aria-controls="aiPanelMcp" class="ai-tab">MCP Connector <span aria-hidden="true">•</span></button>
+      </div>
+      <section class="panel" id="aiPanelAsk" role="tabpanel" aria-labelledby="aiTabAsk">
+        <form id="aiForm" class="ai-askrow">
+          <label class="sr-only" for="aiQuestion">Ask Nexora</label>
+          <input id="aiQuestion" type="search" placeholder="Ask about vouchers, cashflow, TB, GST/TDS, P2P bills..." autocomplete="off">
+          <button class="primary" type="submit" id="aiAsk">Ask</button>
+        </form>
+        <p class="ai-chips">Try:
+          <button class="secondary ai-chip" type="button" data-q="cashflow this month">Cashflow this month</button>
+          <button class="secondary ai-chip" type="button" data-q="trend dashboard">Trend dashboard</button>
+          <button class="secondary ai-chip" type="button" data-q="p2p open POs">Open POs</button>
+          <button class="secondary ai-chip" type="button" data-q="p2p blocked bills">Blocked bills</button>
+        </p>
+        <div class="ai-answer-tools" id="aiAnswerTools" hidden>
+          <button class="secondary" type="button" id="aiCancel" hidden>Cancel</button>
+          <button class="secondary" type="button" id="aiCopyAnswer">Copy</button>
+          <button class="secondary" type="button" id="aiRetry">Retry</button>
+          <span class="muted small-note" id="aiAnswerMsg" aria-live="polite"></span>
+        </div>
+        <div id="aiAnswer" aria-live="polite"><p class="muted">Answer, table or chart will appear here. Login via Backup &amp; Data → Server books first if asked.</p></div>
       </section>
-      <section class="panel">
-        <div class="panel-heading wrap"><div><h2>Connector</h2><p class="muted" id="aiStatus">Checking status…</p></div>
-        <button class="secondary" type="button" id="aiCheck">Check status</button></div>
-        <p class="muted">MCP server URL (add this in Claude → Settings → Connectors → Add custom connector):</p>
-        <p><code id="aiUrl">https://erp-finance-dashboard.onrender.com/mcp</code>
-        <button class="secondary" type="button" id="aiCopy">Copy URL</button></p>
+      <section class="panel" id="aiPanelMcp" role="tabpanel" aria-labelledby="aiTabMcp" hidden>
+        <div class="panel-heading wrap"><div><h2>Server &amp; Status</h2><p class="muted" id="aiStatus">Checking status…</p></div>
+        <div class="actions"><span class="tag" id="aiMcpBadge">MCP: …</span>
+        <button class="secondary" type="button" id="aiCheck">Test</button></div></div>
+        <p class="muted">Endpoint (Claude → Settings → Connectors → Add custom connector):</p>
+        <p class="ai-endpoint"><code id="aiUrl">https://erp-finance-dashboard.onrender.com/mcp</code>
+        <button class="secondary" type="button" id="aiCopy">Copy</button></p>
         <p class="muted small-note" id="aiCopyMsg" aria-live="polite"></p>
-      </section>
-      <section class="panel">
-        <div class="panel-heading"><div><h2>Ask Claude</h2><p class="muted">After connecting, type any of these in Claude chat:</p></div></div>
-        <ul>
-          <li>Use Nexora tools. Show my companies and books status.</li>
-          <li>Use Nexora tools. Show the trial balance.</li>
-          <li>Use Nexora tools. What is our cash position and net debt?</li>
-          <li>Use Nexora tools. Search vouchers for salary.</li>
-          <li>Use Nexora tools. Show receivables ageing.</li>
+        <hr class="ai-hr">
+        <h3>Access Token <span class="muted">(Read-only · Bound to active company &amp; role)</span></h3>
+        <p class="ai-endpoint"><code id="aiTokenMasked">No token yet</code>
+        <span class="muted" id="aiTokenMeta"></span></p>
+        <p class="actions">
+          <button class="secondary" type="button" id="aiTokenGen">Generate</button>
+          <button class="secondary" type="button" id="aiTokenRotate">Rotate</button>
+          <button class="secondary" type="button" id="aiTokenRevoke">Revoke</button>
+        </p>
+        <div id="aiTokenOnce" hidden><p class="muted">Copy now — shown once, only its hash is stored:</p>
+        <p class="ai-endpoint"><code id="aiTokenRaw"></code>
+        <button class="secondary" type="button" id="aiTokenCopy">Copy token</button></p></div>
+        <p class="muted small-note" id="aiTokenMsg" aria-live="polite"></p>
+        <hr class="ai-hr">
+        <details id="aiSetup"><summary><strong>Quick Setup</strong></summary>
+          <div class="ai-tabs ai-setup-tabs" role="tablist" aria-label="Quick setup">
+            <button type="button" class="ai-tab active" data-setup="claude">Claude</button>
+            <button type="button" class="ai-tab" data-setup="code">Claude Code</button>
+            <button type="button" class="ai-tab" data-setup="cursor">Cursor JSON</button>
+            <button class="secondary" type="button" id="aiSnippetCopy">Copy snippet</button>
+          </div>
+          <pre id="aiSnippet" class="ai-snippet"></pre>
+          <p class="muted small-note" id="aiSnippetMsg" aria-live="polite"></p>
+        </details>
+        <hr class="ai-hr">
+        <h3>Available Tools <span class="muted">(Read-only)</span> <span class="tag">25 live</span></h3>
+        <ul class="ai-tools">
+          <li><code>list_companies</code><span>Companies you can access</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>list_periods</code><span>FY periods + lock status</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_books_status</code><span>Dr=Cr, A=L+E, audit chain</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_trial_balance</code><span>Trial balance as of date</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_profit_loss</code><span>P&L, Schedule III style</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_balance_sheet</code><span>Balance sheet current/non-current</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_cash_flow</code><span>Indirect cash flow</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_ledger</code><span>Ledger statement, paginated</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_kpis</code><span>Revenue, EBITDA (both), PAT, ratios</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>compare_periods</code><span>Period A vs B + top movers</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_trend</code><span>Monthly Apr–Mar trend</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_dashboard</code><span>Executive/controller dashboard</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_ageing</code><span>Receivables/payables ageing</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_group_summary</code><span>Ledger group summary</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_day_book</code><span>Day book, paginated</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_gst_summary</code><span>GST GL summary</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_tds_summary</code><span>TDS GL summary</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_control_reconciliation</code><span>Control vs sub-ledger</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_p2p_summary</code><span>P2P funnel + KPIs</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>search_vouchers</code><span>Search vouchers</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_voucher</code><span>One voucher + lines</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>search_ledgers</code><span>Search ledgers</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>search_parties</code><span>Customers/vendors, masked</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>find_amount</code><span>Find journal lines by amount</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
+          <li><code>get_audit_log</code><span>Hash-chained audit log</span><span class="tag">Read-only</span><span class="tag ai-live">Live</span></li>
         </ul>
-        <p class="muted small-note">25 read-only tools: trial balance, P&amp;L, balance sheet, cash flow, KPIs, ledger, day book, ageing, GST/TDS summary, voucher search. Your role decides what you can see — Maker/Checker see only their own vouchers. Books status: NOT AUDIT-READY.</p>
+        <hr class="ai-hr">
+        <details id="aiActivityBox"><summary><strong>Recent MCP Activity</strong> <span class="muted">(last 10 calls)</span></summary>
+          <div class="table-wrap"><table><thead><tr><th>Time</th><th>User</th><th>Tool</th><th>Status</th></tr></thead>
+          <tbody id="aiActivity"><tr><td colspan="4" class="muted">Login and open this tab to load activity.</td></tr></tbody></table></div>
+        </details>
+        <p class="muted small-note">Claude sign-in uses OAuth with your Nexora login; the token above is for MCP clients that support a Bearer token. Your role decides what you can see — Maker/Checker see only their own vouchers. Books status: NOT AUDIT-READY.</p>
       </section>
     </section>
 
@@ -543,7 +609,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=10.8"></script>
+  <script src="app.js?v=10.9"></script>
 <div id="helpPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Help & Knowledge Base</h2>
 <h3>Dashboard</h3><p>Income, expenses, profit, cash & bank, receivables, payables. Company/Project/Period filter.</p>
 <h3>Executive / Finance Controller / Approvals</h3><p>KPI, EBITDA, Trial Balance, Balance Sheet, audit chain, NOT AUDIT-READY status.</p>

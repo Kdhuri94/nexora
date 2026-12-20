@@ -2313,29 +2313,67 @@ function showView(name) {
     else link.removeAttribute("aria-current");
   });
   if (typeof D3_KINDS !== "undefined" && D3_KINDS.includes(view)) loadD3(view);
-  if (view === "ai") checkAiStatus();
+  if (view === "ai") { checkAiStatus(); aiLoadContext(); }
   return view;
 }
+const AI_MCP_URL = "https://erp-finance-dashboard.onrender.com/mcp";
+let aiAbort = null, aiLastQ = "", aiCompany = null;
+function aiFyLabel(d = new Date()) {
+  const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+  return `FY ${String(y).slice(2)}-${String(y + 1).slice(2)}`;
+}
+async function aiLoadContext() {
+  const ctx = $("#aiContext"); if (!ctx) return;
+  const role = window.NexoraApi && window.NexoraApi.user ? window.NexoraApi.user.role : null;
+  try {
+    const c = await window.NexoraApi.api("/companies", { quiet: true });
+    if (c.res.ok && c.data.companies && c.data.companies[0]) {
+      aiCompany = c.data.companies[0];
+      ctx.textContent = `Read-only · Company: ${aiCompany.code || aiCompany.name} · ${aiFyLabel()}${role ? " · " + role : ""}`;
+      return;
+    }
+  } catch (_) { /* not logged in / waking */ }
+  ctx.textContent = `Read-only · ${aiFyLabel()} · login via Backup & Data`;
+}
 async function checkAiStatus() {
-  const status = $("#aiStatus");
+  const status = $("#aiStatus"), badge = $("#aiMcpBadge");
   if (!status) return;
   status.textContent = "Checking status…";
+  const t0 = performance.now();
   try {
     const r = await fetch("https://erp-finance-dashboard.onrender.com/health");
-    status.textContent = r.ok ? "MCP server is live ✓ (free tier may take ~1 minute to wake)" : "MCP server not responding";
-  } catch { status.textContent = "MCP server not responding (it may be waking up — try again)"; }
+    const ms = Math.round(performance.now() - t0);
+    status.textContent = r.ok
+      ? `● Online (${ms} ms) · Streamable HTTP`
+      : "● Not responding — free tier may be waking (~1 minute), Test again";
+    if (badge) badge.textContent = r.ok ? "MCP: ON" : "MCP: …";
+  } catch {
+    status.textContent = "● Not responding — it may be waking up, Test again";
+    if (badge) badge.textContent = "MCP: …";
+  }
 }
 async function aiAnswer(q) {
-  const out = $("#aiAnswer");
-  if (!q.trim()) { out.textContent = "Question liha."; return; }
-  out.textContent = "Fetching from server… (free server waking asel tar ~1 minute)";
+  const out = $("#aiAnswer"), tools = $("#aiAnswerTools"),
+    cancel = $("#aiCancel"), msg = $("#aiAnswerMsg");
+  if (!q || !q.trim()) { out.textContent = "Question liha."; return; }
+  aiLastQ = q.trim();
+  if (tools) tools.hidden = false;
+  if (cancel) cancel.hidden = false;
+  if (msg) msg.textContent = "";
+  out.innerHTML = "";
+  const spin = document.createElement("p"); spin.className = "ai-loading";
+  spin.innerHTML = '<span class="ai-spinner" aria-hidden="true"></span> Fetching from server… (free server waking asel tar ~1 minute)';
+  out.append(spin);
+  aiAbort = new AbortController();
   try {
     if (!window.NexoraApi) throw new Error("API not ready");
-    const c = await window.NexoraApi.api("/companies", { quiet: true });
-    if (!c.res.ok) { out.textContent = c.res.status === 401 ? "Pahile Data page var server login kara, mag Ask vapra." : "Server error " + c.res.status; return; }
-    const companyId = c.data.companies[0] && c.data.companies[0].id;
+    const c = await window.NexoraApi.api("/companies", { quiet: true, signal: aiAbort.signal });
+    if (!c.res.ok) { out.textContent = c.res.status === 401 ? "Pahile Backup & Data page var server login kara, mag Ask vapra." : "Server error " + c.res.status; return; }
+    aiCompany = c.data.companies[0] || aiCompany;
+    aiLoadContext();
+    const companyId = aiCompany && aiCompany.id;
     const { res, data } = await window.NexoraApi.api("/api/assistant/ask", { method: "POST", quiet: true,
-      body: JSON.stringify({ question: q, companyId }) });
+      signal: aiAbort.signal, body: JSON.stringify({ question: aiLastQ, companyId }) });
     out.innerHTML = "";
     const meta = document.createElement("p"); meta.className = "muted";
     meta.textContent = `${data.period || ""} · Source: ${(data.source || []).join(", ") || "router"} · ${data.booksStatus || ""}`;
@@ -2344,7 +2382,7 @@ async function aiAnswer(q) {
       const div = document.createElement("div"); div.className = "panel";
       const h = document.createElement("h3"); h.textContent = b.title; div.append(h);
       if (b.message) { const p = document.createElement("p"); p.textContent = b.message; div.append(p); }
-      if (b.note) { const p = document.createElement("p"); p.className="muted"; p.textContent = b.note; div.append(p); }
+      if (b.note) { const p = document.createElement("p"); p.className = "muted"; p.textContent = b.note; div.append(p); }
       if (b.items) b.items.forEach((k) => { const p = document.createElement("p");
         p.textContent = `${k.label}: ${k.formatted || k.valuePaise || k.value} ${k.formula ? "(" + k.formula + ")" : ""}`; div.append(p); });
       if (b.chips) b.chips.forEach((chip) => { const btn = document.createElement("button");
@@ -2355,21 +2393,113 @@ async function aiAnswer(q) {
       out.append(div);
     });
     if (!res.ok && !(data.blocks || []).length) out.textContent = data.error || ("Error " + res.status);
-  } catch (e) { out.textContent = "Server unreachable — waking asel, parat try kara."; }
+  } catch (e) {
+    out.textContent = e && e.name === "AbortError" ? "Cancelled."
+      : "Server unreachable — waking asel, Retry kara.";
+  } finally { if (cancel) cancel.hidden = true; aiAbort = null; }
+}
+function aiSnippetText(kind) {
+  if (kind === "code") return `claude mcp add --transport http nexora ${AI_MCP_URL}\n# then sign in with your Nexora login when prompted\n# Bearer-token clients: add header  Authorization: Bearer <your nxr_mcp_ token>`;
+  if (kind === "cursor") return JSON.stringify({ mcpServers: { nexora: {
+    url: AI_MCP_URL,
+    headers: { Authorization: "Bearer <your nxr_mcp_ token>" } } } }, null, 2);
+  return `Claude → Settings → Connectors → Add custom connector\nName: Nexora\nServer URL: ${AI_MCP_URL}\nThen Connect and sign in with your Nexora login (OAuth).`;
+}
+async function aiLoadToken() {
+  const masked = $("#aiTokenMasked"), meta = $("#aiTokenMeta"), msg = $("#aiTokenMsg");
+  if (!masked) return;
+  try {
+    const { res, data } = await window.NexoraApi.api("/api/mcp/token", { quiet: true });
+    if (!res.ok) { masked.textContent = res.status === 401 ? "Login required" : "Unavailable";
+      meta.textContent = res.status === 401 ? "— Backup & Data → Server books login" : "";
+      if (msg && res.status === 404) msg.textContent = "Token API not deployed yet on the server — try after deploy.";
+      return; }
+    if (!data.token) { masked.textContent = "No token yet"; meta.textContent = ""; return; }
+    masked.textContent = data.token.masked;
+    meta.textContent = `${data.token.companyName || ""} · ${data.token.role || ""}` +
+      (data.token.lastUsedAt ? ` · Last used: ${new Date(data.token.lastUsedAt).toLocaleString("en-IN")}` : " · Never used");
+  } catch (_) { masked.textContent = "Server unreachable"; }
+}
+async function aiTokenAction(action) {
+  const msg = $("#aiTokenMsg"), once = $("#aiTokenOnce"), raw = $("#aiTokenRaw");
+  if (msg) msg.textContent = "Working… (free server waking asel tar ~1 minute)";
+  try {
+    if (!aiCompany) await aiLoadContext();
+    const path = action === "revoke" ? "/api/mcp/token/revoke" : "/api/mcp/token";
+    const { res, data } = await window.NexoraApi.api(path, { method: "POST", quiet: true,
+      body: JSON.stringify({ companyId: aiCompany && aiCompany.id }) });
+    if (!res.ok) { if (msg) msg.textContent = res.status === 401
+      ? "Pahile Backup & Data var server login kara."
+      : (data.error || ("Failed (" + res.status + ")")); return; }
+    if (action === "revoke") { if (once) once.hidden = true;
+      if (msg) msg.textContent = "Token revoked ✓"; }
+    else { if (raw) raw.textContent = data.token; if (once) once.hidden = false;
+      if (msg) msg.textContent = (action === "rotate" ? "Rotated ✓ " : "Generated ✓ ") + (data.note || ""); }
+    aiLoadToken();
+  } catch (_) { if (msg) msg.textContent = "Server unreachable — parat try kara."; }
+}
+async function aiLoadActivity() {
+  const tb = $("#aiActivity"); if (!tb) return;
+  try {
+    const { res, data } = await window.NexoraApi.api("/api/mcp/activity", { quiet: true });
+    if (!res.ok) { tb.innerHTML = `<tr><td colspan="4" class="muted">${res.status === 401 ? "Login required." : "Activity unavailable (" + res.status + ")."}</td></tr>`; return; }
+    if (!data.rows.length) { tb.innerHTML = '<tr><td colspan="4" class="muted">No MCP calls yet.</td></tr>'; return; }
+    tb.innerHTML = "";
+    data.rows.forEach((r) => { const tr = document.createElement("tr");
+      [r.at ? new Date(r.at).toLocaleString("en-IN") : "", r.user || "", r.tool || "",
+       r.status == null ? "" : String(r.status)].forEach((v) => {
+        const td = document.createElement("td"); td.textContent = v; tr.append(td); });
+      tb.append(tr); });
+  } catch (_) { tb.innerHTML = '<tr><td colspan="4" class="muted">Server unreachable.</td></tr>'; }
 }
 function initAi() {
-  const ask = $("#aiAsk"), q = $("#aiQuestion");
-  if (ask) ask.addEventListener("click", () => { try { aiAnswer(q.value); } catch (e) { $("#aiAnswer").textContent = "Error: " + e.message; } });
-  const trend = $("#aiTrend"); if (trend) trend.addEventListener("click", () => { q.value = "dashboard in trend"; aiAnswer(q.value); });
-  const cf = $("#aiCashflow"); if (cf) cf.addEventListener("click", () => { q.value = "cashflow this month"; aiAnswer(q.value); });
-  if (q) q.addEventListener("keydown", (e) => { if (e.key === "Enter") aiAnswer(q.value); });
+  const q = $("#aiQuestion"), form = $("#aiForm");
+  if (form) form.addEventListener("submit", (e) => { e.preventDefault(); aiAnswer(q.value); });
+  document.querySelectorAll(".ai-chip").forEach((chip) =>
+    chip.addEventListener("click", () => { q.value = chip.textContent.trim(); aiAnswer(chip.dataset.q); }));
+  const cancel = $("#aiCancel");
+  if (cancel) cancel.addEventListener("click", () => { if (aiAbort) aiAbort.abort(); });
+  const retry = $("#aiRetry");
+  if (retry) retry.addEventListener("click", () => { if (aiLastQ) aiAnswer(aiLastQ); });
+  const copyAns = $("#aiCopyAnswer");
+  if (copyAns) copyAns.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#aiAnswer").innerText);
+      $("#aiAnswerMsg").textContent = "Copied ✓"; }
+    catch { $("#aiAnswerMsg").textContent = "Copy failed — select text manually."; } });
+  const tabs = [["#aiTabAsk", "#aiPanelAsk"], ["#aiTabMcp", "#aiPanelMcp"]];
+  tabs.forEach(([tabSel, panelSel]) => { const tab = $(tabSel); if (!tab) return;
+    tab.addEventListener("click", () => {
+      tabs.forEach(([t, p]) => { const on = t === tabSel;
+        $(t).classList.toggle("active", on); $(t).setAttribute("aria-selected", String(on));
+        $(p).hidden = !on; });
+      if (tabSel === "#aiTabMcp") { checkAiStatus(); aiLoadContext(); aiLoadToken(); aiLoadActivity(); }
+    }); });
   const copy = $("#aiCopy"), check = $("#aiCheck");
   if (check) check.addEventListener("click", checkAiStatus);
   if (copy) copy.addEventListener("click", async () => {
     const url = $("#aiUrl").textContent.trim();
     try { await navigator.clipboard.writeText(url); $("#aiCopyMsg").textContent = "Copied ✓"; }
-    catch { $("#aiCopyMsg").textContent = url; }
-  });
+    catch { $("#aiCopyMsg").textContent = url; } });
+  const gen = $("#aiTokenGen"), rot = $("#aiTokenRotate"), rev = $("#aiTokenRevoke");
+  if (gen) gen.addEventListener("click", () => aiTokenAction("generate"));
+  if (rot) rot.addEventListener("click", () => aiTokenAction("rotate"));
+  if (rev) rev.addEventListener("click", () => aiTokenAction("revoke"));
+  const tokCopy = $("#aiTokenCopy");
+  if (tokCopy) tokCopy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#aiTokenRaw").textContent.trim());
+      $("#aiTokenMsg").textContent = "Token copied ✓"; } catch (_) {} });
+  let setupKind = "claude";
+  const snip = $("#aiSnippet"); if (snip) snip.textContent = aiSnippetText(setupKind);
+  document.querySelectorAll("[data-setup]").forEach((b) =>
+    b.addEventListener("click", () => { setupKind = b.dataset.setup;
+      document.querySelectorAll("[data-setup]").forEach((x) =>
+        x.classList.toggle("active", x === b));
+      if (snip) snip.textContent = aiSnippetText(setupKind); }));
+  const snipCopy = $("#aiSnippetCopy");
+  if (snipCopy) snipCopy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(aiSnippetText(setupKind));
+      $("#aiSnippetMsg").textContent = "Snippet copied ✓"; } catch (_) {} });
+  aiLoadContext();
 }
 function viewFromHash() {
   return showView(window.location.hash.replace(/^#/, ""));

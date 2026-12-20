@@ -1169,3 +1169,26 @@ button.secondary,.secondary{background:#0d1b28;border:1px solid #21405a;border-r
 .rail-tooltip{position:absolute;right:calc(100% + 12px);top:50%;transform:translate(4px,-50%);white-space:nowrap;padding:7px 11px;border-radius:8px;background:#0d1b28;border:1px solid #21405a;color:#e6f4ff;font-size:13px;font-weight:600;line-height:1;opacity:0;pointer-events:none;transition:opacity .16s ease,transform .16s ease;box-shadow:0 8px 24px rgba(0,0,0,.45)}
 .rail-action:hover .rail-tooltip,.rail-action:focus-visible .rail-tooltip{opacity:1;transform:translate(0,-50%)}
 @media(max-width:1200px){#rightRail{display:none}}
+
+/* AI Assistant tabs / MCP connector (v10.9) */
+.ai-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.ai-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
+.ai-tab{padding:10px 18px;border:1px solid #21405a;border-radius:10px;background:#0d1b28;color:#e6f4ff;cursor:pointer;font-weight:600}
+.ai-tab.active{border-color:#34d399;color:#34d399;background:linear-gradient(90deg,rgba(16,185,129,.18),rgba(37,99,235,.14))}
+.ai-askrow{display:flex;gap:10px;flex-wrap:wrap}
+.ai-askrow input{flex:1 1 320px;padding:12px 14px}
+.ai-chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ai-answer-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.ai-loading{display:flex;gap:10px;align-items:center}
+.ai-spinner{width:18px;height:18px;border-radius:50%;border:3px solid #21405a;border-top-color:#34d399;animation:ai-spin .8s linear infinite;display:inline-block}
+@keyframes ai-spin{to{transform:rotate(360deg)}}
+.ai-endpoint{display:flex;gap:10px;flex-wrap:wrap;align-items:center;word-break:break-all}
+.ai-hr{border:0;border-top:1px solid #1c3042;margin:20px 0}
+.ai-tools{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.ai-tools li{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 10px;border:1px solid #1c3042;border-radius:10px;background:#08111a}
+.ai-tools code{color:#7dd3fc}
+.ai-tools span:nth-child(2){flex:1;color:#94a3b8}
+.ai-live{color:#34d399;border:1px solid #1f4d3a}
+.ai-snippet{white-space:pre-wrap;word-break:break-word;background:#08111a;border:1px solid #1c3042;border-radius:10px;padding:14px;overflow:auto}
+.ai-setup-tabs{align-items:center;margin-top:12px}
+#ai details summary{cursor:pointer;padding:6px 0}

@@ -301,7 +301,22 @@ function createHttpServer(opts = {}) {
           return send(res, 401, { error: "invalid_token" },
             { "WWW-Authenticate": `Bearer resource_metadata="${cfg.issuer}/.well-known/oauth-protected-resource/mcp", scope="mcp:read"` });
         let claims;
-        try { claims = verifyAccess(authz.replace(/^Bearer\s+/i, "")); }
+        const bearer = authz.replace(/^Bearer\s+/i, "");
+        try {
+          if (bearer.startsWith("nxr_mcp_")) {
+            /* Personal read-only token: verified by Nexora API (hash at
+               rest there); never forwarded downstream — OBO still minted. */
+            if (!cfg.serviceSecret) throw err(500, "MCP_SERVICE_SECRET not configured");
+            const vr = await fetch(`${cfg.apiUrl}/internal/mcp/token/verify`, {
+              method: "POST", headers: { "Content-Type": "application/json",
+                "x-mcp-service-secret": cfg.serviceSecret },
+              body: JSON.stringify({ token: bearer }),
+              signal: AbortSignal.timeout(10000) });
+            const vb = await vr.json().catch(() => ({}));
+            if (!vr.ok) throw err(401, vb.error || "invalid_token");
+            claims = { sub: vb.userId, scope: "mcp:read" };
+          } else claims = verifyAccess(bearer);
+        }
         catch (e) { return send(res, e.status || 401, { error: e.message },
           { "WWW-Authenticate": `Bearer resource_metadata="${cfg.issuer}/.well-known/oauth-protected-resource/mcp", scope="mcp:read"` }); }
         try { rateCheck(`${claims.sub}|${req.socket.remoteAddress}`); }
