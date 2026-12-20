@@ -105,10 +105,10 @@ const P2P_COLLECTIONS = ["vendors", "items", "purchaseRequisitions", "purchaseOr
 const PURCHASE_TABS = [
   ["p2pDashboard", "P2P Dashboard"], ["p2pReports", "P2P Reports (17)"],
   ["p2pWorklists", "P2P Worklists"],
-  ["serverBranches", "Server Branches"], ["serverVendors", "Server Vendors"], ["serverItems", "Server Items"],
-  ["serverPr", "Server PR"], ["serverPo", "Server PO"],
-  ["serverGrn", "Server GRN"], ["serverSes", "Server SES / RA"], ["serverBills", "Server Bills"],
-  ["serverNotes", "Server Notes (DN/CN)"], ["serverPayments", "Server Payments"],
+  ["serverBranches", "Branches"], ["serverVendors", "Vendors"], ["serverItems", "Items"],
+  ["serverPr", "PR"], ["serverPo", "PO"],
+  ["serverGrn", "GRN"], ["serverSes", "SES / RA"], ["serverBills", "Bills"],
+  ["serverNotes", "Notes (DN/CN)"], ["serverPayments", "Payments"],
   ["legacyMigration", "Legacy Migration"], ["p2pConfig", "P2P Config"]
 ];
 
@@ -4725,7 +4725,7 @@ async function renderServerP2P(tab, bodyNode) {
         "No server PRs yet. Create below (Maker), Submit, Approver approves."));
       const form = el("div", "form-row");
       spField(form, "branchId", "Branch / Plant", "text", "", branchOptions);
-      spField(form, "itemId", "Item", "text", "", itemOpts.length ? itemOpts : [["", "Create Server Item first"]]);
+      spField(form, "itemId", "Item", "text", "", itemOpts.length ? itemOpts : [["", "Create Item first"]]);
       spField(form, "qty", "Qty *", "number", ""); spField(form, "uom", "UoM", "text", "NOS");
       spField(form, "requiredBy", "Required By *", "date", "");
       spField(form, "projectId", "Project ID (optional)"); spField(form, "costCentre", "Cost Centre (optional)");
@@ -4759,9 +4759,9 @@ async function renderServerP2P(tab, bodyNode) {
         "No server POs yet. Create below from an open PR item (Maker), Submit, Approver approves."));
       const form = el("div", "form-row");
       spField(form, "branchId", "Ship-to Branch / Plant", "text", "", branchOptions);
-      spField(form, "vendorId", "Vendor (approved)", "text", "", vendorOpts.length ? vendorOpts : [["", "Approve a Server Vendor first"]]);
+      spField(form, "vendorId", "Vendor (approved)", "text", "", vendorOpts.length ? vendorOpts : [["", "Approve a Vendor first"]]);
       spField(form, "prItemId", "Open PR Item", "text", "", openOpts);
-      spField(form, "itemId", "Item", "text", "", itemOpts.length ? itemOpts : [["", "Create Server Item first"]]);
+      spField(form, "itemId", "Item", "text", "", itemOpts.length ? itemOpts : [["", "Create Item first"]]);
       spField(form, "qty", "Qty *", "number", ""); spField(form, "uom", "UoM", "text", "NOS");
       spField(form, "price", "Net Price ₹ *", "number", "");
       spField(form, "gstRate", "GST % (blank = item rate)", "number", "");
@@ -4822,7 +4822,7 @@ async function renderServerP2P(tab, bodyNode) {
           i.qtyOnHand + " " + i.uom, money(i.valuePaise), money(i.mapPaisePerUnit)]),
         "No stock yet — post a GRN."));
       const form = el("div", "form-row");
-      spField(form, "poItemId", "Open PO Item *", "text", "", openOpts.length ? openOpts : [["", "Approve a Server PO first"]]);
+      spField(form, "poItemId", "Open PO Item *", "text", "", openOpts.length ? openOpts : [["", "Approve a PO first"]]);
       spField(form, "challanNo", "Challan No *"); spField(form, "vehicleNo", "Vehicle No");
       spField(form, "receivedQty", "Received Qty *", "number", "");
       spField(form, "acceptedQty", "Accepted Qty *", "number", "");
@@ -4856,7 +4856,7 @@ async function renderServerP2P(tab, bodyNode) {
             d.status === "POSTED" ? smallBtn("Reverse", act(`/api/p2p/ses/${d.id}/reverse`, { reason: "Reversed from UI" })) : null].filter(Boolean))]),
         "No server SES/RA yet. Create below, Submit → Certify (Checker) → Accept (Approver) → Post."));
       const form = el("div", "form-row");
-      spField(form, "poItemId", "Open PO/WO Item *", "text", "", openOpts.length ? openOpts : [["", "Approve a Server PO/WO first"]]);
+      spField(form, "poItemId", "Open PO/WO Item *", "text", "", openOpts.length ? openOpts : [["", "Approve a PO/WO first"]]);
       spField(form, "docType", "Type", "text", "", [["SES-RA", "SES-RA (RA bill)"], ["SES-STD", "SES-STD"]]);
       spField(form, "periodFrom", "Period From *", "date", "");
       spField(form, "periodTo", "Period To *", "date", "");
@@ -4917,7 +4917,7 @@ async function renderServerP2P(tab, bodyNode) {
       "No server bills yet. Pick an open GRN/SES item below, Simulate (3-way match), then create + Post."));
     const form = el("div", "form-row");
     const vendOpts = (vendR.data.rows || []).map((v) => [v.id, v.code + " · " + v.name]);
-    spField(form, "billVendorId", "Vendor *", "text", "", vendOpts.length ? vendOpts : [["", "Create Server Vendor first"]]);
+    spField(form, "billVendorId", "Vendor *", "text", "", vendOpts.length ? vendOpts : [["", "Create Vendor first"]]);
     const openOpts = open.map((o, i) => [String(i),
       o.source + " " + (o.grnNumber || o.sesNumber || "") + " · " + o.shortText +
       " · open " + o.openQty + " " + o.uom]);
@@ -5000,11 +5000,11 @@ async function renderServerP2P(tab, bodyNode) {
        ["DN-RET", "DN-RET (return after bill)"], ["CN-PRICE", "CN-PRICE (vendor credit)"],
        ["SUB-DR", "SUB-DR (rate hike, payable up)"], ["SUB-CR", "SUB-CR (payable down)"]]);
     const vendOpts = (vendR.data.rows || []).map((v) => [v.id, v.code + " · " + v.name]);
-    spField(form, "noteVendorId", "Vendor *", "text", "", vendOpts.length ? vendOpts : [["", "Create Server Vendor first"]]);
+    spField(form, "noteVendorId", "Vendor *", "text", "", vendOpts.length ? vendOpts : [["", "Create Vendor first"]]);
     spField(form, "noteBillItemIdx", "Bill Item *", "text", "",
       billItems.length ? billItems.map((x, i) => [String(i),
         (x.bill.number || x.bill.tmpNumber) + " · " + x.item.shortText + " · qty " + x.item.qty])
-        : [["", "Post a Server Bill first"]]);
+        : [["", "Post a Bill first"]]);
     spField(form, "noteQty", "Qty", "number", "1");
     spField(form, "noteRate", "Rate ₹/unit *", "number", "");
     spField(form, "noteGst", "GST %", "number", "18");
@@ -5059,7 +5059,7 @@ async function renderServerP2P(tab, bodyNode) {
       [["PAY-BILL", "PAY-BILL (against bill)"], ["PAY-ADV", "PAY-ADV (advance)"],
        ["PAY-ONACC", "PAY-ONACC (on account)"], ["PAY-ADV-ADJ", "PAY-ADV-ADJ (0-cash clearing)"]]);
     const vendOpts = (vendR.data.rows || []).map((v) => [v.id, v.code + " · " + v.name]);
-    spField(form, "payVendorId", "Vendor *", "text", "", vendOpts.length ? vendOpts : [["", "Create Server Vendor first"]]);
+    spField(form, "payVendorId", "Vendor *", "text", "", vendOpts.length ? vendOpts : [["", "Create Vendor first"]]);
     spField(form, "payAmount", "Amount ₹ *", "number", "");
     spField(form, "payMode", "Mode", "text", "",
       [["NEFT", "NEFT"], ["RTGS", "RTGS"], ["IMPS", "IMPS"], ["UPI", "UPI"], ["CHEQUE", "CHEQUE"], ["CASH", "CASH"], ["CLEARING", "CLEARING (0-cash)"]]);
