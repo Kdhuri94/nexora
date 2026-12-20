@@ -1,34 +1,4489 @@
 openapi: 3.0.3
 info:
   title: Nexora P2P API
-  version: 10.3.0
-  description: Server-side linked Procure-to-Pay (P1-P8). Session cookie + CSRF on writes. Money integer paise. Company IDOR returns 404.
+  version: 10.6.0-wave2-contract
+  description: 'Server-side linked Procure-to-Pay. Session cookie auth; CSRF token on writes; money is integer paise;
+    company IDOR returns 404; write rate limit 120/min/session (429); schema-not-migrated returns 503. Existing
+    routes parsed from server/src/http.js at generation time (2026-12-20). Operations tagged ''P2P Wave2 contract''
+    (x-wave2-contract: true) cover attachments, delegations, document PDF, bank reveal and i18n; they were present
+    in http.js at generation time, live deployment NOT VERIFIED by this docs task. Field-level contract: docs/FIELD_SPEC.csv.
+    T109-T115 remain Phase-2 hooks only; no UI/routes for them here.'
 servers:
-  - url: https://nexora-api-9k5a.onrender.com
+- url: https://nexora-api-9k5a.onrender.com
+  description: Render (free tier; dummy/test data only)
+tags:
+- name: P2P
+- name: P2P Wave2 contract
+security:
+- cookieAuth: []
 paths:
-  /api/p2p/branches: {get: {summary: List branches/plants, responses: {'200': {description: OK}, '401': {description: Unauth}}}, post: {summary: Create branch, responses: {'201': {description: Created}}}}
-  /api/p2p/vendors: {get: {summary: List vendors, responses: {'200': {description: OK}}}, post: {summary: Create vendor (PendingApproval), responses: {'201': {description: Created}}}}
-  /api/p2p/vendors/{id}/approve: {post: {summary: Approve vendor (SoD), parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: {'200': {description: OK}, '403': {description: SoD}}}}
-  /api/p2p/items: {get: {summary: List items, responses: {'200': {description: OK}}}, post: {summary: Create item, responses: {'201': {description: Created}}}}
-  /api/p2p/config: {get: {summary: Numbering/tolerances/approval config, responses: {'200': {description: OK}}}}
-  /api/p2p/pr: {get: {summary: List PRs, responses: {'200': {description: OK}}}, post: {summary: Create PR, responses: {'201': {description: Created}}}}
-  /api/p2p/pr/open-items: {get: {summary: Open PR items picker, responses: {'200': {description: OK}}}}
-  /api/p2p/po: {get: {summary: List POs, responses: {'200': {description: OK}}}, post: {summary: Create PO linked to PR items, responses: {'201': {description: Created}}}}
-  /api/p2p/po/open-items: {get: {summary: Open PO items picker, responses: {'200': {description: OK}}}}
-  /api/p2p/grn: {get: {summary: List GRNs, responses: {'200': {description: OK}}}, post: {summary: Create GRN linked to PO, responses: {'201': {description: Created}}}}
-  /api/p2p/ses: {get: {summary: List SES/RA, responses: {'200': {description: OK}}}, post: {summary: Create SES/RA, responses: {'201': {description: Created}}}}
-  /api/p2p/bills: {get: {summary: List vendor bills, responses: {'200': {description: OK}}}, post: {summary: Create bill (3-way match on post), responses: {'201': {description: Created}}}}
-  /api/p2p/bills/open-items: {get: {summary: Billable GRN/SES items, responses: {'200': {description: OK}}}}
-  /api/p2p/notes: {get: {summary: List DN/CN/SUB notes, responses: {'200': {description: OK}}}, post: {summary: Create note, responses: {'201': {description: Created}}}}
-  /api/p2p/payments: {get: {summary: List payments/advances, responses: {'200': {description: OK}}}, post: {summary: Create payment (3-step approval), responses: {'201': {description: Created}}}}
-  /api/p2p/payments/open-advances: {get: {summary: Open advances, responses: {'200': {description: OK}}}}
-  /api/p2p/reports: {get: {summary: List 17 reports, responses: {'200': {description: OK}}}}
-  /api/p2p/reports/{name}: {get: {summary: Run report (GL tie-out), parameters: [{name: name, in: path, required: true, schema: {type: string}}], responses: {'200': {description: OK}, '404': {description: Unknown report}}}}
-  /api/p2p/dashboard: {get: {summary: P2P funnel/KPIs/alerts, responses: {'200': {description: OK}}}}
-  /api/p2p/worklists: {get: {summary: Role worklists (SoD own excluded), responses: {'200': {description: OK}}}}
-  /api/p2p/documents/{type}/{id}/flow: {get: {summary: Document flow chain, parameters: [{name: type, in: path, required: true, schema: {type: string}}, {name: id, in: path, required: true, schema: {type: string}}], responses: {'200': {description: OK}, '404': {description: Not found/IDOR}}}}
+  /api/p2p/attachments:
+    get:
+      summary: Get/list attachments
+      operationId: GET__api_p2p_attachments
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      x-wave2-contract: true
+      description: List attachment metadata (never file bytes) for companyId, optional docType/docId filters.
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: docType
+        in: query
+        schema:
+          type: string
+      - name: docId
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act attachments
+      operationId: POST__api_p2p_attachments
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      x-wave2-contract: true
+      description: 'Upload attachment (JSON base64) for a P2P document/master. docType PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM;
+        document must exist in caller''s company (IDOR 404). Decoded size <=10 MB (413); magic bytes must be PDF/PNG/JPEG/XLSX
+        and match declared mimeType if sent; XLSX uncompressed >50 MB rejected (zip-bomb guard); filename sanitised
+        to basename; SHA-256 stored; contentBase64 never returned in metadata. Idempotency-Key: same key+same bytes
+        returns original, different bytes = 409.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - companyId
+              - docType
+              - docId
+              - filename
+              - contentBase64
+              properties:
+                companyId:
+                  type: string
+                docType:
+                  type: string
+                  enum:
+                  - PR
+                  - PO
+                  - GRN
+                  - SES
+                  - BILL
+                  - NOTE
+                  - PAYMENT
+                  - VENDOR
+                  - ITEM
+                docId:
+                  type: string
+                filename:
+                  type: string
+                mimeType:
+                  type: string
+                contentBase64:
+                  type: string
+                  format: byte
+                idempotencyKey:
+                  type: string
+  /api/p2p/attachments/{id}:
+    delete:
+      summary: Delete attachments by id
+      operationId: DELETE__api_p2p_attachments__id
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      x-wave2-contract: true
+      description: Soft-delete attachment (isDeleted, version+1, audit row); companyId query required. Attachment
+        on posted/approved document = 409. Never hard-deleted via API.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/CsrfToken'
+    get:
+      summary: Get/list attachments by id
+      operationId: GET__api_p2p_attachments__id
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      x-wave2-contract: true
+      description: Attachment metadata by id; companyId query required. Cross-company = 404.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CompanyId'
+  /api/p2p/attachments/{id}/download:
+    get:
+      summary: Get/list attachments by id download
+      operationId: GET__api_p2p_attachments__id__download
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: File bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      x-wave2-contract: true
+      description: 'Download file bytes; companyId query required. Content-Disposition attachment with sanitised
+        filename; X-Content-Type-Options: nosniff; cross-company = 404; soft-deleted = 404.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CompanyId'
+  /api/p2p/bills:
+    get:
+      summary: Get/list bills
+      operationId: GET__api_p2p_bills
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act bills
+      operationId: POST__api_p2p_bills
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/bills/open-for-payment:
+    get:
+      summary: Get/list bills open for payment
+      operationId: GET__api_p2p_bills_open_for_payment
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/bills/open-items:
+    get:
+      summary: Get/list bills open items
+      operationId: GET__api_p2p_bills_open_items
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/bills/simulate:
+    post:
+      summary: Create/act bills simulate
+      operationId: POST__api_p2p_bills_simulate
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/bills/{id}:
+    get:
+      summary: Get/list bills by id
+      operationId: GET__api_p2p_bills__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /api/p2p/bills/{id}/hold:
+    post:
+      summary: Create/act bills by id hold
+      operationId: POST__api_p2p_bills__id__hold
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/bills/{id}/post:
+    post:
+      summary: Create/act bills by id post
+      operationId: POST__api_p2p_bills__id__post
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/bills/{id}/release:
+    post:
+      summary: Create/act bills by id release
+      operationId: POST__api_p2p_bills__id__release
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/bills/{id}/reverse:
+    post:
+      summary: Create/act bills by id reverse
+      operationId: POST__api_p2p_bills__id__reverse
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/bills/{id}/simulate:
+    post:
+      summary: Create/act bills by id simulate
+      operationId: POST__api_p2p_bills__id__simulate
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/bills/{id}/unhold:
+    post:
+      summary: Create/act bills by id unhold
+      operationId: POST__api_p2p_bills__id__unhold
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/branches:
+    get:
+      summary: Get/list branches
+      operationId: GET__api_p2p_branches
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act branches
+      operationId: POST__api_p2p_branches
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/branches/{id}:
+    get:
+      summary: Get/list branches by id
+      operationId: GET__api_p2p_branches__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update branches by id
+      operationId: PATCH__api_p2p_branches__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/budgets:
+    get:
+      summary: Get/list budgets
+      operationId: GET__api_p2p_budgets
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act budgets
+      operationId: POST__api_p2p_budgets
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/change-requests:
+    get:
+      summary: Get/list change requests
+      operationId: GET__api_p2p_change_requests
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/change-requests/{id}/approve:
+    post:
+      summary: Create/act change requests by id approve
+      operationId: POST__api_p2p_change_requests__id__approve
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/change-requests/{id}/reject:
+    post:
+      summary: Create/act change requests by id reject
+      operationId: POST__api_p2p_change_requests__id__reject
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/config:
+    get:
+      summary: Get/list config
+      operationId: GET__api_p2p_config
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/config/approval-rules:
+    post:
+      summary: Create/act config approval rules
+      operationId: POST__api_p2p_config_approval_rules
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/config/numbering:
+    post:
+      summary: Create/act config numbering
+      operationId: POST__api_p2p_config_numbering
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/config/seed-defaults:
+    post:
+      summary: Create/act config seed defaults
+      operationId: POST__api_p2p_config_seed_defaults
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/config/tds-sections:
+    get:
+      summary: Get/list config tds sections
+      operationId: GET__api_p2p_config_tds_sections
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act config tds sections
+      operationId: POST__api_p2p_config_tds_sections
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/config/tolerances:
+    post:
+      summary: Create/act config tolerances
+      operationId: POST__api_p2p_config_tolerances
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/dashboard:
+    get:
+      summary: Get/list dashboard
+      operationId: GET__api_p2p_dashboard
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/delegations:
+    get:
+      summary: Get/list delegations
+      operationId: GET__api_p2p_delegations
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      x-wave2-contract: true
+      description: List delegations for company; filter delegatorId/delegateId/status/activeOn.
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: delegatorId
+        in: query
+        schema:
+          type: string
+      - name: delegateId
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - REVOKED
+          - EXPIRED
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act delegations
+      operationId: POST__api_p2p_delegations
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      x-wave2-contract: true
+      description: 'Create approval delegation. Only Checker/Approver/Admin can delegate; delegator is the caller
+        and cannot delegate to self; delegate must be active with company access; validFrom defaults today, validTo
+        required, validTo>=validFrom; docTypes/actions default [ALL]. Delegation never bypasses SoD: delegator and
+        delegate must both differ from creator/submitter/checker/poster/certifier.'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DelegationCreate'
+  /api/p2p/delegations/{id}/revoke:
+    post:
+      summary: Create/act delegations by id revoke
+      operationId: POST__api_p2p_delegations__id__revoke
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      x-wave2-contract: true
+      description: Revoke delegation (delegator or Admin only); status REVOKED + revokedBy/revokedAt, version+1,
+        audit row.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/documents/{type}/{id}/flow:
+    get:
+      summary: Get/list documents by type by id flow
+      operationId: GET__api_p2p_documents__type___id__flow
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - PR
+          - PO
+          - GRN
+          - SES
+          - BILL
+          - NOTE
+          - PAYMENT
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /api/p2p/documents/{type}/{id}/pdf:
+    get:
+      summary: Get/list documents by type by id pdf
+      operationId: GET__api_p2p_documents__type___id__pdf
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: PDF document
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      x-wave2-contract: true
+      description: Server-generated print PDF for PO|GRN|BILL|PAYMENT from server data only (company, vendor, lines,
+        GST/TDS/retention totals in rupees from paise, status/number, audit disclaimer); companyId query required.
+        Cross-company = 404. No client-supplied totals.
+      parameters:
+      - name: type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - PO
+          - GRN
+          - BILL
+          - PAYMENT
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CompanyId'
+  /api/p2p/grn:
+    get:
+      summary: Get/list grn
+      operationId: GET__api_p2p_grn
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act grn
+      operationId: POST__api_p2p_grn
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/grn/{id}:
+    get:
+      summary: Get/list grn by id
+      operationId: GET__api_p2p_grn__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /api/p2p/grn/{id}/post:
+    post:
+      summary: Create/act grn by id post
+      operationId: POST__api_p2p_grn__id__post
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/grn/{id}/reverse:
+    post:
+      summary: Create/act grn by id reverse
+      operationId: POST__api_p2p_grn__id__reverse
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/i18n/{lang}:
+    get:
+      summary: Get/list i18n {lang}
+      operationId: GET__api_p2p_i18n__lang
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: Flat key -> string map
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      x-wave2-contract: true
+      description: P2P UI strings for lang en|mr|hi from i18n/p2p/{lang}.json; response {lang, messages} with 100%
+        key parity across bundles.
+      parameters:
+      - name: lang
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - en
+          - mr
+          - hi
+  /api/p2p/inventory:
+    get:
+      summary: Get/list inventory
+      operationId: GET__api_p2p_inventory
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/inventory/issue:
+    post:
+      summary: Create/act inventory issue
+      operationId: POST__api_p2p_inventory_issue
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/items:
+    get:
+      summary: Get/list items
+      operationId: GET__api_p2p_items
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act items
+      operationId: POST__api_p2p_items
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/items/{id}:
+    get:
+      summary: Get/list items by id
+      operationId: GET__api_p2p_items__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update items by id
+      operationId: PATCH__api_p2p_items__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
   /api/p2p/migration/import-legacy:
     post:
-      summary: Legacy localStorage migration (Admin only, dryRun=true preview, Idempotency-Key)
-      parameters: [{name: dryRun, in: query, schema: {type: boolean}}]
-      responses: {'200': {description: Dry-run or idempotent}, '201': {description: Imported}, '403': {description: Admin only}, '409': {description: Idempotency payload mismatch}}
+      summary: Create/act migration import legacy
+      operationId: POST__api_p2p_migration_import_legacy
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/notes:
+    get:
+      summary: Get/list notes
+      operationId: GET__api_p2p_notes
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act notes
+      operationId: POST__api_p2p_notes
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/notes/{id}:
+    get:
+      summary: Get/list notes by id
+      operationId: GET__api_p2p_notes__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /api/p2p/notes/{id}/approve:
+    post:
+      summary: Create/act notes by id approve
+      operationId: POST__api_p2p_notes__id__approve
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/notes/{id}/post:
+    post:
+      summary: Create/act notes by id post
+      operationId: POST__api_p2p_notes__id__post
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/notes/{id}/reverse:
+    post:
+      summary: Create/act notes by id reverse
+      operationId: POST__api_p2p_notes__id__reverse
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/notes/{id}/submit:
+    post:
+      summary: Create/act notes by id submit
+      operationId: POST__api_p2p_notes__id__submit
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/payments:
+    get:
+      summary: Get/list payments
+      operationId: GET__api_p2p_payments
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act payments
+      operationId: POST__api_p2p_payments
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/payments/open-advances:
+    get:
+      summary: Get/list payments open advances
+      operationId: GET__api_p2p_payments_open_advances
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/payments/{id}:
+    get:
+      summary: Get/list payments by id
+      operationId: GET__api_p2p_payments__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /api/p2p/payments/{id}/approve:
+    post:
+      summary: Create/act payments by id approve
+      operationId: POST__api_p2p_payments__id__approve
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/payments/{id}/check:
+    post:
+      summary: Create/act payments by id check
+      operationId: POST__api_p2p_payments__id__check
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/payments/{id}/clear:
+    post:
+      summary: Create/act payments by id clear
+      operationId: POST__api_p2p_payments__id__clear
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/payments/{id}/post:
+    post:
+      summary: Create/act payments by id post
+      operationId: POST__api_p2p_payments__id__post
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/payments/{id}/reverse:
+    post:
+      summary: Create/act payments by id reverse
+      operationId: POST__api_p2p_payments__id__reverse
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/payments/{id}/submit:
+    post:
+      summary: Create/act payments by id submit
+      operationId: POST__api_p2p_payments__id__submit
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po:
+    get:
+      summary: Get/list po
+      operationId: GET__api_p2p_po
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act po
+      operationId: POST__api_p2p_po
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/open-items:
+    get:
+      summary: Get/list po open items
+      operationId: GET__api_p2p_po_open_items
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/po/{id}:
+    get:
+      summary: Get/list po by id
+      operationId: GET__api_p2p_po__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update po by id
+      operationId: PATCH__api_p2p_po__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/{id}/acknowledge:
+    post:
+      summary: Create/act po by id acknowledge
+      operationId: POST__api_p2p_po__id__acknowledge
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/{id}/approve:
+    post:
+      summary: Create/act po by id approve
+      operationId: POST__api_p2p_po__id__approve
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/{id}/cancel:
+    post:
+      summary: Create/act po by id cancel
+      operationId: POST__api_p2p_po__id__cancel
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/{id}/fim-reconciliation:
+    get:
+      summary: Get/list po by id fim reconciliation
+      operationId: GET__api_p2p_po__id__fim_reconciliation
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /api/p2p/po/{id}/reject:
+    post:
+      summary: Create/act po by id reject
+      operationId: POST__api_p2p_po__id__reject
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/{id}/return:
+    post:
+      summary: Create/act po by id return
+      operationId: POST__api_p2p_po__id__return
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/{id}/send:
+    post:
+      summary: Create/act po by id send
+      operationId: POST__api_p2p_po__id__send
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/{id}/short-close:
+    post:
+      summary: Create/act po by id short close
+      operationId: POST__api_p2p_po__id__short_close
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/{id}/submit:
+    post:
+      summary: Create/act po by id submit
+      operationId: POST__api_p2p_po__id__submit
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/po/{id}/versions:
+    get:
+      summary: Get/list po by id versions
+      operationId: GET__api_p2p_po__id__versions
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /api/p2p/pr:
+    get:
+      summary: Get/list pr
+      operationId: GET__api_p2p_pr
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act pr
+      operationId: POST__api_p2p_pr
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/pr/open-items:
+    get:
+      summary: Get/list pr open items
+      operationId: GET__api_p2p_pr_open_items
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/pr/{id}:
+    get:
+      summary: Get/list pr by id
+      operationId: GET__api_p2p_pr__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /api/p2p/pr/{id}/approve:
+    post:
+      summary: Create/act pr by id approve
+      operationId: POST__api_p2p_pr__id__approve
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/pr/{id}/cancel:
+    post:
+      summary: Create/act pr by id cancel
+      operationId: POST__api_p2p_pr__id__cancel
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/pr/{id}/reject:
+    post:
+      summary: Create/act pr by id reject
+      operationId: POST__api_p2p_pr__id__reject
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/pr/{id}/return:
+    post:
+      summary: Create/act pr by id return
+      operationId: POST__api_p2p_pr__id__return
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/pr/{id}/submit:
+    post:
+      summary: Create/act pr by id submit
+      operationId: POST__api_p2p_pr__id__submit
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/reports:
+    get:
+      summary: Get/list reports
+      operationId: GET__api_p2p_reports
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/reports/{name}:
+    get:
+      summary: Get/list reports by name
+      operationId: GET__api_p2p_reports__name
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/retention:
+    get:
+      summary: Get/list retention
+      operationId: GET__api_p2p_retention
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/p2p/retention/{id}/release:
+    post:
+      summary: Create/act retention by id release
+      operationId: POST__api_p2p_retention__id__release
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/returns:
+    post:
+      summary: Create/act returns
+      operationId: POST__api_p2p_returns
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/returns/{id}/post:
+    post:
+      summary: Create/act returns by id post
+      operationId: POST__api_p2p_returns__id__post
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/ses:
+    get:
+      summary: Get/list ses
+      operationId: GET__api_p2p_ses
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act ses
+      operationId: POST__api_p2p_ses
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/ses/{id}:
+    get:
+      summary: Get/list ses by id
+      operationId: GET__api_p2p_ses__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /api/p2p/ses/{id}/accept:
+    post:
+      summary: Create/act ses by id accept
+      operationId: POST__api_p2p_ses__id__accept
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/ses/{id}/certify:
+    post:
+      summary: Create/act ses by id certify
+      operationId: POST__api_p2p_ses__id__certify
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/ses/{id}/post:
+    post:
+      summary: Create/act ses by id post
+      operationId: POST__api_p2p_ses__id__post
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/ses/{id}/reverse:
+    post:
+      summary: Create/act ses by id reverse
+      operationId: POST__api_p2p_ses__id__reverse
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/ses/{id}/submit:
+    post:
+      summary: Create/act ses by id submit
+      operationId: POST__api_p2p_ses__id__submit
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/vendors:
+    get:
+      summary: Get/list vendors
+      operationId: GET__api_p2p_vendors
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      summary: Create/act vendors
+      operationId: POST__api_p2p_vendors
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/vendors/{id}:
+    get:
+      summary: Get/list vendors by id
+      operationId: GET__api_p2p_vendors__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update vendors by id
+      operationId: PATCH__api_p2p_vendors__id
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/vendors/{id}/approve:
+    post:
+      summary: Create/act vendors by id approve
+      operationId: POST__api_p2p_vendors__id__approve
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Fields per docs/FIELD_SPEC.csv; companyId required on create; expectedVersion/If-Match
+                for optimistic locking; reason where transition requires it.
+  /api/p2p/vendors/{id}/bank-reveal:
+    post:
+      summary: Create/act vendors by id bank reveal
+      operationId: POST__api_p2p_vendors__id__bank_reveal
+      tags:
+      - P2P Wave2 contract
+      responses:
+        '200':
+          description: OK
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      x-wave2-contract: true
+      description: Reveal full vendor bank account. Approver/Admin only, reason required, every reveal audit-logged
+        (who/when/vendor/reason, never the account number in logs); response is no-store; normal vendor APIs keep
+        returning masked ****last4 only.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - reason
+              properties:
+                reason:
+                  type: string
+  /api/p2p/worklists:
+    get:
+      summary: Get/list worklists
+      operationId: GET__api_p2p_worklists
+      tags:
+      - P2P
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/SchemaNotMigrated'
+      parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+  parameters:
+    CompanyId:
+      name: companyId
+      in: query
+      required: true
+      schema:
+        type: string
+      description: Company scope; caller must have access (else 404)
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    CsrfToken:
+      name: x-csrf-token
+      in: header
+      required: true
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      schema:
+        type: string
+      description: Same key + same payload returns original; same key + different payload = 409
+    IfMatch:
+      name: If-Match
+      in: header
+      schema:
+        type: string
+      description: Optimistic locking version; stale = 409 P2P_CONFLICT_VERSION
+  responses:
+    BadRequest:
+      description: Error
+      content: &id001
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthenticated:
+      description: Error
+      content: *id001
+    Forbidden:
+      description: Error
+      content: *id001
+    NotFound:
+      description: Error
+      content: *id001
+    Conflict:
+      description: Error
+      content: *id001
+    Unprocessable:
+      description: Error
+      content: *id001
+    RateLimited:
+      description: Error
+      content: *id001
+    SchemaNotMigrated:
+      description: Error
+      content: *id001
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+        errors:
+          type: array
+          items:
+            type: string
+    Attachment:
+      type: object
+      properties:
+        id:
+          type: string
+        companyId:
+          type: string
+        docType:
+          type: string
+        docId:
+          type: string
+        filename:
+          type: string
+        mimeType:
+          type: string
+        sizeBytes:
+          type: integer
+        sha256:
+          type: string
+        storageKey:
+          type: string
+        uploadedBy:
+          type: string
+        downloadUrl:
+          type: string
+        isDeleted:
+          type: boolean
+        version:
+          type: integer
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+    DelegationCreate:
+      type: object
+      required:
+      - companyId
+      - delegateId
+      - validTo
+      properties:
+        companyId:
+          type: string
+        delegatorId:
+          type: string
+        delegateId:
+          type: string
+        docTypes:
+          type: array
+          items:
+            type: string
+            enum:
+            - PR
+            - PO
+            - SES
+            - BILL
+            - NOTE
+            - PAYMENT
+            - VENDOR
+            - ITEM
+        actions:
+          type: array
+          items:
+            type: string
+        validFrom:
+          type: string
+          format: date
+        validTo:
+          type: string
+          format: date
+        reason:
+          type: string
+          nullable: true
+        idempotencyKey:
+          type: string
+    Delegation:
+      allOf:
+      - $ref: '#/components/schemas/DelegationCreate'
+      - type: object
+        properties:
+          id:
+            type: string
+          status:
+            type: string
+            enum:
+            - ACTIVE
+            - REVOKED
+            - EXPIRED
+          revokedBy:
+            type: string
+            nullable: true
+          revokedAt:
+            type: string
+            nullable: true
+          isDeleted:
+            type: boolean
+          version:
+            type: integer
+          createdAt:
+            type: string
+          updatedAt:
+            type: string

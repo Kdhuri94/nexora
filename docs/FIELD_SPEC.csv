@@ -1,0 +1,859 @@
+entity,field,type,required,source,validation
+p2pBranches,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBranches,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBranches,code,string,yes,user-input,"required, non-empty"
+p2pBranches,name,string,yes,user-input,"required, non-empty"
+p2pBranches,address,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,city,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,state,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,stateCode,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,pin,string,no,user-input,6-digit PIN for Indian address; nullable for foreign vendor
+p2pBranches,country,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,gstin,string,no,user-input,GSTIN format + checksum + state/PAN match when registered; empty for unregistered/foreign
+p2pBranches,gstRegistered,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,defaultStorageLocation,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,isDefault,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,active,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pBranches,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pBranches,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBranches,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pBranches,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pBranches,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pVendors,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pVendors,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pVendors,code,string,yes,user-input,"required, non-empty"
+p2pVendors,name,string,yes,user-input,"required, non-empty"
+p2pVendors,searchTerm,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,vendorGroup,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pVendors,postingBlock,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,purchasingBlock,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,address,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,city,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,state,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,stateCode,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,pin,string,no,user-input,6-digit PIN for Indian address; nullable for foreign vendor
+p2pVendors,country,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,phone,string,no,user-input,valid phone/mobile when present
+p2pVendors,email,string,no,user-input,valid email when present
+p2pVendors,contactPerson,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,pan,string,no,user-input,PAN format AAAAA9999A when present
+p2pVendors,gstin,string,no,user-input,GSTIN format + checksum + state/PAN match when registered; empty for unregistered/foreign
+p2pVendors,gstRegistrationType,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,msme,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,udyamNumber,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,msmeType,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,tdsApplicable,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,tdsSection,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,tdsNature,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,lowerDeductionCertNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,lowerDeductionRatePercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pVendors,lowerDeductionValidFrom,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,lowerDeductionValidTo,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,lowerDeductionLimitPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pVendors,panMissing,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,paymentTermsDays,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,paymentMethod,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,currency,string,no,user-input,ISO 4217 code (default INR)
+p2pVendors,creditLimitPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pVendors,bankName,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,beneficiaryName,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,bankAccountEncrypted,string,no,system-generated,AES-256-GCM ciphertext only; never returned by API
+p2pVendors,bankAccountHmac,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,bankAccountMasked,string,no,system-generated,masked ****last4 only in API/UI
+p2pVendors,bankAccountLast4,string,no,system-generated,masked ****last4 only in API/UI
+p2pVendors,ifsc,string,no,user-input,IFSC format when Indian bank account present
+p2pVendors,reconciliationLedgerId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pVendors,advanceLedgerId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pVendors,incoterms,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,grBasedIv,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,purchasingGroup,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,approvedVendor,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,evaluationScore,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pVendors,plant,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,approvalStatus,string,no,system-generated,enum per document state machine; transitions only via API
+p2pVendors,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,approvedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,bankChangeHold,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,bankChangeHoldReason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,bankChangeHoldSince,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,isLegacy,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,legacyId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pVendors,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pVendors,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pVendors,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pVendors,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pVendors,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pVendors,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pItems,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pItems,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pItems,code,string,yes,user-input,"required, non-empty"
+p2pItems,name,string,yes,user-input,"required, non-empty"
+p2pItems,description,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,type,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,baseUom,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,purchaseUom,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,conversionNumerator,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,conversionDenominator,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,materialGroup,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,hsnSac,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,gstRatePercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pItems,gstRateEffectiveFrom,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,taxCode,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,itcEligibility,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,itcPercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pItems,valuationMethod,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,valuationClass,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,defaultGlLedgerId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pItems,defaultCostCentre,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,defaultProjectId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pItems,batchManaged,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,serialManaged,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,shelfLifeDays,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,reorderLevel,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pItems,plant,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,storageLocation,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,leadTimeDays,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,preferredVendorId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pItems,lastPoPricePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pItems,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pItems,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,isLegacy,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,legacyId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pItems,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pItems,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pItems,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pItems,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pItems,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pItems,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pNumbering,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pNumbering,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pNumbering,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pNumbering,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pNumbering,typeCode,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNumbering,fy,string,conditional,user-input,required when parent document/entity applies; must exist in same company; financial year YYYY-YY
+p2pNumbering,prefix,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNumbering,suffix,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNumbering,padding,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNumbering,nextNumber,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNumbering,active,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNumbering,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pNumbering,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pNumbering,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pTolerances,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pTolerances,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pTolerances,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pTolerances,toleranceKey,string,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pTolerances,percent,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTolerances,amountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pTolerances,days,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTolerances,vendorGroup,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTolerances,itemCategory,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTolerances,role,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTolerances,effectiveFrom,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTolerances,effectiveTo,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTolerances,active,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTolerances,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pTolerances,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pTolerances,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pApprovalRules,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pApprovalRules,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pApprovalRules,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pApprovalRules,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pApprovalRules,level,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pApprovalRules,minAmountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pApprovalRules,maxAmountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pApprovalRules,approverRole,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pApprovalRules,effectiveFrom,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pApprovalRules,effectiveTo,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pApprovalRules,active,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pApprovalRules,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pApprovalRules,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pApprovalRules,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pMasterChanges,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pMasterChanges,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pMasterChanges,entity,string,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pMasterChanges,entityId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pMasterChanges,changes,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMasterChanges,bankChange,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMasterChanges,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pMasterChanges,requestedBy,string,conditional,system (session user),required when parent document/entity applies; must exist in same company
+p2pMasterChanges,decidedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMasterChanges,reason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMasterChanges,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pMasterChanges,decidedAt,datetime,no,user-input,ISO 8601 UTC timestamp
+p2pMasterChanges,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pBudgets,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBudgets,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBudgets,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pBudgets,projectId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pBudgets,costCentre,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBudgets,fy,string,conditional,user-input,required when parent document/entity applies; must exist in same company; financial year YYYY-YY
+p2pBudgets,amountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBudgets,hardStop,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBudgets,active,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBudgets,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBudgets,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBudgets,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pBudgets,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pBudgets,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPrs,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPrs,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPrs,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPrs,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pPrs,number,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,tmpNumber,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,date,date,no,user-input,valid ISO date; period/validity from <= to
+p2pPrs,department,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,costCentre,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,projectId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPrs,priority,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,headerText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pPrs,totalEstimatedPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPrs,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,submittedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,approvedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,approvalLevel,integer,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,rejectReason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pPrs,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pPrs,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrs,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pPrs,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPrs,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPrItems,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPrItems,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPrItems,prId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPrItems,itemNo,integer,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pPrItems,itemId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPrItems,shortText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrItems,qty,number,no,user-input,>= 0; caps vs open/accepted/certified qty per document rule
+p2pPrItems,uom,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrItems,requiredBy,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrItems,materialGroup,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrItems,storageLocation,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrItems,accountAssignmentCat,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrItems,glLedgerId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPrItems,costCentre,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrItems,projectId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPrItems,assetId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPrItems,estimatedPricePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPrItems,currency,string,no,user-input,ISO 4217 code (default INR)
+p2pPrItems,desiredVendorId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPrItems,itemText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrItems,orderedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pPrItems,openQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pPrItems,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pPrItems,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPrItems,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pPrItems,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPrItems,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPos,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPos,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPos,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPos,vendorId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPos,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pPos,number,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,tmpNumber,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,date,date,no,user-input,valid ISO date; period/validity from <= to
+p2pPos,currency,string,no,user-input,ISO 4217 code (default INR)
+p2pPos,exchangeRate,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,freightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPos,plannedFreightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPos,paymentTermsDays,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,incoterms,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,shipToBranchId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPos,placeOfSupplyStateCode,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,posRuleUsed,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,projectId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPos,costCentre,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,headerText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,headerDiscountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPos,taxablePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPos,cgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPos,sgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPos,igstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPos,totalPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPos,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pPos,versionNo,integer,no,user-input,integer >= 1; optimistic-lock check on write
+p2pPos,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,submittedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,approvedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,approvalLevel,integer,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,rejectReason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,shortCloseReason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pPos,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pPos,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPos,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pPos,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPos,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPoItems,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPoItems,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPoItems,poId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPoItems,itemNo,integer,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pPoItems,prItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPoItems,itemId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPoItems,shortText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,qty,number,no,user-input,>= 0; caps vs open/accepted/certified qty per document rule
+p2pPoItems,uom,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,deliveryDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pPoItems,netPricePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,priceUnit,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,isFoc,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,discountPercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pPoItems,discountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,freightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,plannedFreightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,taxInclusive,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,foreignNetPricePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,headerDiscountSharePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,taxablePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,gstRatePercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pPoItems,cgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,sgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,igstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,totalPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPoItems,hsnSac,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,accountAssignmentCat,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,glLedgerId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPoItems,costCentre,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,projectId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPoItems,assetId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPoItems,storageLocation,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,overDeliveryTolPercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pPoItems,underDeliveryTolPercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pPoItems,grRequired,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,grBasedIv,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,receivedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pPoItems,invoicedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pPoItems,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pPoItems,releasePrQty,boolean,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pPoItems,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoItems,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pPoItems,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPoItems,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPoVersions,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPoVersions,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPoVersions,poId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPoVersions,versionNo,integer,no,user-input,integer >= 1; optimistic-lock check on write
+p2pPoVersions,reason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoVersions,snapshot,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoVersions,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoVersions,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPoVersions,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pPoVersions,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPoVersions,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pGrns,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pGrns,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pGrns,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pGrns,poId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pGrns,vendorId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pGrns,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pGrns,number,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,tmpNumber,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,docDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pGrns,postingDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pGrns,challanNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,challanDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pGrns,vehicleNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,transporter,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,lrNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,ewayBillNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,gateEntryNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,headerText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pGrns,totalValuePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pGrns,voucherId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pGrns,reversalOfId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pGrns,reversedById,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pGrns,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,postedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pGrns,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pGrns,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrns,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pGrns,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pGrns,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pGrnItems,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pGrnItems,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pGrnItems,grnId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pGrnItems,itemNo,integer,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pGrnItems,poItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pGrnItems,originalGrnItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pGrnItems,itemId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pGrnItems,shortText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,uom,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,poQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pGrnItems,receivedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pGrnItems,acceptedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pGrnItems,rejectedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pGrnItems,rejectionReason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,storageLocation,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,batchNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,serialNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,stockType,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,unitCostPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pGrnItems,valuePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pGrnItems,plannedFreightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pGrnItems,invoicedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pGrnItems,overDeliveryOverrideApproved,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,overrideReason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,remarks,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pGrnItems,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pGrnItems,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pGrnItems,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pSes,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pSes,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pSes,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pSes,poId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pSes,vendorId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pSes,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pSes,number,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,tmpNumber,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,raSeq,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,periodFrom,date,no,user-input,valid ISO date; period/validity from <= to
+p2pSes,periodTo,date,no,user-input,valid ISO date; period/validity from <= to
+p2pSes,docDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pSes,postingDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pSes,measurementRef,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,isFinalBill,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pSes,totalValuePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pSes,voucherId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pSes,reversalOfId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pSes,reversedById,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pSes,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,submittedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,certifiedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,acceptedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,postedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,remarks,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pSes,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pSes,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSes,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pSes,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pSes,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pSesItems,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pSesItems,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pSesItems,sesId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pSesItems,itemNo,integer,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pSesItems,poItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pSesItems,itemId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pSesItems,shortText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesItems,uom,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesItems,contractQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesItems,upToPrevQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesItems,thisQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesItems,upToDateQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesItems,balanceQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesItems,ratePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pSesItems,valuePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pSesItems,completionPercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pSesItems,fimIssuedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesItems,fimReturnedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesItems,fimWastageQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesItems,fimRecoveryPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pSesItems,plannedFreightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pSesItems,invoicedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesItems,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesItems,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pSesItems,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pSesItems,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pSesMeasurements,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pSesMeasurements,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pSesMeasurements,sesId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pSesMeasurements,sesItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pSesMeasurements,location,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesMeasurements,nos,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesMeasurements,length,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesMeasurements,breadth,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesMeasurements,height,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesMeasurements,computedQty,number,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pSesMeasurements,unit,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesMeasurements,measuredBy,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesMeasurements,checkedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesMeasurements,date,date,no,user-input,valid ISO date; period/validity from <= to
+p2pSesMeasurements,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pSesMeasurements,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pSesMeasurements,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pSesMeasurements,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pInventory,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pInventory,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pInventory,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pInventory,storageLocation,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventory,itemId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pInventory,itemKey,uuid/string id,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventory,shortText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventory,uom,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventory,qtyOnHand,string,no,derived/computed,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventory,valuePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pInventory,mapPaisePerUnit,integer (paise),no,derived/computed,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventory,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventory,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pInventory,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pInventory,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pInventoryLedger,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pInventoryLedger,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pInventoryLedger,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pInventoryLedger,storageLocation,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventoryLedger,itemId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pInventoryLedger,itemKey,uuid/string id,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventoryLedger,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pInventoryLedger,docId,uuid/string id,yes,user-input,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pInventoryLedger,date,date,no,user-input,valid ISO date; period/validity from <= to
+p2pInventoryLedger,qtyDelta,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventoryLedger,valuePaiseDelta,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventoryLedger,qtyOnHandAfter,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventoryLedger,valuePaiseAfter,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventoryLedger,mapPaisePerUnitAfter,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventoryLedger,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventoryLedger,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pInventoryLedger,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pInventoryLedger,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pInventoryLedger,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pTdsSections,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pTdsSections,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pTdsSections,section,string,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pTdsSections,nature,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTdsSections,ratePercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pTdsSections,thresholdPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pTdsSections,singleThresholdPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pTdsSections,thresholdMode,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTdsSections,noPanRatePercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pTdsSections,effectiveFrom,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTdsSections,effectiveTo,date,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTdsSections,active,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTdsSections,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTdsSections,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pTdsSections,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pTdsSections,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pTdsSections,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pBills,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBills,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBills,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pBills,vendorId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pBills,number,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,tmpNumber,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pBills,isRcm,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,vendorInvoiceNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,vendorInvoiceDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pBills,vendorInvoiceFy,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,postingDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pBills,irn,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,irnDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pBills,currency,string,no,user-input,ISO 4217 code (default INR)
+p2pBills,exchangeRate,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,isFinalBill,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,paymentTermsDays,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,dueDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pBills,msmeDueDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pBills,placeOfSupplyStateCode,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,posRuleUsed,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,enteredGrossPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,basicPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,poValuePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,variancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,priceVariancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,fxVariancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,bsxVariancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,prdVariancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,freightClearingPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,plannedFreightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,cgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,sgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,igstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,gstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,eligibleGstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,blockedGstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,grossPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,retentionPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,retentionPercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pBills,securityDepositPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,advanceRecoveryPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,fimRecoveryPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,otherRecoveriesPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,tdsSection,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,tdsBasePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,tdsPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,rcmGstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,netPayablePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,paidAmountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBills,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pBills,paymentHold,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,blockReasons,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,warnings,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,voucherId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pBills,reversalOfId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pBills,reversedById,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pBills,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,postedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,releasedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,releaseReason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,headerText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,advanceAllocations,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,input,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pBills,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pBills,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBills,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pBills,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pBills,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pBillItems,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBillItems,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBillItems,billId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pBillItems,itemNo,integer,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pBillItems,poItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pBillItems,grnItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pBillItems,sesItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pBillItems,itemId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pBillItems,shortText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,qty,number,no,user-input,>= 0; caps vs open/accepted/certified qty per document rule
+p2pBillItems,uom,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,unitPricePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,priceUnit,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,basicPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,foreignBasicPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,taxInclusive,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,plannedFreightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,freightClearingPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,priceVariancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,fxVariancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,bsxVariancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,isFreight,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,poValuePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,variancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,gstRatePercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pBillItems,cgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,sgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,igstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,gstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,itcEligibility,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,itcPercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pBillItems,eligibleGstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,blockedGstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillItems,hsnSac,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,accountAssignmentCat,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,glLedgerId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pBillItems,costCentre,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,projectId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pBillItems,itemText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillItems,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pBillItems,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pBillItems,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pBillTdsBreakup,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBillTdsBreakup,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pBillTdsBreakup,billId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pBillTdsBreakup,vendorId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pBillTdsBreakup,section,string,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pBillTdsBreakup,rateType,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillTdsBreakup,basePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillTdsBreakup,ratePercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pBillTdsBreakup,taxPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pBillTdsBreakup,certNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillTdsBreakup,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pBillTdsBreakup,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pBillTdsBreakup,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pBillTdsBreakup,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pRetentionLedger,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pRetentionLedger,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pRetentionLedger,billId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pRetentionLedger,vendorId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pRetentionLedger,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pRetentionLedger,amountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pRetentionLedger,balancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pRetentionLedger,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pRetentionLedger,date,date,no,user-input,valid ISO date; period/validity from <= to
+p2pRetentionLedger,paymentId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pRetentionLedger,reason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pRetentionLedger,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pRetentionLedger,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pRetentionLedger,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pRetentionLedger,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pNotes,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pNotes,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pNotes,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pNotes,vendorId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pNotes,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pNotes,number,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,tmpNumber,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,originalBillId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pNotes,vendorNoteNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,vendorNoteDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pNotes,vendorNoteIrn,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,reasonCode,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,reason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,postingDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pNotes,affectsQty,boolean,no,derived/computed,>= 0; caps vs open/accepted/certified qty per document rule
+p2pNotes,basicPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,poValuePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,plannedFreightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,variancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,cgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,sgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,igstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,gstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,eligibleGstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,blockedGstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,tdsAdjustmentPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,totalPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNotes,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pNotes,voucherId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pNotes,reversalOfId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pNotes,reversedById,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pNotes,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,submittedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,approvedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,postedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,input,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pNotes,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pNotes,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNotes,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pNotes,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pNotes,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pNoteItems,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pNoteItems,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pNoteItems,noteId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pNoteItems,itemNo,integer,conditional,user-input,required when parent document/entity applies; must exist in same company
+p2pNoteItems,originalBillItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pNoteItems,originalGrnItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pNoteItems,poItemId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pNoteItems,shortText,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNoteItems,qty,number,no,user-input,>= 0; caps vs open/accepted/certified qty per document rule
+p2pNoteItems,uom,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNoteItems,unitPricePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,priceUnit,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNoteItems,basicPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,poValuePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,plannedFreightPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,variancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,gstRatePercent,number (percent),no,user-input,0-100 unless rule states otherwise
+p2pNoteItems,cgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,sgstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,igstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,gstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,eligibleGstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,blockedGstPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pNoteItems,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pNoteItems,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pNoteItems,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pNoteItems,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPayments,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPayments,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPayments,branchId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPayments,vendorId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPayments,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pPayments,number,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,tmpNumber,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,postingDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pPayments,paymentDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pPayments,mode,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,bankLedgerId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPayments,bankLedgerName,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,utrNo,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,instrumentDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pPayments,currency,string,no,user-input,ISO 4217 code (default INR)
+p2pPayments,exchangeRate,number,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,foreignAmountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPayments,fxGainLossPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPayments,amountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPayments,tdsSection,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,tdsPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPayments,tdsBaseCoveredPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPayments,netCashPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPayments,advanceBalancePaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPayments,poId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPayments,status,string,no,system-generated,enum per document state machine; transitions only via API
+p2pPayments,voucherId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pPayments,reversalOfId,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pPayments,reversedById,uuid/string id,no,system-generated,must reference a row in same company (IDOR = 404)
+p2pPayments,clearedDate,date,no,user-input,valid ISO date; period/validity from <= to
+p2pPayments,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,submittedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,checkedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,approvedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,postedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,narration,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,input,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pPayments,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pPayments,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPayments,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pPayments,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPayments,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPaymentAllocs,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPaymentAllocs,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pPaymentAllocs,paymentId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPaymentAllocs,billId,uuid/string id,conditional,user-input,required when parent document/entity applies; must exist in same company; must reference a row in same company (IDOR = 404)
+p2pPaymentAllocs,advancePaymentId,uuid/string id,no,user-input,must reference a row in same company (IDOR = 404)
+p2pPaymentAllocs,amountPaise,integer (paise),no,derived/computed,"integer paise, no floats; sign per posting rule"
+p2pPaymentAllocs,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pPaymentAllocs,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pPaymentAllocs,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pPaymentAllocs,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pMigrationBatches,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pMigrationBatches,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pMigrationBatches,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pMigrationBatches,payloadHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pMigrationBatches,counts,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,documentCount,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,vendorsImported,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,itemsImported,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,vendorsSkippedExisting,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,itemsSkippedExisting,integer,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,errors,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,warnings,json,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,isLegacy,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,unlinkedLegacyDocuments,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,glPosting,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,tbUnchanged,boolean,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,createdBy,string,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pMigrationBatches,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pMigrationBatches,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pMigrationBatches,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pAttachments,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pAttachments,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pAttachments,docType,string,yes,user-input,"required, non-empty; enum: PR|PO|GRN|SES|BILL|NOTE|PAYMENT|VENDOR|ITEM (attachments); document docType per numbering config otherwise"
+p2pAttachments,docId,uuid/string id,yes,user-input,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pAttachments,filename,string,yes,user-input,"required, non-empty; basename only; no path traversal; sanitised on download"
+p2pAttachments,mimeType,string,yes,system-generated,"required, non-empty; allowlisted MIME verified by magic bytes, not extension alone"
+p2pAttachments,sizeBytes,integer,yes,system-generated,"required, non-empty; integer > 0 and <= configured attachment size limit"
+p2pAttachments,sha256,string,yes,system-generated,"required, non-empty; 64-char lowercase hex SHA-256"
+p2pAttachments,storageKey,string,yes,user-input,"required, non-empty; opaque system-generated storage key; never a client-supplied path"
+p2pAttachments,contentBase64,string,yes,user-input,"required, non-empty; base64 file bytes, <=10 MB decoded, magic bytes PDF/PNG/JPEG/XLSX; never returned in metadata APIs"
+p2pAttachments,uploadedBy,string,yes,system (session user),"required, non-empty"
+p2pAttachments,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pAttachments,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pAttachments,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pAttachments,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pAttachments,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pAttachments,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pDelegations,id,uuid/string id,yes,system-generated,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pDelegations,companyId,uuid/string id,yes,user-input (company scope),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pDelegations,delegatorId,uuid/string id,yes,system (session user),"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pDelegations,delegateId,uuid/string id,yes,user-input,"required, non-empty; must reference a row in same company (IDOR = 404)"
+p2pDelegations,docTypes,json,yes,user-input,"required, non-empty; JSON array of doc types or [ALL]; defaults to [ALL]"
+p2pDelegations,actions,json,yes,user-input,"required, non-empty; JSON array of approval actions or [ALL]; defaults to [ALL]"
+p2pDelegations,validFrom,date,yes,user-input,"required, non-empty; valid ISO date; period/validity from <= to"
+p2pDelegations,validTo,date,yes,user-input,"required, non-empty; valid ISO date; period/validity from <= to"
+p2pDelegations,reason,string,no,user-input,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pDelegations,status,string,yes,system-generated,"required, non-empty; enum per document state machine; transitions only via API"
+p2pDelegations,revokedBy,string,no,system (session user),trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pDelegations,revokedAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pDelegations,requestHash,string,no,system-generated,64-char lowercase hex SHA-256
+p2pDelegations,idempotencyKey,string,no,system-generated,unique per company+endpoint; same key + different payload = 409
+p2pDelegations,isDeleted,boolean,no,system-generated,trimmed string; length/format per master/document rule in server/src/p2p.js
+p2pDelegations,version,integer,no,system-generated,integer >= 1; optimistic-lock check on write
+p2pDelegations,createdAt,datetime,no,system-generated,ISO 8601 UTC timestamp
+p2pDelegations,updatedAt,datetime,no,system-generated,ISO 8601 UTC timestamp

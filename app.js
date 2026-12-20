@@ -98,7 +98,7 @@ const PURCHASE_TABS = [
   ["serverPr", "PR"], ["serverPo", "PO"],
   ["serverGrn", "GRN"], ["serverSes", "SES / RA"], ["serverBills", "Bills"],
   ["serverNotes", "Notes (DN/CN)"], ["serverPayments", "Payments"],
-  ["legacyMigration", "Legacy Migration"], ["p2pConfig", "P2P Config"]
+  ["documents", "Documents"], ["legacyMigration", "Legacy Migration"], ["p2pConfig", "P2P Config"]
 ];
 
 const $ = (sel) => document.querySelector(sel);
@@ -3672,7 +3672,7 @@ function renderPurchase() {
   head.append(titleWrap);
   bodyNode.append(head);
   /* QA-12: every Purchase tab is server-rendered, Legacy Migration included. */
-  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "serverNotes", "serverPayments", "p2pDashboard", "p2pReports", "p2pWorklists", "legacyMigration", "p2pConfig"].includes(purchaseTab)) {
+  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "serverNotes", "serverPayments", "p2pDashboard", "p2pReports", "p2pWorklists", "documents", "legacyMigration", "p2pConfig"].includes(purchaseTab)) {
     renderServerP2P(purchaseTab, bodyNode); return;
   }
   purchaseTab = "p2pDashboard";
@@ -3737,6 +3737,114 @@ async function renderServerP2P(tab, bodyNode) {
     : [["", "Default branch (MAIN)"]];
   const branchName = (id, plant) => branches.find((b) => b.id === id)?.code || plant || "MAIN";
   const showErr = (data, res) => { status.textContent = data.error || ("Request failed (" + res.status + ")"); };
+
+
+  if (tab === "documents") {
+    const lang = localStorage.getItem("nexora-p2p-lang") || "en";
+    let t = {};
+    try { const r0 = await api("/api/p2p/i18n/" + lang, { quiet: true });
+      if (r0.res.ok) t = r0.data.messages || {}; } catch { /* English fallback labels below */ }
+    const L = (k, fallback) => t[k] || fallback;
+    status.textContent = L("documents.help", "Attachments (PDF/PNG/JPEG/XLSX, max 10 MB), approval delegations and document PDFs.");
+    const langForm = el("div", "form-row");
+    spField(langForm, "docLang", L("language", "Language"), "text", lang,
+      [["en", "English"], ["mr", "मराठी"], ["hi", "हिन्दी"]]);
+    const langBtn = el("button", "secondary", L("language.apply", "Apply language")); langBtn.type = "button";
+    langBtn.addEventListener("click", () => {
+      localStorage.setItem("nexora-p2p-lang", spVal("docLang")); renderPurchase(); });
+    langForm.append(langBtn); bodyNode.append(langForm);
+
+    const att = await api("/api/p2p/attachments?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true });
+    const attRows = att.res.ok ? (att.data.rows || []) : [];
+    bodyNode.append(el("h3", "", L("attachments.title", "Attachments")));
+    bodyNode.append(dataTable(
+      [{ label: L("attachments.file", "FILE") }, { label: L("attachments.document", "DOCUMENT") },
+       { label: L("attachments.size", "SIZE") }, { label: L("common.actions", "ACTIONS") }],
+      attRows.map((a) => [a.filename, a.docType + " " + a.docId, a.sizeBytes + " B",
+        actionCell([
+          smallBtn(L("common.download", "Download"), async () => {
+            try { await window.NexoraApi.download(
+              "/api/p2p/attachments/" + a.id + "/download?companyId=" + encodeURIComponent(companyId), a.filename); }
+            catch (e) { status.textContent = e.message; } }),
+          smallBtn(L("common.delete", "Delete"), async () => {
+            const r2 = await api("/api/p2p/attachments/" + a.id + "?companyId=" + encodeURIComponent(companyId),
+              { method: "DELETE", quiet: true });
+            if (!r2.res.ok) return showErr(r2.data, r2.res);
+            status.textContent = L("attachments.deleted", "Attachment deleted."); renderPurchase(); }),
+        ])]),
+      L("attachments.empty", "No attachments yet.")));
+    const form = el("div", "form-row");
+    spField(form, "attDocType", L("attachments.docType", "Document type"), "text", "PO",
+      [["PR","PR"],["PO","PO"],["GRN","GRN"],["SES","SES"],["BILL","BILL"],["NOTE","NOTE"],["PAYMENT","PAYMENT"],["VENDOR","VENDOR"],["ITEM","ITEM"]]);
+    spField(form, "attDocId", L("attachments.docId", "Document ID *"));
+    const fileWrap = el("label", "", L("attachments.file", "File *"));
+    const fileInput = document.createElement("input"); fileInput.type = "file";
+    fileInput.accept = ".pdf,.png,.jpg,.jpeg,.xlsx"; fileInput.id = "sp-attFile";
+    fileWrap.append(fileInput); form.append(fileWrap);
+    const upBtn = el("button", "primary", L("attachments.upload", "Upload attachment")); upBtn.type = "button";
+    upBtn.addEventListener("click", async () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) { status.textContent = L("attachments.chooseFile", "Choose a file first."); return; }
+      if (f.size > 10 * 1024 * 1024) { status.textContent = "Max 10 MB."; return; }
+      const buf = new Uint8Array(await f.arrayBuffer());
+      let bin = ""; buf.forEach((b) => { bin += String.fromCharCode(b); });
+      const r2 = await api("/api/p2p/attachments", { method: "POST", quiet: true,
+        body: JSON.stringify({ companyId, docType: spVal("attDocType"), docId: spVal("attDocId"),
+          filename: f.name, mimeType: f.type || undefined, contentBase64: btoa(bin) }) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = L("attachments.uploaded", "Attachment uploaded."); renderPurchase();
+    });
+    form.append(upBtn); bodyNode.append(form);
+
+    bodyNode.append(el("h3", "", L("pdf.title", "Document PDF")));
+    const pdfForm = el("div", "form-row");
+    spField(pdfForm, "pdfType", L("attachments.docType", "Document type"), "text", "PO",
+      [["PO","PO"],["GRN","GRN"],["BILL","BILL"],["PAYMENT","PAYMENT"]]);
+    spField(pdfForm, "pdfId", L("attachments.docId", "Document ID *"));
+    const pdfBtn = el("button", "primary", L("pdf.download", "Download PDF")); pdfBtn.type = "button";
+    pdfBtn.addEventListener("click", async () => {
+      try { await window.NexoraApi.download("/api/p2p/documents/" + spVal("pdfType") + "/"
+        + encodeURIComponent(spVal("pdfId")) + "/pdf?companyId=" + encodeURIComponent(companyId),
+        spVal("pdfType") + ".pdf"); }
+      catch (e) { status.textContent = e.message; } });
+    pdfForm.append(pdfBtn); bodyNode.append(pdfForm);
+
+    bodyNode.append(el("h3", "", L("delegations.title", "Approval delegations")));
+    const dels = await api("/api/p2p/delegations?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true });
+    const delRows = dels.res.ok ? (dels.data.rows || []) : [];
+    bodyNode.append(dataTable(
+      [{ label: L("delegations.delegate", "DELEGATE") }, { label: L("delegations.scope", "SCOPE") },
+       { label: L("delegations.validity", "VALIDITY") }, { label: L("common.status", "STATUS") },
+       { label: L("common.actions", "ACTIONS") }],
+      delRows.map((d) => [d.delegateId, (d.docTypes || []).join(",") + " / " + (d.actions || []).join(","),
+        d.validFrom + " → " + d.validTo, d.status,
+        actionCell([d.status === "ACTIVE" ? smallBtn(L("delegations.revoke", "Revoke"), async () => {
+          const r2 = await api("/api/p2p/delegations/" + d.id + "/revoke",
+            { method: "POST", quiet: true, body: "{}" });
+          if (!r2.res.ok) return showErr(r2.data, r2.res);
+          status.textContent = L("delegations.revoked", "Delegation revoked."); renderPurchase(); }) : null])]),
+      L("delegations.empty", "No delegations.")));
+    const dForm = el("div", "form-row");
+    spField(dForm, "delUser", L("delegations.delegateId", "Delegate user ID *"));
+    spField(dForm, "delDocs", L("delegations.docTypes", "Doc types (comma, or ALL)"), "text", "ALL");
+    spField(dForm, "delActions", L("delegations.actions", "Actions (comma, or ALL)"), "text", "approve");
+    spField(dForm, "delFrom", L("delegations.validFrom", "Valid from"), "date");
+    spField(dForm, "delTo", L("delegations.validTo", "Valid to *"), "date");
+    spField(dForm, "delReason", L("common.reason", "Reason"));
+    const dBtn = el("button", "primary", L("delegations.create", "Create delegation")); dBtn.type = "button";
+    dBtn.addEventListener("click", async () => {
+      const r2 = await api("/api/p2p/delegations", { method: "POST", quiet: true,
+        body: JSON.stringify({ companyId, delegateId: spVal("delUser"),
+          docTypes: spVal("delDocs").split(",").map((x) => x.trim()).filter(Boolean),
+          actions: spVal("delActions").split(",").map((x) => x.trim()).filter(Boolean),
+          validFrom: spVal("delFrom") || undefined, validTo: spVal("delTo"),
+          reason: spVal("delReason") }) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = L("delegations.created", "Delegation created."); renderPurchase();
+    });
+    dForm.append(dBtn); bodyNode.append(dForm);
+    return;
+  }
 
   if (tab === "legacyMigration") {
     status.textContent = "Admin only. Reads this browser's legacy P2P data, dry-run first. " +
@@ -4939,7 +5047,7 @@ window.LedgerFlow = window.Nexora;
   const base = () => ($("apiUrl").value || "").replace(/\/$/, "");
   async function api(path, opts = {}) {
     const headers = { "Content-Type": "application/json" };
-    if ((opts.method || "GET") === "POST" && csrfToken) headers["X-CSRF-Token"] = csrfToken;
+    if (["POST", "PATCH", "DELETE"].includes(opts.method || "GET") && csrfToken) headers["X-CSRF-Token"] = csrfToken;
     let res;
     try { res = await fetch(base() + path, { ...opts, headers, credentials: "include" }); }
     catch { if (!opts.quiet) status("Server unreachable — free instance may be waking up (~50s). Try again."); throw new Error("unreachable"); }
@@ -4952,7 +5060,14 @@ window.LedgerFlow = window.Nexora;
   }
   /* Shared with D3 dashboards: same cookie session + CSRF handling.
      Books data is never stored in localStorage. */
-  window.NexoraApi = { api, get user() { return currentUser; } };
+  async function download(path, filename) {
+    const res = await fetch(base() + path, { credentials: "include" });
+    if (!res.ok) throw new Error("Download failed (" + res.status + ")");
+    const blob = await res.blob();
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = filename || "download"; a.click(); URL.revokeObjectURL(a.href);
+  }
+  window.NexoraApi = { api, download, get user() { return currentUser; } };
   const initialView = window.location.hash.replace(/^#/, "");
   if (["executive", "controller", "approvals"].includes(initialView) &&
       window.Nexora && window.Nexora.d3) window.Nexora.d3.loadD3(initialView);

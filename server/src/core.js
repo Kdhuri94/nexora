@@ -50,6 +50,8 @@ const PERMISSIONS = {
   "p2p:note:create": ["Maker", "Checker", "Approver", "Admin", "AP"],
   "p2p:payment:create": ["Maker", "Checker", "Approver", "Admin", "AP"],
   "p2p:doc:approve": ["Checker", "Approver", "Admin"],
+  "p2p:attachment:create": ["Maker", "Checker", "Approver", "Admin", "Buyer", "Store", "AP"],
+  "p2p:bank:reveal": ["Approver", "Admin"],
   "audit:read": ["Auditor", "Admin"],
   "import": ["Admin"],
   "admin:reset": ["Admin"],
@@ -77,7 +79,7 @@ const fyOf = (date) => { const [y, m] = date.split("-").map(Number);
 const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const csvCell = (v) => { let s = String(v ?? "");
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;               // formula-injection guard
+  if (/^[=+\-@\t\r]/.test(s) || /(^|[\s\u00b7|])[=+\-@][A-Za-z0-9(]/.test(s)) s = "'" + s; // formula-injection guard (incl. mid-cell)
   return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 
 /* ---------- passwords (scrypt; swap argon2id/bcrypt in production) ---------- */
@@ -140,6 +142,7 @@ class Store {
     this.p2pNotes = []; this.p2pNoteItems = [];
     this.p2pPayments = []; this.p2pPaymentAllocs = [];
     this.p2pMigrationBatches = [];
+    this.p2pAttachments = []; this.p2pDelegations = [];
     this.p2pSchemaReady = true;
   }
   addCompany(company) {
@@ -162,7 +165,8 @@ class Store {
     const row = { seq: this.auditLog.length + 1, at: nowISO(),
       userId: user ? user.id : null, userEmail: user ? user.email : null,
       action, entity, entityId: entityId ?? null,
-      oldValue: oldValue ?? null, newValue: newValue ?? null, prevHash: prev };
+      oldValue: oldValue ?? null, newValue: newValue ?? null,
+      requestId: this._requestId || null, prevHash: prev };
     row.hash = auditHash(prev, row);
     this.auditLog.push(row); return row;
   }

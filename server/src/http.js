@@ -14,6 +14,7 @@ const searchLib = require("./search");
 const assistantLib = require("./assistant");
 const p2pLib = require("./p2p");
 const p2pReports = require("./p2p-reports");
+const wave2 = require("./p2p-wave2");
 
 function createUser(store, actor, { email, name, password, role, companyIds = [], mustChangePassword = false }) {
   validatePassword(password);
@@ -29,7 +30,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
   if (!secret) throw new Error("JWT_SECRET env var is required (never hard-code secrets)");
   let corsHeaders = {};
   const flushedReqs = new WeakSet();
-  const flush = async (req) => { if (persist && ["POST","PATCH"].includes(req.method) && !flushedReqs.has(req)) { flushedReqs.add(req); await persist({ userId: req._nexoraUser && req._nexoraUser.id }); } };
+  const flush = async (req) => { if (persist && ["POST","PATCH","DELETE"].includes(req.method) && !flushedReqs.has(req)) { flushedReqs.add(req); await persist({ userId: req._nexoraUser && req._nexoraUser.id }); } };
   const send = async (req, res, status, body, extra = {}) => { await flush(req); res.writeHead(status,
     { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff",
       "X-Request-Id": String(req.headers["x-request-id"] || uid()).slice(0, 128),
@@ -37,7 +38,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
     res.end(JSON.stringify(body)); };
   const readBody = (req) => new Promise((resolve, reject) => {
     let data = ""; req.on("data", (c) => { data += c;
-      if (data.length > 5_000_000) reject(new HttpError(413, "Body too large")); });
+      if (data.length > 16_000_000) reject(new HttpError(413, "Body too large")); });
     req.on("end", () => { try { resolve(data ? JSON.parse(data) : {}); }
       catch { reject(new HttpError(400, "Invalid JSON")); } }); });
   function auth(req, permission) {
@@ -80,10 +81,11 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           "Access-Control-Allow-Credentials": "true", "Vary": "Origin",
           "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token, Idempotency-Key, If-Match, X-Request-Id",
           "Access-Control-Expose-Headers": "X-Request-Id",
-          "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS" };
+          "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS" };
       }
       if (req.method === "OPTIONS") { res.writeHead(204, corsHeaders); return res.end(); }
       const url = new URL(req.url, "http://x"), path = url.pathname;
+      store._requestId = String(req.headers["x-request-id"] || uid()).slice(0, 128);
       const body = ["POST","PATCH"].includes(req.method) ? await readBody(req) : {};
       if (body && body.expectedVersion === undefined && req.headers["if-match"])
         body.expectedVersion = String(req.headers["if-match"]).replace(/^W\//, "").replace(/^"|"$/g, "");
@@ -91,7 +93,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
       // mutating cookie-authenticated request must echo the nexora_csrf
       // cookie value in X-CSRF-Token. Bearer-only clients are exempt
       // (no ambient cookie authority to abuse).
-      if (["POST","PATCH"].includes(req.method) && path !== "/auth/login") {
+      if (["POST","PATCH","DELETE"].includes(req.method) && path !== "/auth/login") {
         const cookies = Object.fromEntries((req.headers.cookie || "").split(";")
           .map((c) => c.trim().split(/=(.*)/s).slice(0, 2)).filter((c) => c[0]));
         if (cookies.nexora_session) {
@@ -316,7 +318,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           if (!cid) throw new HttpError(400, "companyId is required");
           companyAccess(user, cid); return cid; };
         let user;
-        const isWrite = ["POST", "PATCH"].includes(req.method);
+        const isWrite = ["POST", "PATCH", "DELETE"].includes(req.method);
         if (isWrite) {
           const nowMs = Date.now();
           store._p2pHits = store._p2pHits || new Map();
@@ -389,7 +391,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/vendors\/([^/]+)\/approve$/)) && req.method === "POST") {
-          user = auth(req, "p2p:master:approve");
+          user = auth(req);
           const v = store.p2pVendors.find((x) => x.id === m[1]);
           if (!v) throw new HttpError(404, "Not found");
           needCompany(v.companyId); schemaGate();
@@ -526,7 +528,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/pr\/([^/]+)\/(submit|approve|reject|return|cancel)$/)) && req.method === "POST") {
-          user = auth(req, m[2] === "submit" || m[2] === "cancel" ? "p2p:pr:create" : "p2p:doc:approve");
+          user = ["submit","cancel"].includes(m[2]) ? auth(req, "p2p:pr:create") : auth(req);
           docGate();
           const row = store.p2pPrs.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -556,8 +558,8 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/po\/([^/]+)\/(submit|approve|reject|return|send|acknowledge|short-close|cancel)$/)) && req.method === "POST") {
-          user = auth(req, ["submit", "send", "acknowledge", "cancel"].includes(m[2])
-            ? "p2p:po:create" : "p2p:doc:approve");
+          user = ["submit", "send", "acknowledge", "cancel"].includes(m[2])
+            ? auth(req, "p2p:po:create") : auth(req);
           docGate();
           const row = store.p2pPos.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -654,7 +656,8 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/ses\/([^/]+)\/(submit|certify|accept|post|reverse)$/)) && req.method === "POST") {
-          user = auth(req, ["submit", "post"].includes(m[2]) ? "p2p:ses:create" : "p2p:doc:approve");
+          user = ["submit", "post"].includes(m[2]) ? auth(req, "p2p:ses:create")
+            : m[2] === "reverse" ? auth(req, "p2p:doc:approve") : auth(req);
           grnGate();
           const row = store.p2pSes.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -723,7 +726,8 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             { ...(row.input || {}), ...body, vendorId: row.vendorId, branchId: row.branchId }, row.id));
         }
         if ((m = path.match(/^\/api\/p2p\/bills\/([^/]+)\/(post|release|hold|unhold|reverse)$/)) && req.method === "POST") {
-          user = auth(req, ["post"].includes(m[2]) ? "p2p:bill:create" : "p2p:doc:approve");
+          user = m[2] === "post" ? auth(req, "p2p:bill:create")
+            : ["hold","unhold"].includes(m[2]) ? auth(req, "p2p:doc:approve") : auth(req);
           billGate();
           const row = store.p2pBills.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -781,7 +785,8 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/notes\/([^/]+)\/(submit|approve|post|reverse)$/)) && req.method === "POST") {
-          user = auth(req, ["submit","post"].includes(m[2]) ? "p2p:note:create" : "p2p:doc:approve");
+          user = ["submit","post"].includes(m[2]) ? auth(req, "p2p:note:create")
+            : m[2] === "reverse" ? auth(req, "p2p:doc:approve") : auth(req);
           payGate();
           const row = store.p2pNotes.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -819,7 +824,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/payments\/([^/]+)\/(submit|check|approve|post|clear|reverse)$/)) && req.method === "POST") {
-          user = auth(req, ["submit","post","clear"].includes(m[2]) ? "p2p:payment:create" : "p2p:doc:approve");
+          user = ["submit","post","clear"].includes(m[2]) ? auth(req, "p2p:payment:create") : auth(req);
           payGate();
           const row = store.p2pPayments.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -839,6 +844,84 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           if (!row) throw new HttpError(404, "Not found");
           needCompany(row.companyId);
           return send(req, res, 200, p2pLib.releaseRetention(store, user, row.id, body));
+        }
+
+        /* QA Wave 2: attachments / delegations / PDFs / bank reveal / i18n */
+        if ((m = path.match(/^\/api\/p2p\/i18n\/(en|mr|hi)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read");
+          return send(req, res, 200, { lang: m[1], messages: wave2.i18nBundle(m[1]) });
+        }
+        if (path === "/api/p2p/attachments" && req.method === "POST") {
+          user = auth(req, "p2p:attachment:create"); const cid = needCompany(body.companyId);
+          payGate();
+          const out = wave2.createAttachment(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if (path === "/api/p2p/attachments" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          payGate();
+          const rows = store.p2pAttachments.filter((x) => x.companyId === cid && !x.isDeleted
+            && (!url.searchParams.get("docType") || x.docType === url.searchParams.get("docType"))
+            && (!url.searchParams.get("docId") || x.docId === url.searchParams.get("docId")))
+            .map(wave2.publicAttachment);
+          return send(req, res, 200, p2pLib.listPage(rows, Object.fromEntries(url.searchParams)));
+        }
+        if ((m = path.match(/^\/api\/p2p\/attachments\/([^/]+)\/download$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); payGate();
+          const cid = needCompany(url.searchParams.get("companyId"));
+          const row = wave2.getAttachment(store, cid, m[1]);
+          await flush(req);
+          res.writeHead(200, { "Content-Type": row.mimeType,
+            "Content-Disposition": `attachment; filename="${wave2.safeFilename(row.filename)}"`,
+            "X-Content-Type-Options": "nosniff", "X-Request-Id": store._requestId, ...corsHeaders });
+          return res.end(Buffer.from(row.contentBase64, "base64"));
+        }
+        if ((m = path.match(/^\/api\/p2p\/attachments\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); payGate();
+          const cid = needCompany(url.searchParams.get("companyId"));
+          return send(req, res, 200, { attachment: wave2.publicAttachment(wave2.getAttachment(store, cid, m[1])) });
+        }
+        if ((m = path.match(/^\/api\/p2p\/attachments\/([^/]+)$/)) && req.method === "DELETE") {
+          user = auth(req, "p2p:attachment:create"); payGate();
+          const cid = needCompany(url.searchParams.get("companyId"));
+          return send(req, res, 200, wave2.deleteAttachment(store, user, cid, m[1]));
+        }
+        if (path === "/api/p2p/delegations" && req.method === "POST") {
+          user = auth(req); const cid = needCompany(body.companyId); payGate();
+          const out = wave2.createDelegation(store, user, cid, body);
+          return send(req, res, 201, out);
+        }
+        if (path === "/api/p2p/delegations" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          payGate();
+          return send(req, res, 200, p2pLib.listPage(
+            store.p2pDelegations.filter((x) => x.companyId === cid && !x.isDeleted),
+            Object.fromEntries(url.searchParams)));
+        }
+        if ((m = path.match(/^\/api\/p2p\/delegations\/([^/]+)\/revoke$/)) && req.method === "POST") {
+          user = auth(req); payGate();
+          const row = store.p2pDelegations.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, wave2.revokeDelegation(store, user, row.companyId, row.id));
+        }
+        if ((m = path.match(/^\/api\/p2p\/documents\/(PO|GRN|BILL|PAYMENT)\/([^/]+)\/pdf$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); payGate();
+          const cid = needCompany(url.searchParams.get("companyId"));
+          const out = wave2.documentPdf(store, user, cid, m[1], m[2]);
+          await flush(req);
+          res.writeHead(200, { "Content-Type": "application/pdf",
+            "Content-Disposition": `attachment; filename="${out.filename}"`,
+            "X-Content-Type-Options": "nosniff", "X-Request-Id": store._requestId, ...corsHeaders });
+          return res.end(out.buffer);
+        }
+        if ((m = path.match(/^\/api\/p2p\/vendors\/([^/]+)\/bank-reveal$/)) && req.method === "POST") {
+          user = auth(req, "p2p:bank:reveal"); payGate();
+          const v = store.p2pVendors.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!v) throw new HttpError(404, "Not found");
+          needCompany(v.companyId);
+          return send(req, res, 200, p2pLib.revealVendorBank(store, user, v.companyId, v.id, body, secret));
         }
         /* P7: 17 reports + worklists + dashboard + full doc flow */
         if (path === "/api/p2p/reports" && req.method === "GET") {

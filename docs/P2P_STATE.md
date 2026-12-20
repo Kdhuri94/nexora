@@ -269,3 +269,43 @@
   screenshots, production backup/restore. After v10 logs: delete
   MIGRATE_DATABASE_URL + APP_DB_PASSWORD; owner credential rotation still
   pending (deferred by Kiran). STOP before Wave 2.
+
+## QA Wave 2 — attachments / PDFs / delegations / i18n / contracts (2026-12-20)
+- Scope: remaining QA-06/10-17 items in task list. T109-T115 remain
+  Phase-2 schema hooks only; no Phase-2 UI/features built.
+- Schema v11: p2p_attachments + p2p_delegations (app_user SELECT/INSERT
+  only, guard triggers, SECURITY DEFINER p2p_sync_row allowlist),
+  p2p_vendors.bank_account_hmac, audit_log.request_id.
+- Attachments: JSON base64 upload, magic-byte PDF/PNG/JPEG/XLSX only,
+  10 MB cap, XLSX zip-bomb uncompressed >50 MB rejected, filename
+  traversal sanitised, SHA-256 + UUID storage key, download
+  Content-Disposition attachment + nosniff, IDOR 404, delete blocked
+  on posted/approved documents, Auditor cannot upload.
+- Delegations: Checker/Approver/Admin delegate scoped docTypes/actions
+  + validity; delegate can approve PR/PO/SES/Bill-release/Note/Payment
+  check-approve within scope; SoD cannot be bypassed (delegator and
+  delegate both must differ from creator/submitter/checker/poster/
+  certifier; delegation to creator still 403); revoke delegator/Admin;
+  p2p.delegation.used audit.
+- PDFs: dependency-free valid %PDF for PO/GRN/Bill voucher/Payment
+  advice with doc number, version, generated-by/time, totals, Page X
+  of Y, statutory footer; IDOR 404.
+- Bank: HMAC blind index (duplicate V07 without decrypt/plaintext),
+  masked API, Approver/Admin bank-reveal with mandatory reason +
+  bank_unmasked_view audit (no plaintext in audit).
+- QA-11 X-Request-Id propagated response + audit row; QA-17 CSV
+  formula guard incl. mid-cell tokens.
+- i18n/p2p en/mr/hi 128 keys, 100% parity, real Devanagari; Documents
+  tab (upload/list/download/delete, PDF, delegations, language).
+- Contracts: docs/FIELD_SPEC.csv 858 rows/32 entities, FIELD_COVERAGE
+  0 missing, docs/P2P_REPO_CONTRACTS/DESIGN/GAP_ANALYSIS/DECISIONS/
+  TEST_REPORT, openapi/p2p.yaml 95 paths/114 operations.
+- Tests failing explicitly — none: Wave2 41/41, P2P 202/202, server
+  36/36, reports 69/69, assistant 10/10, log-redaction 10/10, MCP
+  69/69, MCP HTTP 22/22, real PG probe 23/23 (schema v11, attachment/
+  delegation/bank-HMAC persisted, app_user UPDATE denied).
+- NOT VERIFIED: live Render schema v11 migration (Kiran log confirm
+  schema_migrations v11 + guard triggers >=31), logged-in live
+  Documents flow/screenshots, production backup/restore. After v11
+  logs: delete MIGRATE_DATABASE_URL + APP_DB_PASSWORD; owner
+  credential rotation still pending (deferred by Kiran). STOP.

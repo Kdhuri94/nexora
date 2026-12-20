@@ -92,7 +92,7 @@ BEGIN
     'ses_header','ses_item','ses_measurements','inventory_stock_summary',
     'inventory_ledger','p2p_tds_sections','bill_header','bill_item',
     'bill_tds_breakup','retention_ledger','note_header','note_item',
-    'payment_header','payment_alloc','p2p_migration_batches'] LOOP
+    'payment_header','payment_alloc','p2p_migration_batches','p2p_attachments','p2p_delegations'] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       EXECUTE format('REVOKE ALL ON public.%I FROM app_user', t);
       EXECUTE format('GRANT SELECT, INSERT ON public.%I TO app_user', t);

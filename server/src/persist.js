@@ -60,7 +60,7 @@ async function ensureAppRole(pool, pw) {
 /* P2 tables: camelCase store objects <-> snake_case columns. */
 const P2P_TABLES = [
   ["p2pBranches", "p2p_branches", ["id","companyId","code","name","address","city","state","stateCode","pin","country","gstin","gstRegistered","defaultStorageLocation","isDefault","active","createdBy","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
-  ["p2pVendors", "p2p_vendors", ["id","companyId","code","name","searchTerm","vendorGroup","status","postingBlock","purchasingBlock","address","city","state","stateCode","pin","country","phone","email","contactPerson","pan","gstin","gstRegistrationType","msme","udyamNumber","msmeType","tdsApplicable","tdsSection","tdsNature","lowerDeductionCertNo","lowerDeductionRatePercent","lowerDeductionValidFrom","lowerDeductionValidTo","lowerDeductionLimitPaise","panMissing","paymentTermsDays","paymentMethod","currency","creditLimitPaise","bankName","beneficiaryName","bankAccountEncrypted","bankAccountMasked","bankAccountLast4","ifsc","reconciliationLedgerId","advanceLedgerId","incoterms","grBasedIv","purchasingGroup","approvedVendor","evaluationScore","branchId","plant","approvalStatus","createdBy","approvedBy","bankChangeHold","bankChangeHoldReason","bankChangeHoldSince","isLegacy","legacyId","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pVendors", "p2p_vendors", ["id","companyId","code","name","searchTerm","vendorGroup","status","postingBlock","purchasingBlock","address","city","state","stateCode","pin","country","phone","email","contactPerson","pan","gstin","gstRegistrationType","msme","udyamNumber","msmeType","tdsApplicable","tdsSection","tdsNature","lowerDeductionCertNo","lowerDeductionRatePercent","lowerDeductionValidFrom","lowerDeductionValidTo","lowerDeductionLimitPaise","panMissing","paymentTermsDays","paymentMethod","currency","creditLimitPaise","bankName","beneficiaryName","bankAccountEncrypted","bankAccountHmac","bankAccountMasked","bankAccountLast4","ifsc","reconciliationLedgerId","advanceLedgerId","incoterms","grBasedIv","purchasingGroup","approvedVendor","evaluationScore","branchId","plant","approvalStatus","createdBy","approvedBy","bankChangeHold","bankChangeHoldReason","bankChangeHoldSince","isLegacy","legacyId","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pItems", "p2p_items", ["id","companyId","code","name","description","type","baseUom","purchaseUom","conversionNumerator","conversionDenominator","materialGroup","hsnSac","gstRatePercent","gstRateEffectiveFrom","taxCode","itcEligibility","itcPercent","valuationMethod","valuationClass","defaultGlLedgerId","defaultCostCentre","defaultProjectId","batchManaged","serialManaged","shelfLifeDays","reorderLevel","branchId","plant","storageLocation","leadTimeDays","preferredVendorId","lastPoPricePaise","status","createdBy","isLegacy","legacyId","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pNumbering", "p2p_numbering", ["id","companyId","branchId","docType","typeCode","fy","prefix","suffix","padding","nextNumber","active","version","createdAt","updatedAt"]],
   ["p2pTolerances", "p2p_tolerances", ["id","companyId","branchId","toleranceKey","percent","amountPaise","days","vendorGroup","itemCategory","role","effectiveFrom","effectiveTo","active","version","createdAt","updatedAt"]],
@@ -89,12 +89,14 @@ const P2P_TABLES = [
   ["p2pPayments", "payment_header", ["id","companyId","branchId","vendorId","docType","number","tmpNumber","postingDate","paymentDate","mode","bankLedgerId","bankLedgerName","utrNo","instrumentDate","currency","exchangeRate","foreignAmountPaise","fxGainLossPaise","amountPaise","tdsSection","tdsPaise","tdsBaseCoveredPaise","netCashPaise","advanceBalancePaise","poId","status","voucherId","reversalOfId","reversedById","clearedDate","createdBy","submittedBy","checkedBy","approvedBy","postedBy","narration","input","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pPaymentAllocs", "payment_alloc", ["id","companyId","paymentId","billId","advancePaymentId","amountPaise","isDeleted","version","createdAt","updatedAt"]],
   ["p2pMigrationBatches", "p2p_migration_batches", ["id","companyId","idempotencyKey","payloadHash","counts","documentCount","vendorsImported","itemsImported","vendorsSkippedExisting","itemsSkippedExisting","errors","warnings","isLegacy","unlinkedLegacyDocuments","glPosting","tbUnchanged","createdBy","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pAttachments", "p2p_attachments", ["id","companyId","docType","docId","filename","mimeType","sizeBytes","sha256","storageKey","contentBase64","uploadedBy","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pDelegations", "p2p_delegations", ["id","companyId","delegatorId","delegateId","docTypes","actions","validFrom","validTo","reason","status","revokedBy","revokedAt","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
 ];
 const snake = (k) => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())
   .replace("gstin", "gstin").replace("ifsc", "ifsc");
 const UUID_FIELDS = new Set(["id","companyId","branchId","reconciliationLedgerId","advanceLedgerId",
   "createdBy","approvedBy","defaultGlLedgerId","preferredVendorId","entityId",
-  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId","grnId","originalGrnItemId","sesId","sesItemId","voucherId","reversalOfId","reversedById","certifiedBy","acceptedBy","postedBy","docId","billId","grnItemId","releasedBy","originalBillId","noteId","originalBillItemId","poItemId","bankLedgerId","checkedBy","paymentId","advancePaymentId"]);
+  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId","grnId","originalGrnItemId","sesId","sesItemId","voucherId","reversalOfId","reversedById","certifiedBy","acceptedBy","postedBy","docId","billId","grnItemId","releasedBy","originalBillId","noteId","originalBillItemId","poItemId","bankLedgerId","checkedBy","paymentId","advancePaymentId","docId","uploadedBy","delegatorId","delegateId","revokedBy","storageKey"]);
 async function loadP2P(pool, store) {
   const exists = await pool.query(
     "SELECT to_regclass('public.p2p_branches') AS t").catch(() => null);
@@ -111,6 +113,9 @@ async function loadP2P(pool, store) {
   const payExists = await pool.query(
     "SELECT to_regclass('public.payment_header') AS t").catch(() => null);
   store.p2pPaySchemaReady = !!(payExists && payExists.rows[0].t);
+  const wave2Exists = await pool.query(
+    "SELECT to_regclass('public.p2p_attachments') AS t").catch(() => null);
+  store.p2pWave2SchemaReady = !!(wave2Exists && wave2Exists.rows[0].t);
   const fnExists = await pool.query(
     "SELECT to_regprocedure('public.p2p_sync_row(text,jsonb)') AS f").catch(() => null);
   store.p2pSyncFnReady = !!(fnExists && fnExists.rows[0].f);
@@ -154,6 +159,8 @@ async function syncP2P(client, store, ctx = {}) {
     if (store.p2pPaySchemaReady === false
       && ["note_header","note_item","payment_header","payment_alloc"].includes(table)
       && !(store[key] || []).length) continue;
+    if (store.p2pWave2SchemaReady === false
+      && ["p2p_attachments","p2p_delegations"].includes(table)) continue;
     const cols = fields.map(snake);
     const updates = cols.slice(1).map((c) => `${c}=EXCLUDED.${c}`).join(",");
     for (const row of store[key] || []) {
@@ -166,7 +173,7 @@ async function syncP2P(client, store, ctx = {}) {
            bankChangeHold, taxInclusive...); explicit NULL would violate. */
         if (v === null && /^(is|has|bankChangeHold$|postingBlock|purchasingBlock|msme$|tdsApplicable|panMissing|grBasedIv|approvedVendor|batchManaged|serialManaged|active$|hardStop$|gstRegistered|isDefault|overDeliveryOverrideApproved|paymentHold|affectsQty|glPosting|tbUnchanged|unlinkedLegacyDocuments)/.test(f)) v = false;
         if (UUID_FIELDS.has(f)) v = uuidify(v);
-        if (["changes","snapshot","input","blockReasons","warnings","advanceAllocations","counts","errors"].includes(f))
+        if (["changes","snapshot","input","blockReasons","warnings","advanceAllocations","counts","errors","docTypes","actions"].includes(f))
           v = v===null||v===undefined ? null : typeof v === "string" ? v : JSON.stringify(v);
         return v;
       });
@@ -180,7 +187,7 @@ async function syncP2P(client, store, ctx = {}) {
         }
         const obj = Object.fromEntries(cols.map((c, i) => {
           let v = vals[i];
-          if (["changes","snapshot","input","block_reasons","warnings","advance_allocations","counts","errors"].includes(c)
+          if (["changes","snapshot","input","block_reasons","warnings","advance_allocations","counts","errors","doc_types","actions"].includes(c)
               && typeof v === "string") { try { v = JSON.parse(v); } catch (_) {} }
           return [c, v];
         }));
@@ -233,7 +240,7 @@ async function loadState(pool, store) {
   store.auditLog = (await q("SELECT * FROM audit_log ORDER BY seq")).map((r) =>
     ({ seq: Number(r.seq), at: new Date(r.at).toISOString(), userId: r.user_id,
        userEmail: r.user_email, action: r.action, entity: r.entity, entityId: r.entity_id,
-       oldValue: r.old_value, newValue: r.new_value, prevHash: r.prev_hash, hash: r.hash }));
+       oldValue: r.old_value, newValue: r.new_value, requestId: r.request_id || null, prevHash: r.prev_hash, hash: r.hash }));
 }
 
 function makeSync(pool, store) {
@@ -320,7 +327,16 @@ async function syncOnce(pool, store, ctx = {}) {
     for (const jti of store.revokedTokens || [])
       await client.query("INSERT INTO revoked_tokens(jti) VALUES($1) ON CONFLICT DO NOTHING", [jti]);
     for (const a of store.auditLog)
-      await client.query(
+      if (store.p2pWave2SchemaReady) await client.query(
+        `INSERT INTO audit_log(seq,at,user_id,user_email,action,entity,entity_id,
+           old_value,new_value,request_id,prev_hash,hash) OVERRIDING SYSTEM VALUE
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(seq) DO NOTHING`,
+        [a.seq, a.at, uuidify(a.userId), a.userEmail, a.action, a.entity,
+         a.entityId ? String(a.entityId) : null,
+         a.oldValue == null ? null : JSON.stringify(a.oldValue),
+         a.newValue == null ? null : JSON.stringify(a.newValue),
+         a.requestId || null, a.prevHash, a.hash]);
+      else await client.query(
         `INSERT INTO audit_log(seq,at,user_id,user_email,action,entity,entity_id,
            old_value,new_value,prev_hash,hash) OVERRIDING SYSTEM VALUE
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(seq) DO NOTHING`,
@@ -335,5 +351,5 @@ async function syncOnce(pool, store, ctx = {}) {
   } finally { client.release(); }
 }
 
-const EXPECTED_SCHEMA_VERSION = 10;
+const EXPECTED_SCHEMA_VERSION = 11;
 module.exports = { connect, ensureSchema, ensureAppRole, loadState, makeSync, uuidify, EXPECTED_SCHEMA_VERSION };

@@ -1090,3 +1090,95 @@ BEGIN
 END $$;
 INSERT INTO schema_migrations(version) VALUES (10) ON CONFLICT DO NOTHING;
 COMMIT;
+
+-- QA Wave 2 (schema v11): attachments, delegations, bank blind index,
+-- audit request-id. app_user SELECT/INSERT only; writes via p2p_sync_row.
+BEGIN;
+ALTER TABLE p2p_vendors ADD COLUMN IF NOT EXISTS bank_account_hmac text;
+CREATE INDEX IF NOT EXISTS idx_p2p_vendors_bank_hmac
+  ON p2p_vendors(company_id, bank_account_hmac) WHERE bank_account_hmac IS NOT NULL;
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS request_id text;
+CREATE TABLE IF NOT EXISTS p2p_attachments (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
+  doc_type text NOT NULL CHECK (doc_type IN ('PR','PO','GRN','SES','BILL','NOTE','PAYMENT','VENDOR','ITEM')),
+  doc_id uuid NOT NULL, filename text NOT NULL, mime_type text NOT NULL
+    CHECK (mime_type IN ('application/pdf','image/png','image/jpeg',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')),
+  size_bytes bigint NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 10485760),
+  sha256 text NOT NULL, storage_key uuid NOT NULL UNIQUE,
+  content_base64 text NOT NULL, uploaded_by uuid,
+  request_hash text, idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_p2p_attachments_doc
+  ON p2p_attachments(company_id, doc_type, doc_id) WHERE NOT is_deleted;
+CREATE TABLE IF NOT EXISTS p2p_delegations (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
+  delegator_id uuid NOT NULL, delegate_id uuid NOT NULL,
+  doc_types jsonb NOT NULL DEFAULT '["ALL"]'::jsonb,
+  actions jsonb NOT NULL DEFAULT '["ALL"]'::jsonb,
+  valid_from date NOT NULL, valid_to date NOT NULL CHECK (valid_to >= valid_from),
+  reason text, status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','REVOKED')),
+  revoked_by uuid, revoked_at timestamptz,
+  request_hash text, idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (delegator_id <> delegate_id)
+);
+CREATE INDEX IF NOT EXISTS idx_p2p_delegations_delegate
+  ON p2p_delegations(company_id, delegate_id, status, valid_from, valid_to);
+CREATE OR REPLACE FUNCTION p2p_sync_row(p_table text, p_row jsonb)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public AS $$
+DECLARE
+  v_allowed text[] := ARRAY['p2p_branches','p2p_vendors','p2p_items','p2p_numbering',
+    'p2p_tolerances','p2p_approval_rules','p2p_master_changes','p2p_budgets',
+    'pr_header','pr_item','po_header','po_item','po_versions','grn_header','grn_item',
+    'ses_header','ses_item','ses_measurements','inventory_stock_summary',
+    'inventory_ledger','p2p_tds_sections','bill_header','bill_item',
+    'bill_tds_breakup','retention_ledger','note_header','note_item',
+    'payment_header','payment_alloc','p2p_migration_batches',
+    'p2p_attachments','p2p_delegations'];
+  v_id uuid := (p_row->>'id')::uuid;
+  v_company uuid := (p_row->>'company_id')::uuid;
+  v_existing jsonb; v_cols text; v_updates text; k text;
+BEGIN
+  IF NOT (p_table = ANY(v_allowed)) THEN
+    RAISE EXCEPTION 'p2p_sync_row table not allowed: %', p_table USING ERRCODE = '42501';
+  END IF;
+  PERFORM public.p2p_assert_session(v_company);
+  EXECUTE format('SELECT to_jsonb(t) FROM public.%I t WHERE t.id = $1', p_table)
+    INTO v_existing USING v_id;
+  IF v_existing IS NOT NULL THEN
+    FOREACH k IN ARRAY ARRAY['id','company_id','idempotency_key','request_hash'] LOOP
+      IF (p_row ? k) AND (v_existing->k) IS DISTINCT FROM (p_row->k)
+         AND NOT (v_existing->k IS NULL AND p_row->k = 'null'::jsonb) THEN
+        RAISE EXCEPTION 'immutable column % on % cannot change', k, p_table
+          USING ERRCODE = '42501';
+      END IF;
+    END LOOP;
+  END IF;
+  SELECT string_agg(quote_ident(column_name), ','),
+         string_agg(format('%I = EXCLUDED.%I', column_name, column_name), ',')
+           FILTER (WHERE column_name <> 'id')
+    INTO v_cols, v_updates
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = p_table AND p_row ? column_name;
+  EXECUTE format(
+    'INSERT INTO public.%I (%s) SELECT %s FROM jsonb_populate_record(NULL::public.%I, $1) '
+    || 'ON CONFLICT (id) DO UPDATE SET %s',
+    p_table, v_cols, v_cols, p_table, v_updates) USING p_row;
+END $$;
+REVOKE ALL ON FUNCTION p2p_sync_row(text, jsonb) FROM PUBLIC;
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['p2p_attachments','p2p_delegations'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_p2p_%s_guard ON public.%I', t, t);
+    EXECUTE format('CREATE TRIGGER trg_p2p_%s_guard BEFORE UPDATE OR DELETE ON public.%I '
+      || 'FOR EACH ROW EXECUTE FUNCTION p2p_guard_row()', t, t);
+  END LOOP;
+END $$;
+INSERT INTO schema_migrations(version) VALUES (11) ON CONFLICT DO NOTHING;
+COMMIT;

@@ -5,6 +5,7 @@
    Documents (PR/PO/GRN/Bill/Payment) are P3+ and intentionally absent. */
 const crypto = require("node:crypto");
 const { HttpError, uid, fyOf, postJournal, reverseVoucher } = require("./core");
+const wave2 = require("./p2p-wave2");
 
 const PLANT = "MAIN"; // legacy default branch code; multiple branches allowed
 const nowISO = () => new Date().toISOString();
@@ -68,16 +69,42 @@ function encryptBank(secret, account) {
     enc.toString("base64")].join(".");
 }
 const maskAccount = (account) => account ? "****" + String(account).slice(-4) : null;
+/* QA-13 blind index: HMAC (keyed, separate domain) for duplicate-bank
+   detection without decrypting or storing plaintext. */
+function bankHmac(secret, account) {
+  if (!account) return null;
+  return crypto.createHmac("sha256", bankKey(secret))
+    .update("nexora-p2p-bank-hmac:" + String(account).replace(/\s/g, "")).digest("hex");
+}
+function decryptBank(secret, encrypted) {
+  if (!encrypted) return null;
+  const [, iv, tag, enc] = String(encrypted).split(".");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", bankKey(secret), Buffer.from(iv, "base64"));
+  decipher.setAuthTag(Buffer.from(tag, "base64"));
+  return Buffer.concat([decipher.update(Buffer.from(enc, "base64")), decipher.final()]).toString("utf8");
+}
+function revealVendorBank(store, actor, companyId, vendorId, data, secret) {
+  ensureP2P(store);
+  if (!["Approver", "Admin"].includes(actor.role))
+    throw new HttpError(403, "Unmasked bank reveal needs Approver/Admin (view_unmasked_bank)");
+  if (!str(data && data.reason, 500)) throw new HttpError(400, "reason is required for unmasked bank reveal");
+  const v = store.p2pVendors.find((x) => x.id === vendorId && x.companyId === companyId && !x.isDeleted);
+  if (!v) throw new HttpError(404, "Not found");
+  const account = decryptBank(secret, v.bankAccountEncrypted);
+  store.audit(actor, "bank_unmasked_view", "p2p_vendor", v.id, null,
+    { code: v.code, bankAccount: v.bankAccountMasked, reason: str(data.reason, 500) });
+  return { vendorId: v.id, code: v.code, bankAccount: account, bankAccountMasked: v.bankAccountMasked };
+}
 function publicVendor(v) {
   if (!v) return v;
-  const { bankAccountEncrypted, idempotencyKey, requestHash: _requestHash, ...rest } = v;
+  const { bankAccountEncrypted, bankAccountHmac, idempotencyKey, requestHash: _requestHash, ...rest } = v;
   return { ...rest, bankAccountMasked: v.bankAccountMasked || null,
     bankAccountOnFile: !!bankAccountEncrypted };
 }
 const redactChanges = (changes) => {
   const out = { ...changes };
   if (out.bankAccount) out.bankAccount = maskAccount(out.bankAccount);
-  delete out.bankAccountEncrypted;
+  delete out.bankAccountEncrypted; delete out.bankAccountHmac;
   return out;
 };
 
@@ -149,6 +176,7 @@ function ensureP2P(store) {
   store.p2pNotes = store.p2pNotes || []; store.p2pNoteItems = store.p2pNoteItems || [];
   store.p2pPayments = store.p2pPayments || []; store.p2pPaymentAllocs = store.p2pPaymentAllocs || [];
   store.p2pMigrationBatches = store.p2pMigrationBatches || [];
+  wave2.ensureWave2(store);
   return store;
 }
 
@@ -324,7 +352,7 @@ function seedDefaults(store, actor, companyId) {
   return created;
 }
 
-function validateVendorInput(store, companyId, data, existing = null) {
+function validateVendorInput(store, companyId, data, existing = null, secret = null) {
   const v = { ...(existing || {}), ...data };
   const errors = [];
   const name = str(v.name, 200);
@@ -391,7 +419,10 @@ function validateVendorInput(store, companyId, data, existing = null) {
     && x.id !== (existing && existing.id) && !x.isDeleted);
   if (pan && others.some((x) => x.pan === pan)) warnings.push("duplicate PAN exists (V07)");
   if (gstin && others.some((x) => x.gstin === gstin)) warnings.push("duplicate GSTIN exists (V07)");
-  if (bankAccount && others.some((x) => x.bankAccountMasked === maskAccount(bankAccount)
+  const acctHmac = bankAccount && secret ? bankHmac(secret, bankAccount) : null;
+  if (acctHmac && others.some((x) => x.bankAccountHmac && x.bankAccountHmac === acctHmac))
+    warnings.push("duplicate bank account exists on another vendor (V07 blind index)");
+  else if (bankAccount && others.some((x) => x.bankAccountMasked === maskAccount(bankAccount)
       && x.bankAccountLast4 === bankAccount.slice(-4)))
     warnings.push("same bank account last-4 exists on another vendor; verify (V07)");
   if (v.beneficiaryName && name && str(v.beneficiaryName).toLowerCase() !== name.toLowerCase())
@@ -440,7 +471,7 @@ function createVendor(store, actor, companyId, data, secret) {
   return store.transaction(() => {
     const dupVendor = checkIdempotent(store.p2pVendors, companyId, data);
     if (dupVendor) return { vendor: publicVendor(dupVendor), warnings: [], idempotent: true };
-    const { fields, warnings } = validateVendorInput(store, companyId, data);
+    const { fields, warnings } = validateVendorInput(store, companyId, data, null, secret);
     for (const ledgerId of [fields.reconciliationLedgerId, fields.advanceLedgerId])
       if (ledgerId && !store.ledgers.some((l) => l.id === ledgerId && l.companyId === companyId))
         throw new HttpError(400, `Unknown ledger ${ledgerId} for this company`);
@@ -451,6 +482,7 @@ function createVendor(store, actor, companyId, data, secret) {
     const bankAccount = str(data.bankAccount, 34).replace(/\s/g, "");
     const vendor = { id: uid(), companyId, code, ...fields,
       bankAccountEncrypted: encryptBank(secret, bankAccount),
+      bankAccountHmac: bankHmac(secret, bankAccount),
       bankAccountMasked: maskAccount(bankAccount),
       bankAccountLast4: bankAccount ? bankAccount.slice(-4) : null,
       approvalStatus: "PendingApproval", createdBy: actor.id, approvedBy: null,
@@ -584,11 +616,12 @@ function decideChange(store, actor, changeId, approve, secret) {
     if (approve) {
       const { _reason, code, id, companyId, expectedVersion, ifMatch, ...changes } = cr.changes;
       if (cr.entity === "vendor") {
-        const { fields } = validateVendorInput(store, cr.companyId, changes, row);
+        const { fields } = validateVendorInput(store, cr.companyId, changes, row, secret);
         Object.assign(row, fields);
         if (changes.bankAccount) {
           const acct = String(changes.bankAccount).replace(/\s/g, "");
           row.bankAccountEncrypted = encryptBank(secret, acct);
+          row.bankAccountHmac = bankHmac(secret, acct);
           row.bankAccountMasked = maskAccount(acct);
           row.bankAccountLast4 = acct.slice(-4);
         }
@@ -613,6 +646,7 @@ function approveVendor(store, actor, companyId, vendorId, data = {}) {
   const v = store.p2pVendors.find((x) => x.id === vendorId && x.companyId === companyId && !x.isDeleted);
   if (!v) throw new HttpError(404, "Not found");
   assertVersion(v, data);
+  wave2.assertApprovalAuthority(store, actor, v, "VENDOR", "approve");
   if (v.createdBy === actor.id)
     throw new HttpError(403, "Maker-checker: creator cannot approve own vendor");
   if (v.approvalStatus !== "PendingApproval") throw new HttpError(409, "Vendor is not pending approval");
@@ -895,8 +929,12 @@ function transitionDoc(store, actor, doc, action, chain, amountPaise) {
       throw new HttpError(403, "SoD: creator/submitter cannot approve own document (R05/P08)");
     const step = chain[doc.approvalLevel || 0];
     if (!step) throw new HttpError(409, "No approval step pending");
-    if (actor.role !== step.approverRole && actor.role !== "Admin")
-      throw new HttpError(403, `Approval level ${step.level} needs role ${step.approverRole}`);
+    if (actor.role !== step.approverRole && actor.role !== "Admin") {
+      const docType = doc.totalEstimatedPaise !== undefined ? "PR" : "PO";
+      try { wave2.assertApprovalAuthority(store, actor, doc, docType, "approve",
+        [step.approverRole, "Admin"]); }
+      catch { throw new HttpError(403, `Approval level ${step.level} needs role ${step.approverRole}`); }
+    }
     doc.approvalLevel = (doc.approvalLevel || 0) + 1;
     if (doc.approvalLevel >= chain.length) { doc.status = "APPROVED"; doc.approvedBy = actor.id; }
     else doc.status = "SUBMITTED";
@@ -914,6 +952,7 @@ function transitionPR(store, actor, prId, action, data = {}) {
       if (!pr.number) pr.number = allocateNumber(store, pr.companyId, "PR", pr.date, pr.branchId).formatted;
       pr.status = "SUBMITTED"; pr.submittedBy = actor.id; pr.approvalLevel = 0; pr.rejectReason = null;
     } else if (action === "approve") {
+      wave2.assertApprovalAuthority(store, actor, pr, "PR", "approve");
       if (pr.status !== "SUBMITTED") throw new HttpError(409, `Cannot approve PR in ${pr.status}`);
       const chain = approvalChain(store, pr.companyId, "PR", pr.totalEstimatedPaise, pr.branchId);
       budgetCheck(store, pr.companyId, { projectId: pr.projectId, costCentre: pr.costCentre,
@@ -921,6 +960,7 @@ function transitionPR(store, actor, prId, action, data = {}) {
       transitionDoc(store, actor, pr, action, chain, pr.totalEstimatedPaise);
       if (pr.status === "APPROVED") refreshPrStatus(store, pr);
     } else if (action === "reject" || action === "return") {
+      wave2.assertApprovalAuthority(store, actor, pr, "PR", action);
       if (pr.status !== "SUBMITTED") throw new HttpError(409, `Cannot ${action} PR in ${pr.status}`);
       if (pr.createdBy === actor.id) throw new HttpError(403, "SoD: creator cannot reject/return own PR");
       pr.status = action === "reject" ? "REJECTED" : "RETURNED";
@@ -1291,6 +1331,7 @@ function transitionPO(store, actor, poId, action, data = {}) {
       if (!po.number) po.number = allocateNumber(store, po.companyId, "PO", po.date, po.branchId).formatted;
       po.status = "SUBMITTED"; po.submittedBy = actor.id; po.approvalLevel = 0; po.rejectReason = null;
     } else if (action === "approve") {
+      wave2.assertApprovalAuthority(store, actor, po, "PO", "approve");
       if (po.status !== "SUBMITTED") throw new HttpError(409, `Cannot approve PO in ${po.status}`);
       warnings = budgetCheck(store, po.companyId, { projectId: po.projectId,
         costCentre: po.costCentre, fy: fyOf(po.date), amountPaise: po.totalPaise,
@@ -1309,6 +1350,7 @@ function transitionPO(store, actor, poId, action, data = {}) {
         }
       }
     } else if (action === "reject" || action === "return") {
+      wave2.assertApprovalAuthority(store, actor, po, "PO", action);
       if (po.status !== "SUBMITTED") throw new HttpError(409, `Cannot ${action} PO in ${po.status}`);
       if (po.createdBy === actor.id) throw new HttpError(403, "SoD: creator cannot reject/return own PO");
       po.status = action === "reject" ? "REJECTED" : "RETURNED";
@@ -1856,10 +1898,12 @@ function transitionSES(store, actor, sesId, action, data={}) {
       if (ses.status!=="DRAFT") throw new HttpError(409,`Cannot submit SES in ${ses.status}`);
       ses.status="SUBMITTED"; ses.submittedBy=actor.id;
     } else if (action==="certify") {
+      wave2.assertApprovalAuthority(store, actor, ses, "SES", "certify");
       if (ses.status!=="SUBMITTED") throw new HttpError(409,`Cannot certify SES in ${ses.status}`);
       if (ses.createdBy===actor.id) throw new HttpError(403,"SoD: creator cannot certify own SES (S03)");
       ses.status="CERTIFIED"; ses.certifiedBy=actor.id;
     } else if (action==="accept") {
+      wave2.assertApprovalAuthority(store, actor, ses, "SES", "accept");
       if (ses.status!=="CERTIFIED") throw new HttpError(409,`Cannot accept SES in ${ses.status}`);
       if (ses.certifiedBy===actor.id) throw new HttpError(403,"SoD: certifier cannot accept own SES (S03)");
       ses.status="ACCEPTED"; ses.acceptedBy=actor.id;
@@ -2556,9 +2600,8 @@ function transitionBill(store,actor,billId,action,data={}){
     assertVersion(bill, data);
     const old=bill.status; let voucher=null;
     if (action==="release") {
+      wave2.assertApprovalAuthority(store, actor, bill, "BILL", "release", ["Approver","Admin"]);
       if (bill.status!=="POSTED_BLOCKED") throw new HttpError(409,`Cannot release bill in ${bill.status}`);
-      if (!["Approver","Admin"].includes(actor.role))
-        throw new HttpError(403,"Blocked bill release needs Approver/Admin (B12)");
       if (bill.postedBy===actor.id) throw new HttpError(403,"SoD: poster cannot release own blocked bill (B12)");
       if (!str(data.reason,500)) throw new HttpError(400,"release reason is required");
       bill.status="RELEASED"; bill.releasedBy=actor.id; bill.releaseReason=str(data.reason,500);
@@ -2569,7 +2612,7 @@ function transitionBill(store,actor,billId,action,data={}){
       if (!["POSTED","POSTED_BLOCKED","RELEASED"].includes(bill.status))
         throw new HttpError(409,`Cannot reverse bill in ${bill.status}`);
       if ((bill.paidAmountPaise||0)>0) throw new HttpError(409,"Bill has payments; use credit/debit note (P6)");
-      if (!["Approver","Admin"].includes(actor.role)) throw new HttpError(403,"Bill reversal needs Approver/Admin");
+      wave2.assertApprovalAuthority(store, actor, bill, "BILL", "reverse", ["Approver","Admin"]);
       for (const bi of billItemsOf(store,bill.id)) {
         if (bi.isFreight) continue;
         const q=qtyMilliAllowZero(bi.qty);
@@ -2934,9 +2977,8 @@ function transitionNote(store, actor, noteId, action, data={}) {
       if (note.status!=="DRAFT") throw new HttpError(409,`Cannot submit note in ${note.status}`);
       note.status="SUBMITTED"; note.submittedBy=actor.id;
     } else if (action==="approve") {
+      wave2.assertApprovalAuthority(store, actor, note, "NOTE", "approve", ["Approver","Admin"]);
       if (note.status!=="SUBMITTED") throw new HttpError(409,`Cannot approve note in ${note.status}`);
-      if (!["Approver","Admin"].includes(actor.role))
-        throw new HttpError(403,"Note approval needs Approver/Admin (N04)");
       if (note.createdBy===actor.id || note.submittedBy===actor.id)
         throw new HttpError(403,"SoD: creator/submitter cannot approve own note");
       note.status="APPROVED"; note.approvedBy=actor.id;
@@ -3177,16 +3219,14 @@ function transitionPayment(store, actor, paymentId, action, data={}) {
       if (pay.status!=="DRAFT") throw new HttpError(409,`Cannot submit payment in ${pay.status}`);
       pay.status="SUBMITTED"; pay.submittedBy=actor.id;
     } else if (action==="check") {
+      wave2.assertApprovalAuthority(store, actor, pay, "PAYMENT", "check", ["Checker","Admin"]);
       if (pay.status!=="SUBMITTED") throw new HttpError(409,`Cannot check payment in ${pay.status}`);
-      if (!["Checker","Admin"].includes(actor.role))
-        throw new HttpError(403,"Payment check needs Checker/Admin (3-step Maker-Checker-Approver)");
       if (pay.createdBy===actor.id || pay.submittedBy===actor.id)
         throw new HttpError(403,"SoD: maker cannot check own payment (Y05)");
       pay.status="CHECKED"; pay.checkedBy=actor.id;
     } else if (action==="approve") {
+      wave2.assertApprovalAuthority(store, actor, pay, "PAYMENT", "approve", ["Approver","Admin"]);
       if (pay.status!=="CHECKED") throw new HttpError(409,`Cannot approve payment in ${pay.status}; check first (3-step)`);
-      if (!["Approver","Admin"].includes(actor.role))
-        throw new HttpError(403,"Payment approval needs Approver/Admin (Y05)");
       if ([pay.createdBy,pay.submittedBy,pay.checkedBy].includes(actor.id))
         throw new HttpError(403,"SoD: maker/checker cannot approve payment (Y05)");
       pay.status="APPROVED"; pay.approvedBy=actor.id;
@@ -3244,8 +3284,7 @@ function transitionPayment(store, actor, paymentId, action, data={}) {
     } else if (action==="reverse") {
       if (pay.status==="CLEARED") throw new HttpError(409,"Cleared payment cannot be reversed; use bank reversal entry");
       if (pay.status!=="POSTED") throw new HttpError(409,`Cannot reverse payment in ${pay.status}`);
-      if (!["Approver","Admin"].includes(actor.role))
-        throw new HttpError(403,"Payment reversal needs Approver/Admin");
+      wave2.assertApprovalAuthority(store, actor, pay, "PAYMENT", "reverse", ["Approver","Admin"]);
       if (pay.voucherId) voucher = reverseVoucher(store,actor,pay.voucherId,
         dateOrNull(data.date,"date")||pay.postingDate);
       for (const a of allocsOf(store,pay.id)) {
@@ -3418,4 +3457,5 @@ module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   createGRN, postGRN, reverseGRN, grnView, issueStock, createSES, transitionSES, sesView, fimReconciliation,
   upsertTdsSection, simulateBill, createBill, postBill, transitionBill, billView, openBillableItems,
   createReturn, postReturn, createNote, transitionNote, noteView,
-  createPayment, transitionPayment, paymentView, openAdvances, releaseRetention, importLegacy, legacyCollections };
+  createPayment, transitionPayment, paymentView, openAdvances, releaseRetention, importLegacy, legacyCollections,
+  bankHmac, revealVendorBank, wave2 };

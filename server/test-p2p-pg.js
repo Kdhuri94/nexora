@@ -1,5 +1,5 @@
 "use strict";
-/* Wave 1 real-PostgreSQL probe (QA-01/QA-02/QA-09): schema v10 +
+/* Wave 1 real-PostgreSQL probe (QA-01/QA-02/QA-09): schema v11 +
    app_user privileges + SECURITY DEFINER sync + posted immutability.
    Requires embedded-postgres installed separately (not a runtime dep):
      npm i --no-save embedded-postgres   (run as non-root user)
@@ -36,8 +36,8 @@ async function main() {
     const trg = await owner.query(
       "SELECT count(*)::int c FROM pg_trigger WHERE tgname LIKE 'trg_p2p_%_guard'");
     console.log("EVIDENCE schema v" + mig.rows[0].v, "p2p guard triggers", trg.rows[0].c);
-    ok("schema v10 applied", mig.rows[0].v === 10);
-    ok("p2p guard triggers >=29", trg.rows[0].c >= 29, "count=" + trg.rows[0].c);
+    ok("schema v11 applied", mig.rows[0].v === 11);
+    ok("p2p guard triggers >=31", trg.rows[0].c >= 31, "count=" + trg.rows[0].c);
     const app = new Pool({ host: "127.0.0.1", port: 55433, user: "app_user",
       password: "AppPw123!x", database: "nexora" });
     try {
@@ -93,6 +93,13 @@ async function main() {
       store.p2pSchemaReady = true; store.p2pDocSchemaReady = true;
       store.p2pGrnSchemaReady = true; store.p2pBillSchemaReady = true;
       store.p2pPaySchemaReady = true; store.p2pSyncFnReady = true;
+      store.p2pWave2SchemaReady = true;
+      const wave2 = require(path.join(ROOT, "server/src/p2p-wave2"));
+      wave2.createAttachment(store, admin, company.id, { docType: "PO", docId: po.id,
+        filename: "po.pdf", mimeType: "application/pdf",
+        contentBase64: Buffer.from("%PDF-1.4\n%%EOF\n").toString("base64") });
+      wave2.createDelegation(store, admin, company.id, { delegateId: buyer.id,
+        docTypes: ["PR"], actions: ["approve"], validTo: "2099-12-31", reason: "probe" });
       await persist.makeSync(app, store)({ userId: admin.id });
       ok("sync via p2p_sync_row as app_user", true);
       const counts = await app.query(
@@ -197,6 +204,14 @@ async function main() {
         store2.p2pVendors.length === 2 && store2.p2pBills.length === 1
         && store2.p2pSyncFnReady === true);
       ok("request_hash persisted", !!store2.p2pBills[0].requestHash);
+      const w2 = await app.query("SELECT (SELECT count(*) FROM p2p_attachments)::int att,"
+        + "(SELECT count(*) FROM p2p_delegations)::int del,"
+        + "(SELECT count(*) FROM p2p_vendors WHERE bank_account_hmac IS NOT NULL)::int hmac");
+      console.log("EVIDENCE wave2 PG:", JSON.stringify(w2.rows[0]));
+      ok("wave2 attachment/delegation/bank-hmac persisted",
+        w2.rows[0].att === 1 && w2.rows[0].del === 1 && w2.rows[0].hmac >= 1);
+      await expectErr("app_user UPDATE p2p_attachments permission denied",
+        () => app.query("UPDATE p2p_attachments SET filename='x'"), /permission denied/);
     } finally { await app.end(); }
   } finally {
     await owner.end(); await pg.stop();

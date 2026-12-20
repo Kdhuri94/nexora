@@ -16,7 +16,8 @@
     "test:reports-pg": "node test-reports-pg.js",
     "test:log-redaction": "node test-log-redaction.js",
     "test:perf-pg": "node test-perf-pg.js",
-    "test:p2p": "node test-p2p.js"
+    "test:p2p": "node test-p2p.js",
+    "test:p2p-wave2": "node test-p2p-wave2.js"
   },
   "version": "6.2.0",
   "dependencies": {

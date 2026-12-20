@@ -1,4 +1,13 @@
 ## v10.5 — QA Wave 1 security/integrity/fixtures (2026-12-20)
+
+## v10.6 — QA Wave 2 (2026-12-20)
+- Attachments security, approval delegations with SoD, PO/GRN/Bill/
+  Payment PDFs, bank HMAC blind index + audited reveal, X-Request-Id
+  audit propagation, CSV mid-cell formula guard.
+- i18n en/mr/hi (128 keys parity), Documents tab, FIELD_SPEC/coverage,
+  full OpenAPI (95 paths/114 ops), schema v11.
+- Tests: Wave2 41, P2P 202, PG probe 23 — 0 failed.
+
 - Schema v10: app_user SELECT/INSERT only on P2P tables; SECURITY DEFINER
   p2p_sync_row with session/company checks; 30 posted-immutability guard
   triggers; ON DELETE RESTRICT FKs; partial unique UTR; T099 indexes.
