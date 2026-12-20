@@ -66,3 +66,9 @@ REVOKE DELETE ON grn_header, grn_item, ses_header, ses_item,
 -- P5 tables (schema v7)
 GRANT SELECT,INSERT,UPDATE ON p2p_tds_sections, bill_header, bill_item, bill_tds_breakup, retention_ledger TO app_user;
 REVOKE DELETE ON p2p_tds_sections, bill_header, bill_item, bill_tds_breakup, retention_ledger FROM app_user;
+
+-- v8 P6 notes/payments: app_user SELECT/INSERT/UPDATE, never DELETE
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='app_user') THEN
+  EXECUTE 'GRANT SELECT,INSERT,UPDATE ON note_header,note_item,payment_header,payment_alloc TO app_user';
+  EXECUTE 'REVOKE DELETE ON note_header,note_item,payment_header,payment_alloc FROM app_user';
+END IF; END $$;

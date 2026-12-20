@@ -110,3 +110,55 @@
   awaiting Kiran approval. After deploy logs show schema_migrations
   v7: delete MIGRATE_DATABASE_URL + APP_DB_PASSWORD; owner credential
   rotation still pending (deferred by Kiran).
+
+## P6 — Returns / DN-CN-SUB / Advances / Payments / Retention release (2026-12-20, Kiran approved "P6 build kar")
+- Return to vendor pre-bill GRN-RET: linked original GRN item, qty cap
+  accepted-invoiced-prior returns (N01 422), stock out MAP, PO received
+  qty restored, GL Dr GRNI Cr Inventory/WIP/Expense (central engine),
+  number in GRN series. Billed qty must use DN-RET.
+- Notes DN-QTY/DN-PRICE/DN-RET/CN-PRICE/SUB-DR/SUB-CR: Draft->Submitted->
+  Approved (Approver/Admin, creator/submitter SoD)->Posted->Reversed
+  (voucher reversal; qty/bill restore on note reversal NOT automatic —
+  disclosed, post compensating note). Reason mandatory (N02), vendor
+  note no/date/IRN fields, qty cap vs billed net of prior posted notes.
+  DN/CN/SUB-CR: Dr Trade Payables (+Dr TDS Payable if tdsAdjustment)
+  Cr Price Variance / (DN-RET Cr Inventory at PO value + variance)
+  Cr eligible Input GST, blocked ITC Cr Price Variance (cost).
+  SUB-DR: Dr Price Variance + eligible Input GST, Cr Payables/TDS,
+  affectsQty=false. Bill netPayable adjusted, paid status refreshed.
+- Payments PAY-ADV/PAY-BILL/PAY-ONACC/PAY-ADV-ADJ: 3-step
+  Maker->Checker->Approver SoD (Y05, maker!=checker!=approver),
+  Draft->Submitted->Checked->Approved->Posted->Cleared; reverse only
+  pre-clear (restores bill paid + advance balance). Bill-wise allocation
+  cap open amount (Y02), blocked/held/PAID bill barred, duplicate
+  UTR/instrument 409 (Y03), mode/instrument validation, future
+  posting barred, cash warning. PAY-ADV Dr Vendor Advance Cr Bank net
+  + Cr TDS Payable (TDS at payment, rate master/override, threshold),
+  advance balance + TDS base covered tracked, open-advances endpoint.
+  PAY-BILL Dr Payables (+on-account remainder Dr Vendor Advance)
+  Cr Bank/TDS; bill PARTIALLY_PAID/PAID. PAY-ADV-ADJ 0-cash clearing
+  Dr Payables Cr Vendor Advance, no bank ledger (J.4). NOTE: P5 bill
+  advanceRecovery is an unlinked deduction — do not also PAY-ADV-ADJ
+  the same amount (double count); operator discipline, disclosed.
+- Retention release: Approver/Admin, partial capped at balance,
+  Dr Retention Payable Cr Bank (or Cr Payables if toPayables),
+  retention_ledger release row + PARTIALLY_RELEASED/RELEASED.
+- Schema v8: note_header, note_item, payment_header, payment_alloc,
+  retention_ledger.payment_id/reason; app_user SELECT/INSERT/UPDATE
+  no DELETE. Server starts v2-v7 with Notes/Payments gated 503.
+  Doc flow NOTE/PAYMENT added.
+- Frontend v10.1: Purchase -> Server Notes (DN/CN) + Server Payments
+  (open bill/advance pickers, submit/check/approve/post/clear/reverse).
+- Tests: P2P 138/138 (23 new P6), server 36, reports 69, assistant 10,
+  log-redaction 10 — failing: none. Whole-DB Dr=Cr after P6 postings.
+  Verified: DN-PRICE payable 100000->90000, SUB-DR ->95000, advance
+  40000 TDS 800 net cash 39200, PAY-ADV-ADJ 0-cash balance 0 bill
+  PARTIALLY_PAID, PAY-BILL -> PAID, duplicate UTR 409, SoD 403s,
+  retention partial release 4000, GRN-RET PO received 10->9.
+- Gaps (honest): payment run/bank file, Rule 37, GSTR-2B, note-reversal
+  qty restore, advance-recovery linkage — Phase-2/P7+; logged-in live
+  flow + real-PG v8 NOT VERIFIED locally.
+- Next: P7 (reports/dashboard/AI feed) — NOT started, awaiting Kiran
+  approval. After deploy logs show schema_migrations v8: delete
+  MIGRATE_DATABASE_URL + APP_DB_PASSWORD; owner credential rotation
+  still pending (deferred by Kiran).

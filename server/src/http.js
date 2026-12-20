@@ -721,7 +721,101 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             store.p2pRetentionLedger.filter((x) => x.companyId === cid && !x.isDeleted),
             Object.fromEntries(url.searchParams)));
         }
-        if ((m = path.match(/^\/api\/p2p\/documents\/(PR|PO|BILL)\/([^/]+)\/flow$/)) && req.method === "GET") {
+        /* P6: Returns / Notes / Payments / Retention release */
+        const payGate = () => { billGate();
+          if (pool && store.p2pPaySchemaReady === false)
+            throw new HttpError(503, "P2P schema v8 (Notes/Payments) not migrated yet: MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove both"); };
+        if (path === "/api/p2p/returns" && req.method === "POST") {
+          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          payGate();
+          const out = p2pLib.createReturn(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/returns\/([^/]+)\/post$/)) && req.method === "POST") {
+          user = auth(req, "p2p:doc:create"); payGate();
+          const row = store.p2pGrns.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.postReturn(store, user, row.id));
+        }
+        if (path === "/api/p2p/notes" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          payGate();
+          const status = url.searchParams.get("status");
+          return send(req, res, 200, p2pLib.listPage(
+            store.p2pNotes.filter((x) => x.companyId === cid && !x.isDeleted
+              && (!status || x.status === status)).map((x) => p2pLib.noteView(store, x)),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/notes" && req.method === "POST") {
+          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          payGate();
+          const out = p2pLib.createNote(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/notes\/([^/]+)\/(submit|approve|post|reverse)$/)) && req.method === "POST") {
+          user = auth(req, ["submit","post"].includes(m[2]) ? "p2p:doc:create" : "p2p:doc:approve");
+          payGate();
+          const row = store.p2pNotes.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.transitionNote(store, user, row.id, m[2], body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/notes\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); payGate();
+          const row = store.p2pNotes.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { note: p2pLib.noteView(store, row) });
+        }
+        if (path === "/api/p2p/payments/open-advances" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          payGate();
+          return send(req, res, 200, p2pLib.listPage(
+            p2pLib.openAdvances(store, cid, Object.fromEntries(url.searchParams)),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/payments" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          payGate();
+          const status = url.searchParams.get("status");
+          return send(req, res, 200, p2pLib.listPage(
+            store.p2pPayments.filter((x) => x.companyId === cid && !x.isDeleted
+              && (!status || x.status === status)).map((x) => p2pLib.paymentView(store, x)),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/payments" && req.method === "POST") {
+          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          payGate();
+          const out = p2pLib.createPayment(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/payments\/([^/]+)\/(submit|check|approve|post|clear|reverse)$/)) && req.method === "POST") {
+          user = auth(req, ["submit","post","clear"].includes(m[2]) ? "p2p:doc:create" : "p2p:doc:approve");
+          payGate();
+          const row = store.p2pPayments.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.transitionPayment(store, user, row.id, m[2], body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/payments\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); payGate();
+          const row = store.p2pPayments.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { payment: p2pLib.paymentView(store, row) });
+        }
+        if ((m = path.match(/^\/api\/p2p\/retention\/([^/]+)\/release$/)) && req.method === "POST") {
+          user = auth(req, "p2p:doc:approve"); payGate();
+          const row = store.p2pRetentionLedger.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.releaseRetention(store, user, row.id, body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/documents\/(PR|PO|BILL|NOTE|PAYMENT)\/([^/]+)\/flow$/)) && req.method === "GET") {
           user = auth(req, "p2p:read"); docGate();
           const cid = needCompany(url.searchParams.get("companyId"));
           return send(req, res, 200, p2pLib.docFlow(store, cid, m[1], m[2]));

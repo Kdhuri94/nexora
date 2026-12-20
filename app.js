@@ -107,6 +107,7 @@ const PURCHASE_TABS = [
   ["serverBranches", "Server Branches"], ["serverVendors", "Server Vendors"], ["serverItems", "Server Items"],
   ["serverPr", "Server PR"], ["serverPo", "Server PO"],
   ["serverGrn", "Server GRN"], ["serverSes", "Server SES / RA"], ["serverBills", "Server Bills"],
+  ["serverNotes", "Server Notes (DN/CN)"], ["serverPayments", "Server Payments"],
   ["p2pConfig", "P2P Config"]
 ];
 
@@ -4124,7 +4125,7 @@ function renderPurchase() {
   }
   head.append(actions);
   bodyNode.append(head);
-  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "p2pConfig"].includes(purchaseTab)) {
+  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "serverNotes", "serverPayments", "p2pConfig"].includes(purchaseTab)) {
     renderServerP2P(purchaseTab, bodyNode); return;
   }
   const vendorName = (id) => vendorByIdIn(state, id)?.name || "—";
@@ -4814,6 +4815,140 @@ async function renderServerP2P(tab, bodyNode) {
       renderPurchase();
     });
     form.append(simBtn, btn); bodyNode.append(form, simOut);
+    return;
+  }
+
+  if (tab === "serverNotes") {
+    const [listR, billR, vendR] = await Promise.all([
+      api("/api/p2p/notes?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/bills?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/vendors?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true })]);
+    if (!listR.res.ok) return showErr(listR.data, listR.res);
+    const docs = listR.data.rows || [];
+    const act = (path, body) => async () => {
+      const r2 = await api(path, { method: "POST", quiet: true, body: JSON.stringify(body || {}) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      renderPurchase();
+    };
+    status.textContent = docs.length + " server notes (DN/CN/SUB) · Draft → Submitted → Approved (Approver, not creator) → Posted";
+    bodyNode.append(p2pTable(
+      [{ label: "NOTE" }, { label: "TYPE" }, { label: "VENDOR" }, { label: "BASIC" }, { label: "GST REV" },
+       { label: "TOTAL" }, { label: "REASON" }, { label: "STATUS" }, { label: "" }],
+      docs.map((d) => [d.number || d.tmpNumber, d.docType, d.vendorName || "",
+        money(d.basicPaise), money(d.gstPaise), money(d.totalPaise), d.reason, d.status,
+        actionCell([d.status === "DRAFT" ? smallBtn("Submit", act(`/api/p2p/notes/${d.id}/submit`)) : null,
+          d.status === "SUBMITTED" ? smallBtn("Approve", act(`/api/p2p/notes/${d.id}/approve`)) : null,
+          d.status === "APPROVED" ? smallBtn("Post", act(`/api/p2p/notes/${d.id}/post`)) : null,
+          d.status === "POSTED" ? smallBtn("Reverse", act(`/api/p2p/notes/${d.id}/reverse`)) : null
+        ].filter(Boolean))]),
+      "No server notes yet. Create a DN/CN/SUB against a posted bill below."));
+    const bills = (billR.data.rows || []).filter((b) => ["POSTED", "RELEASED", "PARTIALLY_PAID", "PAID"].includes(b.status));
+    const billItems = [];
+    bills.forEach((b) => (b.items || []).forEach((it) => billItems.push(
+      { bill: b, item: it })));
+    const form = el("div", "form-row");
+    spField(form, "noteType", "Note Type *", "text", "",
+      [["DN-PRICE", "DN-PRICE (rate diff)"], ["DN-QTY", "DN-QTY (short qty)"],
+       ["DN-RET", "DN-RET (return after bill)"], ["CN-PRICE", "CN-PRICE (vendor credit)"],
+       ["SUB-DR", "SUB-DR (rate hike, payable up)"], ["SUB-CR", "SUB-CR (payable down)"]]);
+    const vendOpts = (vendR.data.rows || []).map((v) => [v.id, v.code + " · " + v.name]);
+    spField(form, "noteVendorId", "Vendor *", "text", "", vendOpts.length ? vendOpts : [["", "Create Server Vendor first"]]);
+    spField(form, "noteBillItemIdx", "Bill Item *", "text", "",
+      billItems.length ? billItems.map((x, i) => [String(i),
+        (x.bill.number || x.bill.tmpNumber) + " · " + x.item.shortText + " · qty " + x.item.qty])
+        : [["", "Post a Server Bill first"]]);
+    spField(form, "noteQty", "Qty", "number", "1");
+    spField(form, "noteRate", "Rate ₹/unit *", "number", "");
+    spField(form, "noteGst", "GST %", "number", "18");
+    spField(form, "noteReason", "Reason *");
+    const btn = el("button", "primary", "Create Note (draft)"); btn.type = "button";
+    btn.addEventListener("click", async () => {
+      const x = billItems[Number(spVal("noteBillItemIdx"))] || {};
+      const r2 = await api("/api/p2p/notes", { method: "POST", quiet: true, body: JSON.stringify({
+        companyId, vendorId: spVal("noteVendorId"), docType: spVal("noteType"),
+        reason: spVal("noteReason"),
+        items: [{ billItemId: x.item && x.item.id, qty: spVal("noteQty") || "1",
+          unitPricePaise: toPaise(spVal("noteRate") || 0), gstRatePercent: spVal("noteGst") || "0" }] }) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = "Note draft " + r2.data.note.tmpNumber + " created. Submit → Approve → Post.";
+      renderPurchase();
+    });
+    form.append(btn); bodyNode.append(form);
+    return;
+  }
+
+  if (tab === "serverPayments") {
+    const [listR, billR, advR, vendR] = await Promise.all([
+      api("/api/p2p/payments?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/bills/open-for-payment?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/payments/open-advances?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/vendors?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true })]);
+    if (!listR.res.ok) return showErr(listR.data, listR.res);
+    const docs = listR.data.rows || [], openBills = billR.data.rows || [], advances = advR.data.rows || [];
+    const act = (path, body) => async () => {
+      const r2 = await api(path, { method: "POST", quiet: true, body: JSON.stringify(body || {}) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      renderPurchase();
+    };
+    status.textContent = docs.length + " server payments · 3-step Maker → Checker → Approver · open bills: "
+      + openBills.length + " · open advances: " + advances.length;
+    bodyNode.append(p2pTable(
+      [{ label: "PAYMENT" }, { label: "TYPE" }, { label: "VENDOR" }, { label: "AMOUNT" }, { label: "TDS" },
+       { label: "NET CASH" }, { label: "ADV BALANCE" }, { label: "UTR" }, { label: "STATUS" }, { label: "" }],
+      docs.map((d) => [d.number || d.tmpNumber, d.docType, d.vendorName || "",
+        money(d.amountPaise), money(d.tdsPaise), money(d.netCashPaise),
+        d.docType === "PAY-ADV" ? money(d.advanceBalancePaise) : "—", d.utrNo || "—", d.status,
+        actionCell([d.status === "DRAFT" ? smallBtn("Submit", act(`/api/p2p/payments/${d.id}/submit`)) : null,
+          d.status === "SUBMITTED" ? smallBtn("Check", act(`/api/p2p/payments/${d.id}/check`)) : null,
+          d.status === "CHECKED" ? smallBtn("Approve", act(`/api/p2p/payments/${d.id}/approve`)) : null,
+          d.status === "APPROVED" ? smallBtn("Post", act(`/api/p2p/payments/${d.id}/post`)) : null,
+          d.status === "POSTED" ? smallBtn("Clear", act(`/api/p2p/payments/${d.id}/clear`)) : null,
+          d.status === "POSTED" ? smallBtn("Reverse", act(`/api/p2p/payments/${d.id}/reverse`)) : null
+        ].filter(Boolean))]),
+      "No server payments yet. Create advance / bill payment / 0-cash advance adjustment below."));
+    const form = el("div", "form-row");
+    spField(form, "payType", "Payment Type *", "text", "",
+      [["PAY-BILL", "PAY-BILL (against bill)"], ["PAY-ADV", "PAY-ADV (advance)"],
+       ["PAY-ONACC", "PAY-ONACC (on account)"], ["PAY-ADV-ADJ", "PAY-ADV-ADJ (0-cash clearing)"]]);
+    const vendOpts = (vendR.data.rows || []).map((v) => [v.id, v.code + " · " + v.name]);
+    spField(form, "payVendorId", "Vendor *", "text", "", vendOpts.length ? vendOpts : [["", "Create Server Vendor first"]]);
+    spField(form, "payAmount", "Amount ₹ *", "number", "");
+    spField(form, "payMode", "Mode", "text", "",
+      [["NEFT", "NEFT"], ["RTGS", "RTGS"], ["IMPS", "IMPS"], ["UPI", "UPI"], ["CHEQUE", "CHEQUE"], ["CASH", "CASH"], ["CLEARING", "CLEARING (0-cash)"]]);
+    spField(form, "payUtr", "UTR / Instrument No");
+    spField(form, "payBank", "Bank Ledger Name", "text", "HDFC Bank");
+    spField(form, "payTdsRate", "TDS % (advance)", "number", "");
+    spField(form, "payBillIdx", "Open Bill (PAY-BILL / ADV-ADJ)", "text", "",
+      openBills.length ? openBills.map((b, i) => [String(i),
+        (b.number || b.tmpNumber) + " · " + (b.vendorName || "") + " · open " + money(b.openPaise)])
+        : [["", "No open bills"]]);
+    spField(form, "payAdvIdx", "Open Advance (ADV-ADJ)", "text", "",
+      advances.length ? advances.map((a, i) => [String(i),
+        (a.number || a.tmpNumber) + " · balance " + money(a.advanceBalancePaise)])
+        : [["", "No open advances"]]);
+    const btn = el("button", "primary", "Create Payment (draft)"); btn.type = "button";
+    btn.addEventListener("click", async () => {
+      const type = spVal("payType"), amt = toPaise(spVal("payAmount") || 0);
+      const allocs = [];
+      if (type === "PAY-BILL" || type === "PAY-ADV-ADJ") {
+        const b = openBills[Number(spVal("payBillIdx"))];
+        if (b) allocs.push({ billId: b.id, amountPaise: amt });
+      }
+      if (type === "PAY-ADV-ADJ") {
+        const a = advances[Number(spVal("payAdvIdx"))];
+        if (a) allocs.push({ advancePaymentId: a.id, amountPaise: amt });
+      }
+      const r2 = await api("/api/p2p/payments", { method: "POST", quiet: true, body: JSON.stringify({
+        companyId, vendorId: spVal("payVendorId"), docType: type, amountPaise: amt,
+        mode: type === "PAY-ADV-ADJ" ? "CLEARING" : spVal("payMode"),
+        utrNo: spVal("payUtr") || null, bankLedgerName: spVal("payBank"),
+        tdsRatePercent: spVal("payTdsRate") || null, allocations: allocs }) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = "Payment draft " + r2.data.payment.tmpNumber
+        + " created. Submit → Check → Approve → Post.";
+      renderPurchase();
+    });
+    form.append(btn); bodyNode.append(form);
     return;
   }
 

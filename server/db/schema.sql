@@ -683,3 +683,71 @@ CREATE TABLE IF NOT EXISTS retention_ledger (
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO schema_migrations(version) VALUES (7) ON CONFLICT (version) DO NOTHING;
 COMMIT;
+
+-- ===== v8: P6 Returns(via grn_header GRN-RET) / DN-CN-SUB / Payments =====
+CREATE TABLE IF NOT EXISTS note_header (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid, vendor_id uuid NOT NULL, doc_type text NOT NULL
+    CHECK (doc_type IN ('DN-QTY','DN-PRICE','DN-RET','CN-PRICE','SUB-DR','SUB-CR')),
+  number text, tmp_number text, original_bill_id uuid,
+  vendor_note_no text, vendor_note_date date, vendor_note_irn text,
+  reason_code text, reason text NOT NULL, posting_date date NOT NULL,
+  affects_qty boolean NOT NULL DEFAULT true,
+  basic_paise bigint NOT NULL DEFAULT 0, po_value_paise bigint NOT NULL DEFAULT 0,
+  variance_paise bigint NOT NULL DEFAULT 0, cgst_paise bigint NOT NULL DEFAULT 0,
+  sgst_paise bigint NOT NULL DEFAULT 0, igst_paise bigint NOT NULL DEFAULT 0,
+  gst_paise bigint NOT NULL DEFAULT 0, eligible_gst_paise bigint NOT NULL DEFAULT 0,
+  blocked_gst_paise bigint NOT NULL DEFAULT 0,
+  tds_adjustment_paise bigint NOT NULL DEFAULT 0, total_paise bigint NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'DRAFT'
+    CHECK (status IN ('DRAFT','SUBMITTED','APPROVED','POSTED','REVERSED')),
+  voucher_id uuid, reversal_of_id uuid, reversed_by_id uuid,
+  created_by uuid, submitted_by uuid, approved_by uuid, posted_by uuid,
+  input jsonb, idempotency_key text, is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS note_item (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  note_id uuid NOT NULL REFERENCES note_header(id), item_no int NOT NULL,
+  original_bill_item_id uuid, original_grn_item_id uuid, po_item_id uuid,
+  short_text text, qty numeric NOT NULL, uom text,
+  unit_price_paise bigint NOT NULL DEFAULT 0, price_unit int NOT NULL DEFAULT 1,
+  basic_paise bigint NOT NULL DEFAULT 0, po_value_paise bigint NOT NULL DEFAULT 0,
+  variance_paise bigint NOT NULL DEFAULT 0, gst_rate_percent numeric NOT NULL DEFAULT 0,
+  cgst_paise bigint NOT NULL DEFAULT 0, sgst_paise bigint NOT NULL DEFAULT 0,
+  igst_paise bigint NOT NULL DEFAULT 0, gst_paise bigint NOT NULL DEFAULT 0,
+  eligible_gst_paise bigint NOT NULL DEFAULT 0, blocked_gst_paise bigint NOT NULL DEFAULT 0,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS payment_header (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid, vendor_id uuid NOT NULL, doc_type text NOT NULL
+    CHECK (doc_type IN ('PAY-ADV','PAY-BILL','PAY-ONACC','PAY-ADV-ADJ')),
+  number text, tmp_number text, posting_date date NOT NULL, payment_date date,
+  mode text, bank_ledger_id uuid, bank_ledger_name text, utr_no text,
+  instrument_date date, currency text NOT NULL DEFAULT 'INR',
+  amount_paise bigint NOT NULL CHECK (amount_paise > 0),
+  tds_section text, tds_paise bigint NOT NULL DEFAULT 0,
+  tds_base_covered_paise bigint NOT NULL DEFAULT 0,
+  net_cash_paise bigint NOT NULL DEFAULT 0,
+  advance_balance_paise bigint NOT NULL DEFAULT 0, po_id uuid,
+  status text NOT NULL DEFAULT 'DRAFT'
+    CHECK (status IN ('DRAFT','SUBMITTED','CHECKED','APPROVED','POSTED','CLEARED','REVERSED','CANCELLED')),
+  voucher_id uuid, reversal_of_id uuid, reversed_by_id uuid, cleared_date date,
+  created_by uuid, submitted_by uuid, checked_by uuid, approved_by uuid, posted_by uuid,
+  narration text, input jsonb, idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS payment_alloc (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  payment_id uuid NOT NULL REFERENCES payment_header(id),
+  bill_id uuid, advance_payment_id uuid,
+  amount_paise bigint NOT NULL CHECK (amount_paise > 0),
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_note_company_status ON note_header(company_id,status);
+CREATE INDEX IF NOT EXISTS idx_pay_company_status ON payment_header(company_id,status);
+CREATE INDEX IF NOT EXISTS idx_pay_alloc_bill ON payment_alloc(bill_id);
+ALTER TABLE retention_ledger ADD COLUMN IF NOT EXISTS payment_id uuid;
+ALTER TABLE retention_ledger ADD COLUMN IF NOT EXISTS reason text;
+INSERT INTO schema_migrations(version) VALUES (8) ON CONFLICT DO NOTHING;

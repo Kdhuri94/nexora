@@ -83,13 +83,17 @@ const P2P_TABLES = [
   ["p2pBills", "bill_header", ["id","companyId","branchId","vendorId","number","tmpNumber","docType","isRcm","vendorInvoiceNo","vendorInvoiceDate","vendorInvoiceFy","postingDate","irn","irnDate","currency","paymentTermsDays","dueDate","msmeDueDate","placeOfSupplyStateCode","posRuleUsed","enteredGrossPaise","basicPaise","poValuePaise","variancePaise","cgstPaise","sgstPaise","igstPaise","gstPaise","eligibleGstPaise","blockedGstPaise","grossPaise","retentionPaise","retentionPercent","securityDepositPaise","advanceRecoveryPaise","fimRecoveryPaise","otherRecoveriesPaise","tdsSection","tdsBasePaise","tdsPaise","rcmGstPaise","netPayablePaise","paidAmountPaise","status","paymentHold","blockReasons","warnings","voucherId","reversalOfId","reversedById","createdBy","postedBy","releasedBy","releaseReason","headerText","input","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pBillItems", "bill_item", ["id","companyId","billId","itemNo","poItemId","grnItemId","sesItemId","itemId","shortText","qty","uom","unitPricePaise","priceUnit","basicPaise","poValuePaise","variancePaise","gstRatePercent","cgstPaise","sgstPaise","igstPaise","gstPaise","itcEligibility","itcPercent","eligibleGstPaise","blockedGstPaise","hsnSac","accountAssignmentCat","glLedgerId","costCentre","projectId","itemText","isDeleted","version","createdAt","updatedAt"]],
   ["p2pBillTdsBreakup", "bill_tds_breakup", ["id","companyId","billId","vendorId","section","rateType","basePaise","ratePercent","taxPaise","certNo","isDeleted","version","createdAt","updatedAt"]],
-  ["p2pRetentionLedger", "retention_ledger", ["id","companyId","billId","vendorId","docType","amountPaise","balancePaise","status","date","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pRetentionLedger", "retention_ledger", ["id","companyId","billId","vendorId","docType","amountPaise","balancePaise","status","date","paymentId","reason","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pNotes", "note_header", ["id","companyId","branchId","vendorId","docType","number","tmpNumber","originalBillId","vendorNoteNo","vendorNoteDate","vendorNoteIrn","reasonCode","reason","postingDate","affectsQty","basicPaise","poValuePaise","variancePaise","cgstPaise","sgstPaise","igstPaise","gstPaise","eligibleGstPaise","blockedGstPaise","tdsAdjustmentPaise","totalPaise","status","voucherId","reversalOfId","reversedById","createdBy","submittedBy","approvedBy","postedBy","input","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pNoteItems", "note_item", ["id","companyId","noteId","itemNo","originalBillItemId","originalGrnItemId","poItemId","shortText","qty","uom","unitPricePaise","priceUnit","basicPaise","poValuePaise","variancePaise","gstRatePercent","cgstPaise","sgstPaise","igstPaise","gstPaise","eligibleGstPaise","blockedGstPaise","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pPayments", "payment_header", ["id","companyId","branchId","vendorId","docType","number","tmpNumber","postingDate","paymentDate","mode","bankLedgerId","bankLedgerName","utrNo","instrumentDate","currency","amountPaise","tdsSection","tdsPaise","tdsBaseCoveredPaise","netCashPaise","advanceBalancePaise","poId","status","voucherId","reversalOfId","reversedById","clearedDate","createdBy","submittedBy","checkedBy","approvedBy","postedBy","narration","input","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pPaymentAllocs", "payment_alloc", ["id","companyId","paymentId","billId","advancePaymentId","amountPaise","isDeleted","version","createdAt","updatedAt"]],
 ];
 const snake = (k) => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())
   .replace("gstin", "gstin").replace("ifsc", "ifsc");
 const UUID_FIELDS = new Set(["id","companyId","branchId","reconciliationLedgerId","advanceLedgerId",
   "createdBy","approvedBy","defaultGlLedgerId","preferredVendorId","entityId",
-  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId","grnId","originalGrnItemId","sesId","sesItemId","voucherId","reversalOfId","reversedById","certifiedBy","acceptedBy","postedBy","docId","billId","grnItemId","releasedBy"]);
+  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId","grnId","originalGrnItemId","sesId","sesItemId","voucherId","reversalOfId","reversedById","certifiedBy","acceptedBy","postedBy","docId","billId","grnItemId","releasedBy","originalBillId","noteId","originalBillItemId","poItemId","bankLedgerId","checkedBy","paymentId","advancePaymentId"]);
 async function loadP2P(pool, store) {
   const exists = await pool.query(
     "SELECT to_regclass('public.p2p_branches') AS t").catch(() => null);
@@ -103,6 +107,9 @@ async function loadP2P(pool, store) {
   const billExists = await pool.query(
     "SELECT to_regclass('public.bill_header') AS t").catch(() => null);
   store.p2pBillSchemaReady = !!(billExists && billExists.rows[0].t);
+  const payExists = await pool.query(
+    "SELECT to_regclass('public.payment_header') AS t").catch(() => null);
+  store.p2pPaySchemaReady = !!(payExists && payExists.rows[0].t);
   const existing = new Set((await pool.query(
     "SELECT table_name FROM information_schema.tables WHERE table_schema='public'"))
     .rows.map((r) => r.table_name));
@@ -128,6 +135,9 @@ async function syncP2P(client, store) {
       && !(store[key] || []).length) continue;
     if (store.p2pBillSchemaReady === false
       && ["p2p_tds_sections","bill_header","bill_item","bill_tds_breakup","retention_ledger"].includes(table)
+      && !(store[key] || []).length) continue;
+    if (store.p2pPaySchemaReady === false
+      && ["note_header","note_item","payment_header","payment_alloc"].includes(table)
       && !(store[key] || []).length) continue;
     const cols = fields.map(snake);
     const updates = cols.slice(1).map((c) => `${c}=EXCLUDED.${c}`).join(",");
@@ -286,5 +296,5 @@ async function syncOnce(pool, store) {
   } finally { client.release(); }
 }
 
-const EXPECTED_SCHEMA_VERSION = 7;
+const EXPECTED_SCHEMA_VERSION = 8;
 module.exports = { connect, ensureSchema, ensureAppRole, loadState, makeSync, uuidify, EXPECTED_SCHEMA_VERSION };

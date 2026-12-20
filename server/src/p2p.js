@@ -102,6 +102,8 @@ function ensureP2P(store) {
   store.p2pBillTdsBreakup = store.p2pBillTdsBreakup || [];
   store.p2pRetentionLedger = store.p2pRetentionLedger || [];
   store.p2pTdsSections = store.p2pTdsSections || [];
+  store.p2pNotes = store.p2pNotes || []; store.p2pNoteItems = store.p2pNoteItems || [];
+  store.p2pPayments = store.p2pPayments || []; store.p2pPaymentAllocs = store.p2pPaymentAllocs || [];
   return store;
 }
 
@@ -1250,7 +1252,28 @@ function docFlow(store, companyId, type, id) {
         const po=pi&&store.p2pPos.find((x)=>x.id===pi.poId); addPo(po);
         if (po) edges.push({from:"PO:"+po.id,to:"BILL:"+b.id,qty:bi.qty,uom:bi.uom}); }
     }
-  } else throw new HttpError(404, "Document flow type must be PR, PO or BILL");
+  } else if (type === "NOTE") {
+    ensureP2P(store);
+    const n = store.p2pNotes.find((x)=>x.id===id && x.companyId===companyId && !x.isDeleted);
+    if (!n) throw new HttpError(404, "Not found");
+    nodes.push({type:"NOTE",id:n.id,number:n.number||n.tmpNumber,status:n.status,totalPaise:n.totalPaise});
+    if (n.originalBillId) { const b=store.p2pBills.find((x)=>x.id===n.originalBillId);
+      if (b) { nodes.push({type:"BILL",id:b.id,number:b.number||b.tmpNumber,status:b.status,totalPaise:b.grossPaise});
+        edges.push({from:"BILL:"+b.id,to:"NOTE:"+n.id}); } }
+  } else if (type === "PAYMENT") {
+    ensureP2P(store);
+    const pay = store.p2pPayments.find((x)=>x.id===id && x.companyId===companyId && !x.isDeleted);
+    if (!pay) throw new HttpError(404, "Not found");
+    nodes.push({type:"PAYMENT",id:pay.id,number:pay.number||pay.tmpNumber,status:pay.status,totalPaise:pay.amountPaise});
+    for (const a of store.p2pPaymentAllocs.filter((x)=>x.paymentId===pay.id && !x.isDeleted)) {
+      if (a.billId) { const b=store.p2pBills.find((x)=>x.id===a.billId);
+        if (b && !nodes.some((n)=>n.id===b.id)) { nodes.push({type:"BILL",id:b.id,number:b.number||b.tmpNumber,status:b.status,totalPaise:b.grossPaise});
+          edges.push({from:"BILL:"+b.id,to:"PAYMENT:"+pay.id,amountPaise:a.amountPaise}); } }
+      if (a.advancePaymentId) { const adv=store.p2pPayments.find((x)=>x.id===a.advancePaymentId);
+        if (adv && !nodes.some((n)=>n.id===adv.id)) { nodes.push({type:"PAYMENT",id:adv.id,number:adv.number||adv.tmpNumber,status:adv.status,totalPaise:adv.amountPaise});
+          edges.push({from:"PAYMENT:"+adv.id,to:"PAYMENT:"+pay.id,amountPaise:a.amountPaise}); } }
+    }
+  } else throw new HttpError(404, "Document flow type must be PR, PO, BILL, NOTE or PAYMENT");
   return { nodes, edges };
 }
 
@@ -2220,6 +2243,648 @@ function openBillableItems(store,companyId,q={}){
   return rows;
 }
 
+/* ===== P6: Returns, DN/CN/SUB notes, Advances, Payments, Retention =====
+   Return to vendor pre-bill (GRN-RET 122): Dr GRNI Cr Inventory/WIP/Exp,
+   stock out, PO received qty restored. Post-bill DN-RET nets the same
+   via Dr Trade Payables Cr Inventory + Price Variance + Input GST rev.
+   DN/CN/SUB-CR reduce payable; SUB-DR increases it (value only,
+   affectsQty=false). Payments 3-step Maker->Checker->Approver SoD,
+   bill-wise allocation, advance with TDS at payment stage,
+   PAY-ADV-ADJ 0-cash clearing Dr REC Cr Vendor Advance (J.4).
+   Retention partial release Dr Retention Payable Cr Bank/REC. */
+const NOTE_TYPES = ["DN-QTY","DN-PRICE","DN-RET","CN-PRICE","SUB-DR","SUB-CR"];
+const PAY_TYPES = ["PAY-ADV","PAY-BILL","PAY-ONACC","PAY-ADV-ADJ"];
+function p6Vendor(store, companyId, vendorId) {
+  const vendor = store.p2pVendors.find((x)=>x.id===vendorId && x.companyId===companyId && !x.isDeleted);
+  if (!vendor) throw new HttpError(400,"vendorId unknown for this company");
+  if (vendor.approvalStatus!=="Approved") throw new HttpError(409,"Vendor is not approved");
+  return vendor;
+}
+function recLedgerFor(store, companyId, vendor) {
+  const l = vendor.reconciliationLedgerId
+    ? store.ledgers.find((x)=>x.id===vendor.reconciliationLedgerId && x.companyId===companyId) : null;
+  return l || ensureLedger(store,companyId,"Trade Payables","Sundry Creditors","Liabilities");
+}
+function bankLedgerFor(store, companyId, data) {
+  const ref = str(data.bankLedgerId || data.bankLedgerName, 120);
+  if (!ref) throw new HttpError(400,"bankLedgerId (or bankLedgerName) is required for cash payment (Y03)");
+  const byId = store.ledgers.find((x)=>x.id===ref && x.companyId===companyId);
+  if (byId) return byId;
+  return ensureLedger(store,companyId,ref,"Bank Accounts","Assets",false);
+}
+const billOpenPaise = (b) => Math.max(0,(b.netPayablePaise||0)-(b.paidAmountPaise||0));
+function refreshBillPaidStatus(bill) {
+  if (!["POSTED","RELEASED","PARTIALLY_PAID","PAID"].includes(bill.status)) return;
+  const paid = bill.paidAmountPaise||0;
+  bill.status = paid<=0 ? (bill.status==="PAID"||bill.status==="PARTIALLY_PAID" ? "POSTED" : bill.status)
+    : paid >= (bill.netPayablePaise||0) ? "PAID" : "PARTIALLY_PAID";
+}
+/* ---- Return to vendor (pre-bill, GRN-RET) ---- */
+function createReturn(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    if (data.idempotencyKey) { const dup=store.p2pGrns.find((x)=>x.companyId===companyId
+      && x.idempotencyKey===data.idempotencyKey);
+      if (dup) return { grn: grnView(store,dup), idempotent:true }; }
+    if (!Array.isArray(data.items) || !data.items.length)
+      throw new HttpError(400,"Return needs at least 1 item");
+    const docDate = dateOrNull(data.docDate,"docDate") || nowISO().slice(0,10);
+    const postingDate = dateOrNull(data.postingDate,"postingDate") || docDate;
+    if (docDate > postingDate) throw new HttpError(400,"docDate cannot be after postingDate");
+    if (postingDate > nowISO().slice(0,10)) throw new HttpError(400,"postingDate cannot be in future");
+    if (!str(data.reason,500)) throw new HttpError(400,"return reason is required (N02)");
+    const lines = data.items.map((raw,idx)=>{
+      const gi = store.p2pGrnItems.find((x)=>x.id===raw.grnItemId && x.companyId===companyId && !x.isDeleted);
+      if (!gi) throw new HttpError(400,`items[${idx}].grnItemId unknown for this company`);
+      const grn = store.p2pGrns.find((x)=>x.id===gi.grnId);
+      if (!grn || grn.status!=="POSTED") throw new HttpError(409,"Original GRN is not POSTED (N01)");
+      const qty = qtyMilli(raw.qty, `items[${idx}].qty`);
+      const priorRet = store.p2pGrnItems.filter((x)=>x.originalGrnItemId===gi.id && !x.isDeleted
+        && (store.p2pGrns.find((g)=>g.id===x.grnId)||{}).status==="POSTED"
+        && (store.p2pGrns.find((g)=>g.id===x.grnId)||{}).docType==="GRN-RET")
+        .reduce((s,x)=>s+qtyMilliAllowZero(x.acceptedQty),0);
+      const open = qtyMilliAllowZero(gi.acceptedQty)-qtyMilliAllowZero(gi.invoicedQty)-priorRet;
+      if (qty > open) throw new HttpError(422,
+        `Return qty ${fmtQty(qty)} exceeds uninvoiced accepted qty ${fmtQty(Math.max(0,open))} (N01); billed qty needs DN-RET`);
+      const poItem = store.p2pPoItems.find((x)=>x.id===gi.poItemId);
+      const valuePaise = qtyMilliAllowZero(gi.acceptedQty)
+        ? roundHalfUpDiv(gi.valuePaise*qty, qtyMilliAllowZero(gi.acceptedQty)) : 0;
+      return { raw, gi, grn, poItem, qty, valuePaise };
+    });
+    const first = lines[0].grn;
+    if (lines.some((l)=>l.grn.poId!==first.poId))
+      throw new HttpError(400,"One return = one PO");
+    const ret = { id:uid(), companyId, branchId:first.branchId, poId:first.poId,
+      vendorId:first.vendorId, docType:"GRN-RET", number:null,
+      tmpNumber:"TMP-RET-"+uid().slice(0,8).toUpperCase(), docDate, postingDate,
+      challanNo: str(data.challanNo,100)||("RET-"+first.challanNo),
+      challanDate: docDate, vehicleNo: upper(data.vehicleNo,20).replace(/\s/g,"")||null,
+      transporter: str(data.transporter,200)||null, lrNo: str(data.lrNo,100)||null,
+      ewayBillNo: str(data.ewayBillNo,20)||null, gateEntryNo: null,
+      headerText: str(data.reason,500), status:"DRAFT",
+      totalValuePaise: lines.reduce((s,l)=>s+l.valuePaise,0), voucherId:null,
+      reversalOfId:first.id, reversedById:null, createdBy:actor.id, postedBy:null,
+      idempotencyKey: str(data.idempotencyKey,100)||null,
+      isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
+    store.p2pGrns.push(ret);
+    lines.forEach((l,idx)=>store.p2pGrnItems.push({ id:uid(), companyId, grnId:ret.id,
+      itemNo:idx+1, poItemId:l.gi.poItemId, originalGrnItemId:l.gi.id,
+      itemId:l.gi.itemId||null, shortText:l.gi.shortText, uom:l.gi.uom, poQty:l.gi.poQty,
+      receivedQty:fmtQty(l.qty), acceptedQty:fmtQty(l.qty), rejectedQty:"0",
+      rejectionReason:null, storageLocation:l.gi.storageLocation,
+      batchNo:l.gi.batchNo, serialNo:l.gi.serialNo, stockType:l.gi.stockType,
+      unitCostPaise: l.qty?roundHalfUpDiv(l.valuePaise*1000,l.qty):0,
+      valuePaise:l.valuePaise, invoicedQty:"0",
+      overDeliveryOverrideApproved:false, overrideReason:null,
+      remarks:str(data.reason,500), isDeleted:false, version:1,
+      createdAt:nowISO(), updatedAt:nowISO() }));
+    store.audit(actor,"p2p.return.create","p2p_grn",ret.id,null,
+      {tmpNumber:ret.tmpNumber,totalValuePaise:ret.totalValuePaise,reason:ret.headerText});
+    return { grn: grnView(store,ret) };
+  });
+}
+function postReturn(store, actor, grnId) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const ret = store.p2pGrns.find((x)=>x.id===grnId && !x.isDeleted);
+    if (!ret) throw new HttpError(404,"Not found");
+    if (ret.docType!=="GRN-RET") throw new HttpError(409,"Not a return document; use GRN post");
+    if (ret.status!=="DRAFT") throw new HttpError(409,`Cannot post return in ${ret.status}`);
+    const items = grnItemsOf(store,ret.id);
+    if (!ret.number) ret.number = allocateNumber(store,ret.companyId,"GRN",ret.postingDate,ret.branchId).formatted;
+    const crByLedger = new Map();
+    for (const gi of items) { if (!gi.valuePaise) continue;
+      const it = store.p2pPoItems.find((x)=>x.id===gi.poItemId);
+      const led = debitLedgerFor(store,ret.companyId,it);
+      crByLedger.set(led.id,(crByLedger.get(led.id)||0)+gi.valuePaise); }
+    let voucher = null;
+    if (ret.totalValuePaise>0) {
+      const lines = [{ledgerId:grniLedger(store,ret.companyId).id,
+        debitPaise:ret.totalValuePaise, creditPaise:0}]
+        .concat([...crByLedger.entries()].map(([ledgerId,amt])=>
+          ({ledgerId,debitPaise:0,creditPaise:amt})));
+      voucher = postJournal(store,actor,{companyId:ret.companyId,date:ret.postingDate,
+        series:"GRN",type:"Return to Vendor",source:"p2p",
+        narration:`Return ${ret.number} ${ret.headerText||""}`,lines,
+        idempotencyKey:"return:"+ret.id});
+      ret.voucherId = voucher.id;
+    }
+    for (const gi of items) {
+      const it = store.p2pPoItems.find((x)=>x.id===gi.poItemId);
+      it.receivedQty = fmtQty(Math.max(0,qtyMilliAllowZero(it.receivedQty)-qtyMilliAllowZero(gi.acceptedQty)));
+      refreshPoItemReceipt(it); it.version=(it.version||1)+1; it.updatedAt=nowISO();
+      if (qtyMilliAllowZero(gi.acceptedQty)>0 && (it.accountAssignmentCat||"STOCK")==="STOCK")
+        inventoryMove(store,actor,{companyId:ret.companyId,branchId:ret.branchId,
+          storageLocation:gi.storageLocation,itemId:gi.itemId,
+          itemKey:gi.itemId||("TXT:"+gi.shortText.toUpperCase()),shortText:gi.shortText,
+          uom:gi.uom,qtyMilliDelta:-qtyMilliAllowZero(gi.acceptedQty),
+          valuePaiseDelta:-gi.valuePaise,docType:"GRN-RET",docId:ret.id,date:ret.postingDate});
+    }
+    ret.status="POSTED"; ret.postedBy=actor.id;
+    ret.version=(ret.version||1)+1; ret.updatedAt=nowISO();
+    store.audit(actor,"p2p.return.post","p2p_grn",ret.id,{status:"DRAFT"},
+      {status:"POSTED",number:ret.number,totalValuePaise:ret.totalValuePaise,voucherId:ret.voucherId});
+    return { grn: grnView(store,ret), voucher };
+  });
+}
+/* ---- DN / CN / SUB notes ---- */
+const noteItemsOf = (store,id)=>store.p2pNoteItems.filter((i)=>i.noteId===id && !i.isDeleted)
+  .sort((a,b)=>a.itemNo-b.itemNo);
+function noteView(store,n){ const vendor=store.p2pVendors.find((x)=>x.id===n.vendorId);
+  return { ...n, vendorCode:vendor&&vendor.code, vendorName:vendor&&vendor.name,
+    items:noteItemsOf(store,n.id) }; }
+function computeNote(store, companyId, data, excludeNoteId=null) {
+  ensureP2P(store);
+  const vendor = p6Vendor(store, companyId, data.vendorId);
+  const branch = resolveBranch(store, companyId, data.branchId||data.branchCode);
+  const docType = oneOf(data.docType, NOTE_TYPES, "docType", "DN-PRICE");
+  const affectsQty = !docType.startsWith("SUB-");
+  const postingDate = dateOrNull(data.postingDate,"postingDate") || nowISO().slice(0,10);
+  if (postingDate > nowISO().slice(0,10)) throw new HttpError(400,"postingDate cannot be in future");
+  if (!str(data.reason,500)) throw new HttpError(400,"reason is required (N02)");
+  if (!Array.isArray(data.items) || !data.items.length)
+    throw new HttpError(400,"Note needs at least 1 item");
+  const warnings = [];
+  const lines = data.items.map((raw,idx)=>{
+    let bill=null, billItem=null, grnItem=null, poItem=null;
+    if (raw.billItemId) {
+      billItem = store.p2pBillItems.find((x)=>x.id===raw.billItemId && x.companyId===companyId && !x.isDeleted);
+      if (!billItem) throw new HttpError(400,`items[${idx}].billItemId unknown for this company`);
+      bill = store.p2pBills.find((x)=>x.id===billItem.billId);
+      if (!bill || !POSTED_BILL_STATUSES.includes(bill.status))
+        throw new HttpError(409,"Original bill is not posted (N01)");
+      if (bill.vendorId!==vendor.id) throw new HttpError(400,"Bill vendor does not match note vendor");
+      if (billItem.grnItemId) grnItem = store.p2pGrnItems.find((x)=>x.id===billItem.grnItemId);
+      if (billItem.poItemId) poItem = store.p2pPoItems.find((x)=>x.id===billItem.poItemId);
+    } else if (raw.grnItemId) {
+      grnItem = store.p2pGrnItems.find((x)=>x.id===raw.grnItemId && x.companyId===companyId && !x.isDeleted);
+      if (!grnItem) throw new HttpError(400,`items[${idx}].grnItemId unknown for this company`);
+      poItem = store.p2pPoItems.find((x)=>x.id===grnItem.poItemId);
+    }
+    const qtyMilliVal = raw.qty!==undefined ? qtyMilli(raw.qty,`items[${idx}].qty`)
+      : billItem ? qtyMilli(billItem.qty) : qtyMilli(raw.qty,`items[${idx}].qty`);
+    if (billItem && affectsQty) {
+      const prior = store.p2pNoteItems.filter((x)=>x.originalBillItemId===billItem.id && !x.isDeleted
+        && x.noteId!==excludeNoteId
+        && (store.p2pNotes.find((n)=>n.id===x.noteId)||{}).status==="POSTED"
+        && (store.p2pNotes.find((n)=>n.id===x.noteId)||{}).affectsQty)
+        .reduce((s,x)=>s+qtyMilliAllowZero(x.qty),0);
+      if (qtyMilliVal > qtyMilli(billItem.qty)-prior)
+        throw new HttpError(422,`Note qty exceeds billed qty net of prior notes (N01)`);
+    }
+    const unitPricePaise = intPaise(raw.unitPricePaise,"unitPricePaise")
+      ?? (billItem?billItem.unitPricePaise:null);
+    if (unitPricePaise===null) throw new HttpError(400,`items[${idx}].unitPricePaise is required`);
+    const priceUnit = Number(raw.priceUnit||(billItem&&billItem.priceUnit)||1);
+    const basicPaise = roundHalfUpDiv(qtyMilliVal*unitPricePaise, 1000*priceUnit);
+    const poValuePaise = billItem && qtyMilliAllowZero(billItem.qty)
+      ? roundHalfUpDiv(billItem.poValuePaise*qtyMilliVal, qtyMilli(billItem.qty))
+      : grnItem && qtyMilliAllowZero(grnItem.acceptedQty)
+        ? roundHalfUpDiv(grnItem.valuePaise*qtyMilliVal, qtyMilliAllowZero(grnItem.acceptedQty)) : 0;
+    const gstRatePercent = decimal(raw.gstRatePercent,"gstRatePercent",{max:100})
+      ?? (billItem?String(billItem.gstRatePercent):"0");
+    const gstPaise = pctOfPaise(basicPaise, gstRatePercent);
+    /* split GST like the original bill item (intra vs inter) */
+    let cgstPaise=0, sgstPaise=0, igstPaise=0;
+    if (billItem && billItem.gstPaise>0) {
+      cgstPaise = roundHalfUpDiv(gstPaise*billItem.cgstPaise, billItem.gstPaise);
+      sgstPaise = roundHalfUpDiv(gstPaise*billItem.sgstPaise, billItem.gstPaise);
+      igstPaise = gstPaise-cgstPaise-sgstPaise;
+    } else if (vendor.stateCode && branch.stateCode && vendor.stateCode===branch.stateCode
+        && !["sez","import"].includes(vendor.gstRegistrationType)) {
+      cgstPaise = Math.ceil(gstPaise/2); sgstPaise = gstPaise-cgstPaise;
+    } else igstPaise = gstPaise;
+    const itcPercent = billItem ? String(billItem.itcPercent) : "100";
+    const elig = (c)=>pctOfPaise(c,itcPercent);
+    const eligibleCgstPaise=elig(cgstPaise), eligibleSgstPaise=elig(sgstPaise),
+      eligibleIgstPaise=elig(igstPaise);
+    const eligibleGstPaise = eligibleCgstPaise+eligibleSgstPaise+eligibleIgstPaise;
+    return { raw, bill, billItem, grnItem, poItem,
+      shortText: str(raw.shortText,200)||(billItem&&billItem.shortText)||(grnItem&&grnItem.shortText)||"Note item",
+      qty:fmtQty(qtyMilliVal), qtyMilli:qtyMilliVal,
+      uom: upper(raw.uom,10)||(billItem&&billItem.uom)||"NOS",
+      unitPricePaise, priceUnit, basicPaise, poValuePaise,
+      variancePaise: basicPaise-poValuePaise, gstRatePercent,
+      cgstPaise, sgstPaise, igstPaise, gstPaise,
+      eligibleCgstPaise, eligibleSgstPaise, eligibleIgstPaise,
+      eligibleGstPaise, blockedGstPaise: gstPaise-eligibleGstPaise };
+  });
+  const sum=(k)=>lines.reduce((s,l)=>s+l[k],0);
+  const basicPaise=sum("basicPaise"), gstPaise=sum("gstPaise");
+  const tdsAdjustmentPaise = intPaise(data.tdsAdjustmentPaise,"tdsAdjustmentPaise")||0;
+  if (tdsAdjustmentPaise > basicPaise+gstPaise)
+    throw new HttpError(422,"tdsAdjustmentPaise exceeds note total");
+  const bills = [...new Set(lines.map((l)=>l.bill).filter(Boolean))];
+  if (bills.some((b)=>(b.paidAmountPaise||0)>0) && tdsAdjustmentPaise>0)
+    warnings.push("TDS adjustment on a paid bill: verify challan not already paid (N05, VERIFY WITH CA)");
+  const totals = { basicPaise, poValuePaise:sum("poValuePaise"),
+    variancePaise:sum("variancePaise"), cgstPaise:sum("cgstPaise"),
+    sgstPaise:sum("sgstPaise"), igstPaise:sum("igstPaise"), gstPaise,
+    eligibleGstPaise:sum("eligibleGstPaise"), blockedGstPaise:sum("blockedGstPaise"),
+    tdsAdjustmentPaise, totalPaise: basicPaise+gstPaise };
+  return { vendor, branch, docType, affectsQty, postingDate, lines, totals, warnings,
+    originalBillId: bills.length===1?bills[0].id:null };
+}
+function createNote(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    if (data.idempotencyKey) { const dup=store.p2pNotes.find((x)=>x.companyId===companyId
+      && x.idempotencyKey===data.idempotencyKey);
+      if (dup) return { note: noteView(store,dup), idempotent:true }; }
+    const c = computeNote(store, companyId, data);
+    const note = { id:uid(), companyId, branchId:c.branch.id, vendorId:c.vendor.id,
+      docType:c.docType, number:null, tmpNumber:"TMP-NOTE-"+uid().slice(0,8).toUpperCase(),
+      originalBillId:c.originalBillId,
+      vendorNoteNo:str(data.vendorNoteNo,100)||null,
+      vendorNoteDate:dateOrNull(data.vendorNoteDate,"vendorNoteDate"),
+      vendorNoteIrn:upper(data.vendorNoteIrn,64)||null,
+      reasonCode:oneOf(data.reasonCode,["QUALITY","SHORT_SUPPLY","PRICE_DIFF","RETURN","RATE_HIKE","OTHER"],"reasonCode","OTHER"),
+      reason:str(data.reason,500), postingDate:c.postingDate, affectsQty:c.affectsQty,
+      ...c.totals, status:"DRAFT", voucherId:null, reversalOfId:null, reversedById:null,
+      createdBy:actor.id, submittedBy:null, approvedBy:null, postedBy:null,
+      input:data, idempotencyKey:str(data.idempotencyKey,100)||null,
+      isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
+    store.p2pNotes.push(note);
+    c.lines.forEach((l,idx)=>store.p2pNoteItems.push({ id:uid(), companyId, noteId:note.id,
+      itemNo:idx+1, originalBillItemId:l.billItem?l.billItem.id:null,
+      originalGrnItemId:l.grnItem?l.grnItem.id:null,
+      poItemId:l.poItem?l.poItem.id:null, shortText:l.shortText, qty:l.qty, uom:l.uom,
+      unitPricePaise:l.unitPricePaise, priceUnit:l.priceUnit, basicPaise:l.basicPaise,
+      poValuePaise:l.poValuePaise, variancePaise:l.variancePaise,
+      gstRatePercent:l.gstRatePercent, cgstPaise:l.cgstPaise, sgstPaise:l.sgstPaise,
+      igstPaise:l.igstPaise, gstPaise:l.gstPaise,
+      eligibleGstPaise:l.eligibleGstPaise, blockedGstPaise:l.blockedGstPaise,
+      isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() }));
+    store.audit(actor,"p2p.note.create","p2p_note",note.id,null,
+      {tmpNumber:note.tmpNumber,docType:note.docType,totalPaise:note.totalPaise,warnings:c.warnings});
+    return { note: noteView(store,note), warnings:c.warnings };
+  });
+}
+function transitionNote(store, actor, noteId, action, data={}) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const note = store.p2pNotes.find((x)=>x.id===noteId && !x.isDeleted);
+    if (!note) throw new HttpError(404,"Not found");
+    const old = note.status; let voucher=null;
+    if (action==="submit") {
+      if (note.status!=="DRAFT") throw new HttpError(409,`Cannot submit note in ${note.status}`);
+      note.status="SUBMITTED"; note.submittedBy=actor.id;
+    } else if (action==="approve") {
+      if (note.status!=="SUBMITTED") throw new HttpError(409,`Cannot approve note in ${note.status}`);
+      if (!["Approver","Admin"].includes(actor.role))
+        throw new HttpError(403,"Note approval needs Approver/Admin (N04)");
+      if (note.createdBy===actor.id || note.submittedBy===actor.id)
+        throw new HttpError(403,"SoD: creator/submitter cannot approve own note");
+      note.status="APPROVED"; note.approvedBy=actor.id;
+    } else if (action==="post") {
+      if (note.status!=="APPROVED") throw new HttpError(409,`Cannot post note in ${note.status}; submit + approve first`);
+      const c = computeNote(store, note.companyId,
+        { ...(note.input||{}), vendorId:note.vendorId, branchId:note.branchId }, note.id);
+      Object.assign(note, c.totals);
+      const series = note.docType.startsWith("CN") ? "CN" : "DN";
+      if (!note.number) note.number = allocateNumber(store,note.companyId,series,note.postingDate,note.branchId).formatted;
+      const cid=note.companyId, t=c.totals;
+      const led=(name,group,root,control=true)=>ensureLedger(store,cid,name,group,root,control);
+      const dr=new Map(), cr=new Map();
+      const add=(map,ledger,amt)=>{ if(amt) map.set(ledger.id,(map.get(ledger.id)||0)+amt); };
+      const rec = recLedgerFor(store,cid,c.vendor);
+      const prd = led("Purchase Price Variance","Indirect Expenses","Expenses",false);
+      const isDebit = note.docType==="SUB-DR"; // increases payable
+      if (isDebit) {
+        add(dr,prd,t.basicPaise);
+        add(dr,led("Input CGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleCgstPaise,0));
+        add(dr,led("Input SGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleSgstPaise,0));
+        add(dr,led("Input IGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleIgstPaise,0));
+        add(dr,prd,t.blockedGstPaise);
+        add(cr,rec,t.totalPaise-t.tdsAdjustmentPaise);
+        add(cr,led("TDS Payable","Duties & Taxes","Liabilities"),t.tdsAdjustmentPaise);
+      } else {
+        add(dr,rec,t.totalPaise-t.tdsAdjustmentPaise);
+        add(dr,led("TDS Payable","Duties & Taxes","Liabilities"),t.tdsAdjustmentPaise);
+        if (note.docType==="DN-RET") {
+          for (const l of c.lines) {
+            const led2 = l.poItem ? debitLedgerFor(store,cid,l.poItem)
+              : led("Inventory - Stock in Hand","Current Assets","Assets");
+            add(cr,led2,l.poValuePaise||l.basicPaise);
+          }
+          if (t.variancePaise>0) add(cr,prd,t.variancePaise);
+          if (t.variancePaise<0) add(dr,prd,-t.variancePaise);
+        } else add(cr,prd,t.basicPaise);
+        add(cr,led("Input CGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleCgstPaise,0));
+        add(cr,led("Input SGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleSgstPaise,0));
+        add(cr,led("Input IGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleIgstPaise,0));
+        add(cr,prd,t.blockedGstPaise);
+      }
+      const lines=[...dr.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:amt,creditPaise:0}))
+        .concat([...cr.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:0,creditPaise:amt})));
+      voucher = postJournal(store,actor,{companyId:cid,date:note.postingDate,series,
+        type:"Debit/Credit Note",source:"p2p",
+        narration:`${note.docType} ${note.number} ${note.reason}`,lines,
+        idempotencyKey:"note:"+note.id});
+      note.voucherId=voucher.id;
+      /* quantities + bill payable */
+      for (const l of c.lines) {
+        if (note.affectsQty && l.billItem) {
+          if (l.grnItem) { l.grnItem.invoicedQty=fmtQty(Math.max(0,qtyMilliAllowZero(l.grnItem.invoicedQty)-l.qtyMilli));
+            l.grnItem.version=(l.grnItem.version||1)+1; l.grnItem.updatedAt=nowISO(); }
+          if (l.poItem) { l.poItem.invoicedQty=fmtQty(Math.max(0,qtyMilliAllowZero(l.poItem.invoicedQty)-l.qtyMilli));
+            if (note.docType==="DN-RET") {
+              l.poItem.receivedQty=fmtQty(Math.max(0,qtyMilliAllowZero(l.poItem.receivedQty)-l.qtyMilli));
+              if (l.grnItem && (l.poItem.accountAssignmentCat||"STOCK")==="STOCK")
+                inventoryMove(store,actor,{companyId:cid,branchId:note.branchId,
+                  storageLocation:l.grnItem.storageLocation,itemId:l.grnItem.itemId,
+                  itemKey:l.grnItem.itemId||("TXT:"+l.grnItem.shortText.toUpperCase()),
+                  shortText:l.grnItem.shortText,uom:l.uom,qtyMilliDelta:-l.qtyMilli,
+                  valuePaiseDelta:-l.poValuePaise,docType:"DN-RET",docId:note.id,date:note.postingDate});
+            }
+            refreshPoItemInvoiced(l.poItem);
+            l.poItem.version=(l.poItem.version||1)+1; l.poItem.updatedAt=nowISO(); }
+        }
+        if (l.bill) {
+          const share = c.lines.length===1 ? t.totalPaise-t.tdsAdjustmentPaise
+            : l.basicPaise+l.gstPaise;
+          l.bill.netPayablePaise = Math.max(0,(l.bill.netPayablePaise||0)
+            + (isDebit?share:-share));
+          refreshBillPaidStatus(l.bill);
+          l.bill.version=(l.bill.version||1)+1; l.bill.updatedAt=nowISO();
+        }
+      }
+      note.status="POSTED"; note.postedBy=actor.id;
+    } else if (action==="reverse") {
+      if (note.status!=="POSTED") throw new HttpError(409,`Cannot reverse note in ${note.status}`);
+      if (!["Approver","Admin"].includes(actor.role))
+        throw new HttpError(403,"Note reversal needs Approver/Admin");
+      if (note.voucherId) voucher = reverseVoucher(store,actor,note.voucherId,
+        dateOrNull(data.date,"date")||note.postingDate);
+      note.status="REVERSED"; note.reversedById=voucher?voucher.id:null;
+      /* qty/bill restore on reversal is NOT automatic: disclosed gap,
+         operator posts a compensating note (posted docs immutable). */
+    } else throw new HttpError(404,"Unknown note action");
+    note.version=(note.version||1)+1; note.updatedAt=nowISO();
+    store.audit(actor,"p2p.note."+action,"p2p_note",note.id,{status:old},
+      {status:note.status,number:note.number,totalPaise:note.totalPaise});
+    return { note: noteView(store,note), voucher };
+  });
+}
+/* ---- Payments & advances ---- */
+const allocsOf = (store,id)=>store.p2pPaymentAllocs.filter((a)=>a.paymentId===id && !a.isDeleted);
+function paymentView(store,p){ const vendor=store.p2pVendors.find((x)=>x.id===p.vendorId);
+  return { ...p, vendorCode:vendor&&vendor.code, vendorName:vendor&&vendor.name,
+    allocations:allocsOf(store,p.id) }; }
+function validatePayment(store, companyId, data, excludePaymentId=null) {
+  const vendor = p6Vendor(store, companyId, data.vendorId);
+  if (vendor.status!=="Active") throw new HttpError(409,"Vendor is blocked (V09/Y02)");
+  const branch = resolveBranch(store, companyId, data.branchId||data.branchCode);
+  const docType = oneOf(data.docType, PAY_TYPES, "docType", "PAY-BILL");
+  const postingDate = dateOrNull(data.postingDate,"postingDate") || nowISO().slice(0,10);
+  if (postingDate > nowISO().slice(0,10)) throw new HttpError(400,"postingDate cannot be in future (Y08)");
+  const mode = oneOf(data.mode,["NEFT","RTGS","IMPS","UPI","CHEQUE","CASH","CLEARING"],"mode",
+    docType==="PAY-ADV-ADJ"?"CLEARING":"NEFT");
+  const amountPaise = intPaise(data.amountPaise,"amountPaise");
+  if (!amountPaise) throw new HttpError(400,"amountPaise must be > 0");
+  const utrNo = upper(data.utrNo||data.instrumentNo,60)||null;
+  if (["NEFT","RTGS","CHEQUE"].includes(mode) && docType!=="PAY-ADV-ADJ" && !utrNo)
+    throw new HttpError(400,"instrument/UTR number required for NEFT/RTGS/CHEQUE (Y03)");
+  if (utrNo && store.p2pPayments.some((p)=>p.companyId===companyId && p.utrNo===utrNo
+      && p.id!==excludePaymentId && !p.isDeleted && !["REVERSED","CANCELLED"].includes(p.status)))
+    throw new HttpError(409,`Duplicate UTR/instrument ${utrNo} (Y03)`);
+  const warnings=[];
+  if (mode==="CASH") warnings.push("Cash payment: check statutory cash limit (Y08, VERIFY WITH CA)");
+  const allocs = Array.isArray(data.allocations)?data.allocations:[];
+  let billAllocPaise=0, advAllocPaise=0;
+  const checked = allocs.map((raw,idx)=>{
+    const amt = intPaise(raw.amountPaise,"allocations.amountPaise");
+    if (!amt) throw new HttpError(400,`allocations[${idx}].amountPaise must be > 0`);
+    if (raw.billId) {
+      const bill = store.p2pBills.find((x)=>x.id===raw.billId && x.companyId===companyId && !x.isDeleted);
+      if (!bill) throw new HttpError(400,`allocations[${idx}].billId unknown for this company`);
+      if (bill.vendorId!==vendor.id) throw new HttpError(400,"Bill vendor does not match payment vendor");
+      if (!["POSTED","RELEASED","PARTIALLY_PAID"].includes(bill.status) || bill.paymentHold)
+        throw new HttpError(409,`Bill ${bill.number||bill.tmpNumber} is ${bill.status}${bill.paymentHold?" HOLD":""}; payment barred (Y02)`);
+      if (amt > billOpenPaise(bill))
+        throw new HttpError(422,`Allocation exceeds bill open amount ${billOpenPaise(bill)} paise (Y02)`);
+      billAllocPaise += amt;
+      return { bill, advance:null, amountPaise:amt };
+    }
+    if (raw.advancePaymentId) {
+      const adv = store.p2pPayments.find((x)=>x.id===raw.advancePaymentId && x.companyId===companyId && !x.isDeleted);
+      if (!adv) throw new HttpError(400,`allocations[${idx}].advancePaymentId unknown`);
+      if (adv.docType!=="PAY-ADV" || adv.status!=="POSTED" && adv.status!=="CLEARED")
+        throw new HttpError(409,"Advance is not a posted PAY-ADV");
+      if (adv.vendorId!==vendor.id) throw new HttpError(400,"Advance vendor does not match payment vendor");
+      if (amt > (adv.advanceBalancePaise||0))
+        throw new HttpError(422,`Advance allocation exceeds balance ${adv.advanceBalancePaise||0} paise (Y09)`);
+      advAllocPaise += amt;
+      return { bill:null, advance:adv, amountPaise:amt };
+    }
+    throw new HttpError(400,`allocations[${idx}] needs billId or advancePaymentId`);
+  });
+  if (docType==="PAY-BILL") {
+    if (!billAllocPaise) throw new HttpError(400,"PAY-BILL needs at least 1 bill allocation (Y01)");
+    if (billAllocPaise > amountPaise)
+      throw new HttpError(422,"Bill allocations exceed payment amount (Y01)");
+  }
+  if (docType==="PAY-ADV-ADJ") {
+    if (!billAllocPaise || billAllocPaise!==advAllocPaise || billAllocPaise!==amountPaise)
+      throw new HttpError(422,"PAY-ADV-ADJ: bill allocations = advance allocations = amount, net cash 0 (Y09)");
+  }
+  if ((docType==="PAY-ADV"||docType==="PAY-ONACC") && allocs.length)
+    throw new HttpError(400,`${docType} takes no allocations`);
+  /* TDS at advance/payment stage (earlier of credit or payment) */
+  let tdsPaise=0, tdsBaseCoveredPaise=0;
+  const section = upper(data.tdsSection||"",20)||null;
+  if (section || data.tdsRatePercent!==undefined) {
+    const master = section ? tdsSectionFor(store,companyId,section,postingDate) : null;
+    const rate = data.tdsRatePercent!==undefined&&data.tdsRatePercent!==null
+      ? decimal(data.tdsRatePercent,"tdsRatePercent",{max:100})
+      : master ? String(master.ratePercent) : null;
+    if (rate===null) throw new HttpError(400,
+      `TDS section ${section} has no rate master; create p2p tds-section (VERIFY WITH CA)`);
+    const threshold = master ? (master.thresholdPaise||0) : 0;
+    if (amountPaise > threshold) { tdsPaise = pctOfPaise(amountPaise, rate);
+      tdsBaseCoveredPaise = amountPaise; }
+  }
+  const netCashPaise = docType==="PAY-ADV-ADJ" ? 0 : amountPaise - tdsPaise;
+  if (netCashPaise < 0) throw new HttpError(422,"TDS exceeds payment amount");
+  return { vendor, branch, docType, postingDate, mode, amountPaise, utrNo,
+    checked, billAllocPaise, advAllocPaise, tdsSection:section, tdsPaise,
+    tdsBaseCoveredPaise, netCashPaise, warnings };
+}
+function createPayment(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    if (data.idempotencyKey) { const dup=store.p2pPayments.find((x)=>x.companyId===companyId
+      && x.idempotencyKey===data.idempotencyKey);
+      if (dup) return { payment: paymentView(store,dup), idempotent:true }; }
+    const c = validatePayment(store, companyId, data);
+    const bank = c.docType==="PAY-ADV-ADJ" ? null : bankLedgerFor(store, companyId, data);
+    const pay = { id:uid(), companyId, branchId:c.branch.id, vendorId:c.vendor.id,
+      docType:c.docType, number:null, tmpNumber:"TMP-PAY-"+uid().slice(0,8).toUpperCase(),
+      postingDate:c.postingDate, paymentDate:dateOrNull(data.paymentDate,"paymentDate")||c.postingDate,
+      mode:c.mode, bankLedgerId:bank?bank.id:null, bankLedgerName:bank?bank.name:null,
+      utrNo:c.utrNo, instrumentDate:dateOrNull(data.instrumentDate,"instrumentDate"),
+      currency:upper(data.currency,3)||"INR", amountPaise:c.amountPaise,
+      tdsSection:c.tdsSection, tdsPaise:c.tdsPaise,
+      tdsBaseCoveredPaise:c.tdsBaseCoveredPaise, netCashPaise:c.netCashPaise,
+      advanceBalancePaise: c.docType==="PAY-ADV" ? c.amountPaise : 0,
+      poId:str(data.poId,80)||null, status:"DRAFT", voucherId:null,
+      reversalOfId:null, reversedById:null, clearedDate:null,
+      createdBy:actor.id, submittedBy:null, checkedBy:null, approvedBy:null, postedBy:null,
+      narration:str(data.narration,500)||null, input:data,
+      idempotencyKey:str(data.idempotencyKey,100)||null,
+      isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
+    store.p2pPayments.push(pay);
+    c.checked.forEach((a)=>store.p2pPaymentAllocs.push({ id:uid(), companyId,
+      paymentId:pay.id, billId:a.bill?a.bill.id:null,
+      advancePaymentId:a.advance?a.advance.id:null, amountPaise:a.amountPaise,
+      isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() }));
+    store.audit(actor,"p2p.payment.create","p2p_payment",pay.id,null,
+      {tmpNumber:pay.tmpNumber,docType:pay.docType,amountPaise:pay.amountPaise,
+       netCashPaise:pay.netCashPaise,warnings:c.warnings});
+    return { payment: paymentView(store,pay), warnings:c.warnings };
+  });
+}
+function transitionPayment(store, actor, paymentId, action, data={}) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const pay = store.p2pPayments.find((x)=>x.id===paymentId && !x.isDeleted);
+    if (!pay) throw new HttpError(404,"Not found");
+    const old = pay.status; let voucher=null;
+    if (action==="submit") {
+      if (pay.status!=="DRAFT") throw new HttpError(409,`Cannot submit payment in ${pay.status}`);
+      pay.status="SUBMITTED"; pay.submittedBy=actor.id;
+    } else if (action==="check") {
+      if (pay.status!=="SUBMITTED") throw new HttpError(409,`Cannot check payment in ${pay.status}`);
+      if (!["Checker","Admin"].includes(actor.role))
+        throw new HttpError(403,"Payment check needs Checker/Admin (3-step Maker-Checker-Approver)");
+      if (pay.createdBy===actor.id || pay.submittedBy===actor.id)
+        throw new HttpError(403,"SoD: maker cannot check own payment (Y05)");
+      pay.status="CHECKED"; pay.checkedBy=actor.id;
+    } else if (action==="approve") {
+      if (pay.status!=="CHECKED") throw new HttpError(409,`Cannot approve payment in ${pay.status}; check first (3-step)`);
+      if (!["Approver","Admin"].includes(actor.role))
+        throw new HttpError(403,"Payment approval needs Approver/Admin (Y05)");
+      if ([pay.createdBy,pay.submittedBy,pay.checkedBy].includes(actor.id))
+        throw new HttpError(403,"SoD: maker/checker cannot approve payment (Y05)");
+      pay.status="APPROVED"; pay.approvedBy=actor.id;
+    } else if (action==="post") {
+      if (pay.status!=="APPROVED") throw new HttpError(409,`Cannot post payment in ${pay.status}; submit-check-approve first`);
+      const c = validatePayment(store, pay.companyId,
+        { ...(pay.input||{}), vendorId:pay.vendorId, branchId:pay.branchId,
+          docType:pay.docType, amountPaise:pay.amountPaise,
+          allocations: allocsOf(store,pay.id).map((a)=>({billId:a.billId,
+            advancePaymentId:a.advancePaymentId, amountPaise:a.amountPaise})) }, pay.id);
+      if (!pay.number) pay.number = allocateNumber(store,pay.companyId,"PAYMENT",pay.postingDate,pay.branchId).formatted;
+      const cid=pay.companyId;
+      const led=(name,group,root,control=true)=>ensureLedger(store,cid,name,group,root,control);
+      const dr=new Map(), cr=new Map();
+      const add=(map,ledger,amt)=>{ if(amt) map.set(ledger.id,(map.get(ledger.id)||0)+amt); };
+      const rec = recLedgerFor(store,cid,c.vendor);
+      const advLed = led("Vendor Advance","Loans & Advances","Assets");
+      if (pay.docType==="PAY-ADV" || pay.docType==="PAY-ONACC") add(dr,advLed,pay.amountPaise);
+      else {
+        add(dr,rec,c.billAllocPaise);
+        if (pay.docType==="PAY-BILL" && pay.amountPaise>c.billAllocPaise)
+          add(dr,advLed,pay.amountPaise-c.billAllocPaise); // on-account remainder
+      }
+      if (pay.docType==="PAY-ADV-ADJ") add(cr,advLed,c.advAllocPaise);
+      else {
+        const bank = store.ledgers.find((x)=>x.id===pay.bankLedgerId && x.companyId===cid)
+          || bankLedgerFor(store,cid,pay.input||{});
+        add(cr,bank,pay.netCashPaise);
+        add(cr,led("TDS Payable","Duties & Taxes","Liabilities"),pay.tdsPaise);
+      }
+      const lines=[...dr.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:amt,creditPaise:0}))
+        .concat([...cr.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:0,creditPaise:amt})));
+      voucher = postJournal(store,actor,{companyId:cid,date:pay.postingDate,series:"PAY",
+        type:"Vendor Payment",source:"p2p",
+        narration:`${pay.docType} ${pay.number} ${pay.narration||""}`,lines,
+        idempotencyKey:"payment:"+pay.id});
+      pay.voucherId=voucher.id;
+      for (const a of c.checked) {
+        if (a.bill) { a.bill.paidAmountPaise=(a.bill.paidAmountPaise||0)+a.amountPaise;
+          refreshBillPaidStatus(a.bill);
+          a.bill.version=(a.bill.version||1)+1; a.bill.updatedAt=nowISO(); }
+        if (a.advance) { a.advance.advanceBalancePaise=Math.max(0,
+            (a.advance.advanceBalancePaise||0)-a.amountPaise);
+          a.advance.version=(a.advance.version||1)+1; a.advance.updatedAt=nowISO(); }
+      }
+      pay.status="POSTED"; pay.postedBy=actor.id;
+    } else if (action==="clear") {
+      if (pay.status!=="POSTED") throw new HttpError(409,`Cannot clear payment in ${pay.status}`);
+      pay.status="CLEARED";
+      pay.clearedDate=dateOrNull(data.clearedDate,"clearedDate")||nowISO().slice(0,10);
+    } else if (action==="reverse") {
+      if (pay.status==="CLEARED") throw new HttpError(409,"Cleared payment cannot be reversed; use bank reversal entry");
+      if (pay.status!=="POSTED") throw new HttpError(409,`Cannot reverse payment in ${pay.status}`);
+      if (!["Approver","Admin"].includes(actor.role))
+        throw new HttpError(403,"Payment reversal needs Approver/Admin");
+      if (pay.voucherId) voucher = reverseVoucher(store,actor,pay.voucherId,
+        dateOrNull(data.date,"date")||pay.postingDate);
+      for (const a of allocsOf(store,pay.id)) {
+        if (a.billId) { const bill=store.p2pBills.find((x)=>x.id===a.billId);
+          if (bill) { bill.paidAmountPaise=Math.max(0,(bill.paidAmountPaise||0)-a.amountPaise);
+            refreshBillPaidStatus(bill); bill.version=(bill.version||1)+1; bill.updatedAt=nowISO(); } }
+        if (a.advancePaymentId) { const adv=store.p2pPayments.find((x)=>x.id===a.advancePaymentId);
+          if (adv) { adv.advanceBalancePaise=(adv.advanceBalancePaise||0)+a.amountPaise;
+            adv.version=(adv.version||1)+1; adv.updatedAt=nowISO(); } }
+      }
+      if (pay.docType==="PAY-ADV") pay.advanceBalancePaise=0;
+      pay.status="REVERSED"; pay.reversedById=voucher?voucher.id:null;
+    } else throw new HttpError(404,"Unknown payment action");
+    pay.version=(pay.version||1)+1; pay.updatedAt=nowISO();
+    store.audit(actor,"p2p.payment."+action,"p2p_payment",pay.id,{status:old},
+      {status:pay.status,number:pay.number,amountPaise:pay.amountPaise,netCashPaise:pay.netCashPaise});
+    return { payment: paymentView(store,pay), voucher };
+  });
+}
+function openAdvances(store, companyId, q={}) {
+  ensureP2P(store);
+  return store.p2pPayments.filter((p)=>p.companyId===companyId && !p.isDeleted
+    && p.docType==="PAY-ADV" && ["POSTED","CLEARED"].includes(p.status)
+    && (p.advanceBalancePaise||0)>0 && (!q.vendorId || p.vendorId===q.vendorId))
+    .map((p)=>paymentView(store,p));
+}
+/* ---- Retention release (partial supported) ---- */
+function releaseRetention(store, actor, retentionId, data={}) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    if (!["Approver","Admin"].includes(actor.role))
+      throw new HttpError(403,"Retention release needs Approver/Admin");
+    const row = store.p2pRetentionLedger.find((x)=>x.id===retentionId && !x.isDeleted);
+    if (!row) throw new HttpError(404,"Not found");
+    const amountPaise = intPaise(data.amountPaise,"amountPaise") || row.balancePaise;
+    if (!amountPaise || amountPaise > (row.balancePaise||0))
+      throw new HttpError(422,`Release exceeds retention balance ${row.balancePaise||0} paise`);
+    const vendor = p6Vendor(store, row.companyId, row.vendorId);
+    const postingDate = dateOrNull(data.postingDate,"postingDate") || nowISO().slice(0,10);
+    const toPayables = bool(data.toPayables);
+    const bank = toPayables ? null : bankLedgerFor(store, row.companyId, data);
+    const cid=row.companyId;
+    const retLed = ensureLedger(store,cid,"Retention Payable","Current Liabilities","Liabilities");
+    const crLed = toPayables ? recLedgerFor(store,cid,vendor) : bank;
+    const voucher = postJournal(store,actor,{companyId:cid,date:postingDate,series:"PAY",
+      type:"Retention Release",source:"p2p",
+      narration:`Retention release ${str(data.reason,200)||""}`,
+      lines:[{ledgerId:retLed.id,debitPaise:amountPaise,creditPaise:0},
+             {ledgerId:crLed.id,debitPaise:0,creditPaise:amountPaise}],
+      idempotencyKey: data.idempotencyKey ? "retrel:"+data.idempotencyKey : null});
+    row.balancePaise = (row.balancePaise||0)-amountPaise;
+    row.status = row.balancePaise===0 ? "RELEASED" : "PARTIALLY_RELEASED";
+    row.version=(row.version||1)+1; row.updatedAt=nowISO();
+    const rel = { id:uid(), companyId:cid, billId:row.billId, vendorId:row.vendorId,
+      docType:"RETENTION_RELEASE", amountPaise:-amountPaise,
+      balancePaise:row.balancePaise, status:row.status, date:postingDate,
+      paymentId:voucher.id, reason:str(data.reason,500)||null,
+      isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
+    store.p2pRetentionLedger.push(rel);
+    store.audit(actor,"p2p.retention.release","retention_ledger",row.id,
+      {balancePaise:row.balancePaise+amountPaise},
+      {releasedPaise:amountPaise,balancePaise:row.balancePaise,toPayables,voucherId:voucher.id});
+    return { retention: row, release: rel, voucher };
+  });
+}
+
 module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   createBranch, updateBranch, resolveBranch,
   createVendor, createItem, requestChange, decideChange, approveVendor,
@@ -2227,4 +2892,6 @@ module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   upsertBudget, createPR, transitionPR, prView, openPrItems,
   createPO, updatePO, transitionPO, poView, openPoItems, docFlow, pricePo,
   createGRN, postGRN, reverseGRN, grnView, createSES, transitionSES, sesView, fimReconciliation,
-  upsertTdsSection, simulateBill, createBill, postBill, transitionBill, billView, openBillableItems };
+  upsertTdsSection, simulateBill, createBill, postBill, transitionBill, billView, openBillableItems,
+  createReturn, postReturn, createNote, transitionNote, noteView,
+  createPayment, transitionPayment, paymentView, openAdvances, releaseRetention };

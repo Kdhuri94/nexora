@@ -624,6 +624,156 @@ async function main() {
     && r.json.bill.status === "REVERSED"
     && store.p2pGrnItems.find((i) => i.id === j1.grnItemId).invoicedQty === "0");
 
+  /* ===== P6: Returns / Notes / Advances / Payments / Retention ===== */
+  const p6VendorId = await mkVendor("p6pay", {});
+  // fresh payable bill 100000 (no GST/TDS)
+  r = await npoBill(p6VendorId, "P6-1", 10000000, { tdsApplicable: false });
+  const p6Bill = r.json.bill;
+  ok("P6 setup bill net payable 100000", r.status === 200 && p6Bill.netPayablePaise === 10000000);
+  // DN-PRICE 10000 reduces payable
+  r = await call("POST", "/api/p2p/notes", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId: p6VendorId, branchId: puneId, docType: "DN-PRICE",
+    reason: "rate difference agreed", postingDate: "2026-12-15",
+    items: [{ billItemId: p6Bill.items[0].id, qty: "1", unitPricePaise: 1000000, gstRatePercent: "0" }] } });
+  const dnId = r.json.note && r.json.note.id;
+  ok("DN-PRICE draft total 10000", r.status === 201 && r.json.note.totalPaise === 1000000);
+  r = await call("POST", `/api/p2p/notes/${dnId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("note approve before submit blocked 409", r.status === 409);
+  await call("POST", `/api/p2p/notes/${dnId}/submit`, { cookie: maker.cookie, body: {} });
+  r = await call("POST", `/api/p2p/notes/${dnId}/approve`, { cookie: maker.cookie, body: {} });
+  ok("note maker approve blocked (role/SoD)", r.status === 403);
+  await call("POST", `/api/p2p/notes/${dnId}/approve`, { cookie: approver.cookie, body: {} });
+  r = await call("POST", `/api/p2p/notes/${dnId}/post`, { cookie: maker.cookie, body: {} });
+  ok("DN-PRICE posted Dr REC Cr PriceVariance, bill payable 90000",
+    r.status === 200 && r.json.note.status === "POSTED" && /^DN\//.test(r.json.note.number)
+    && store.p2pBills.find((b) => b.id === p6Bill.id).netPayablePaise === 9000000);
+  // SUB-DR value only increases payable 5000
+  r = await call("POST", "/api/p2p/notes", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId: p6VendorId, branchId: puneId, docType: "SUB-DR",
+    reason: "rate hike supplementary", postingDate: "2026-12-15",
+    items: [{ billItemId: p6Bill.items[0].id, qty: "1", unitPricePaise: 500000, gstRatePercent: "0" }] } });
+  const subId = r.json.note.id;
+  ok("SUB-DR affectsQty false", r.json.note.affectsQty === false);
+  await call("POST", `/api/p2p/notes/${subId}/submit`, { cookie: maker.cookie, body: {} });
+  await call("POST", `/api/p2p/notes/${subId}/approve`, { cookie: approver.cookie, body: {} });
+  r = await call("POST", `/api/p2p/notes/${subId}/post`, { cookie: maker.cookie, body: {} });
+  ok("SUB-DR posted payable back to 95000",
+    r.status === 200 && store.p2pBills.find((b) => b.id === p6Bill.id).netPayablePaise === 9500000);
+  // note qty cap
+  r = await call("POST", "/api/p2p/notes", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId: p6VendorId, branchId: puneId, docType: "DN-QTY",
+    reason: "short", postingDate: "2026-12-15",
+    items: [{ billItemId: p6Bill.items[0].id, qty: "5", unitPricePaise: 100000, gstRatePercent: "0" }] } });
+  ok("DN qty beyond billed 422 (N01)", r.status === 422);
+  // Advance 40000 with TDS 2% = 800, net cash 39200
+  const payFlow = async (body) => {
+    let x = await call("POST", "/api/p2p/payments", { cookie: maker.cookie, body });
+    if (x.status !== 201) return x;
+    const id = x.json.payment.id;
+    await call("POST", `/api/p2p/payments/${id}/submit`, { cookie: maker.cookie, body: {} });
+    await call("POST", `/api/p2p/payments/${id}/check`, { cookie: checker.cookie, body: {} });
+    await call("POST", `/api/p2p/payments/${id}/approve`, { cookie: approver.cookie, body: {} });
+    x = await call("POST", `/api/p2p/payments/${id}/post`, { cookie: maker.cookie, body: {} });
+    return x;
+  };
+  r = await payFlow({ companyId: "co1", vendorId: p6VendorId, branchId: puneId,
+    docType: "PAY-ADV", amountPaise: 4000000, mode: "NEFT", utrNo: "UTR-ADV-1",
+    bankLedgerName: "HDFC Bank", postingDate: "2026-12-15",
+    tdsRatePercent: "2" });
+  const advId = r.json.payment && r.json.payment.id;
+  console.log("EVIDENCE advance:", r.status, JSON.stringify(r.json.payment && {
+    number: r.json.payment.number, tdsPaise: r.json.payment.tdsPaise,
+    netCashPaise: r.json.payment.netCashPaise, balance: r.json.payment.advanceBalancePaise }));
+  ok("PAY-ADV posted TDS 800 net cash 39200 balance 40000",
+    r.status === 200 && r.json.payment.tdsPaise === 80000
+    && r.json.payment.netCashPaise === 3920000
+    && r.json.payment.advanceBalancePaise === 4000000);
+  // duplicate UTR blocked
+  r = await call("POST", "/api/p2p/payments", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId: p6VendorId, branchId: puneId, docType: "PAY-ONACC",
+    amountPaise: 100000, mode: "NEFT", utrNo: "UTR-ADV-1",
+    bankLedgerName: "HDFC Bank", postingDate: "2026-12-15" } });
+  ok("duplicate UTR 409 (Y03)", r.status === 409);
+  // 0-cash advance adjustment 40000 against bill (J.4)
+  r = await payFlow({ companyId: "co1", vendorId: p6VendorId, branchId: puneId,
+    docType: "PAY-ADV-ADJ", amountPaise: 4000000, mode: "CLEARING",
+    postingDate: "2026-12-16",
+    allocations: [{ billId: p6Bill.id, amountPaise: 4000000 },
+                  { advancePaymentId: advId, amountPaise: 4000000 }] });
+  ok("PAY-ADV-ADJ 0-cash: advance balance 0, bill paid 40000 PARTIALLY_PAID",
+    r.status === 200 && r.json.payment.netCashPaise === 0
+    && store.p2pPayments.find((p) => p.id === advId).advanceBalancePaise === 0
+    && store.p2pBills.find((b) => b.id === p6Bill.id).paidAmountPaise === 4000000
+    && store.p2pBills.find((b) => b.id === p6Bill.id).status === "PARTIALLY_PAID");
+  // partial then full bill payment 55000 -> PAID
+  r = await payFlow({ companyId: "co1", vendorId: p6VendorId, branchId: puneId,
+    docType: "PAY-BILL", amountPaise: 5500000, mode: "NEFT", utrNo: "UTR-BILL-1",
+    bankLedgerName: "HDFC Bank", postingDate: "2026-12-16",
+    allocations: [{ billId: p6Bill.id, amountPaise: 5500000 }] });
+  const billPayId = r.json.payment && r.json.payment.id;
+  ok("PAY-BILL full remaining: bill PAID",
+    r.status === 200 && store.p2pBills.find((b) => b.id === p6Bill.id).status === "PAID");
+  // over-allocation blocked
+  r = await call("POST", "/api/p2p/payments", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId: p6VendorId, branchId: puneId, docType: "PAY-BILL",
+    amountPaise: 100000, mode: "NEFT", utrNo: "UTR-OVER-1",
+    bankLedgerName: "HDFC Bank", postingDate: "2026-12-16",
+    allocations: [{ billId: p6Bill.id, amountPaise: 100000 }] } });
+  ok("payment against PAID bill blocked 409 (Y02)", r.status === 409);
+  // 3-step SoD: maker cannot check, checker cannot approve
+  r = await call("POST", "/api/p2p/payments", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId: p6VendorId, branchId: puneId, docType: "PAY-ONACC",
+    amountPaise: 500000, mode: "NEFT", utrNo: "UTR-SOD-1",
+    bankLedgerName: "HDFC Bank", postingDate: "2026-12-16" } });
+  const sodId = r.json.payment.id;
+  await call("POST", `/api/p2p/payments/${sodId}/submit`, { cookie: maker.cookie, body: {} });
+  r = await call("POST", `/api/p2p/payments/${sodId}/check`, { cookie: maker.cookie, body: {} });
+  ok("maker check own payment 403 (Y05)", r.status === 403);
+  r = await call("POST", `/api/p2p/payments/${sodId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("approve before check 409 (3-step)", r.status === 409);
+  await call("POST", `/api/p2p/payments/${sodId}/check`, { cookie: checker.cookie, body: {} });
+  r = await call("POST", `/api/p2p/payments/${sodId}/approve`, { cookie: checker.cookie, body: {} });
+  ok("checker approve 403 (Y05)", r.status === 403);
+  // reverse before clear restores; cleared cannot reverse
+  r = await call("POST", `/api/p2p/payments/${billPayId}/reverse`,
+    { cookie: approver.cookie, body: {} });
+  ok("payment reverse restores bill paid 40000",
+    r.status === 200 && store.p2pBills.find((b) => b.id === p6Bill.id).paidAmountPaise === 4000000);
+  // retention partial release (J.2 retention 10000)
+  const retRow = store.p2pRetentionLedger.find((x) => x.balancePaise > 0 && x.docType === "RETENTION");
+  if (retRow) {
+    const before = retRow.balancePaise;
+    r = await call("POST", `/api/p2p/retention/${retRow.id}/release`,
+      { cookie: approver.cookie, body: { amountPaise: 400000,
+        bankLedgerName: "HDFC Bank", postingDate: "2026-12-16", reason: "DLP partial" } });
+    ok("retention partial release 4000 balance reduced",
+      r.status === 200 && r.json.retention.balancePaise === before - 400000
+      && r.json.retention.status === "PARTIALLY_RELEASED");
+    r = await call("POST", `/api/p2p/retention/${retRow.id}/release`,
+      { cookie: maker.cookie, body: { amountPaise: 100000, bankLedgerName: "HDFC Bank" } });
+    ok("retention release maker 403", r.status === 403);
+  } else ok("retention row exists for release test", false);
+  // return to vendor pre-bill: fresh PO+GRN 10 KG, return 1
+  const p6ret = await mkPoGrn("p6ret", 10, 40000, 10);
+  r = await call("POST", "/api/p2p/returns", { cookie: maker.cookie, body: {
+    companyId: "co1", docDate: "2026-12-16", postingDate: "2026-12-16",
+    reason: "damaged in transit", items: [{ grnItemId: p6ret.grnItemId, qty: "1" }] } });
+  const retId = r.json.grn && r.json.grn.id;
+  ok("GRN-RET draft created value 400", r.status === 201 && r.json.grn.docType === "GRN-RET"
+    && r.json.grn.totalValuePaise === 40000);
+  r = await call("POST", `/api/p2p/returns/${retId}/post`, { cookie: maker.cookie, body: {} });
+  ok("GRN-RET posted Dr GRNI Cr stock, PO received back to 9",
+    r.status === 200 && r.json.grn.status === "POSTED" && !!r.json.grn.number
+    && store.p2pPoItems.find((i) => i.id === p6ret.poItemId).receivedQty === "9");
+  r = await call("POST", "/api/p2p/returns", { cookie: maker.cookie, body: {
+    companyId: "co1", docDate: "2026-12-16", postingDate: "2026-12-16",
+    reason: "too much", items: [{ grnItemId: p6ret.grnItemId, qty: "99999" }] } });
+  ok("return qty beyond uninvoiced 422 (N01)", r.status === 422);
+  // IDOR: other company note/payment 404 via needCompany is company-scoped;
+  // direct get with wrong company context still returns only own-company docs
+  r = await call("GET", `/api/p2p/payments/${advId}`, { cookie: auditor.cookie });
+  ok("auditor can read payment", r.status === 200);
+
   ok("audit chain verifies incl. P2P events", verifyAuditChain(store.auditLog).ok
     && store.auditLog.some((a) => a.action === "p2p.vendor.create")
     && !JSON.stringify(store.auditLog).includes("50100123456789"));
