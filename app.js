@@ -105,6 +105,7 @@ const PURCHASE_TABS = [
   ["grns", "GRN"], ["invoices", "Vendor Invoices"], ["debitNotes", "Debit Notes"],
   ["payments", "Payments"], ["outstanding", "Outstanding / Ageing"],
   ["serverBranches", "Server Branches"], ["serverVendors", "Server Vendors"], ["serverItems", "Server Items"],
+  ["serverPr", "Server PR"], ["serverPo", "Server PO"],
   ["p2pConfig", "P2P Config"]
 ];
 
@@ -4122,7 +4123,7 @@ function renderPurchase() {
   }
   head.append(actions);
   bodyNode.append(head);
-  if (["serverBranches", "serverVendors", "serverItems", "p2pConfig"].includes(purchaseTab)) {
+  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "p2pConfig"].includes(purchaseTab)) {
     renderServerP2P(purchaseTab, bodyNode); return;
   }
   const vendorName = (id) => vendorByIdIn(state, id)?.name || "—";
@@ -4537,6 +4538,102 @@ async function renderServerP2P(tab, bodyNode) {
       status.textContent = "Branch " + r2.data.branch.code + " created."; renderPurchase();
     });
     form.append(btn); bodyNode.append(form);
+    return;
+  }
+
+
+  if (tab === "serverPr" || tab === "serverPo") {
+    const isPr = tab === "serverPr";
+    const [listR, itemsR, vendorsR, openR] = await Promise.all([
+      api((isPr ? "/api/p2p/pr" : "/api/p2p/po") + "?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/items?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/vendors?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/pr/open-items?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true })]);
+    if (!listR.res.ok) return showErr(listR.data, listR.res);
+    const docs = listR.data.rows || [];
+    const itemOpts = (itemsR.data.rows || []).map((i) => [i.id, i.code + " · " + i.name]);
+    const vendorOpts = (vendorsR.data.rows || []).filter((v) => v.approvalStatus === "Approved")
+      .map((v) => [v.id, v.code + " · " + v.name]);
+    const openOpts = [["", "No PR link"]].concat((openR.data.rows || [])
+      .map((o) => [o.prItemId, (o.prNumber || "") + " · " + o.shortText + " · open " + o.openQty + " " + o.uom]));
+    const act = (path, body) => async () => {
+      const r2 = await api(path, { method: "POST", quiet: true, body: JSON.stringify(body || {}) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      renderPurchase();
+    };
+    status.textContent = docs.length + (isPr ? " server PRs" : " server POs") +
+      " · open PR items: " + ((openR.data.rows || []).length);
+    if (isPr) {
+      bodyNode.append(p2pTable(
+        [{ label: "PR" }, { label: "BRANCH" }, { label: "ITEMS" }, { label: "ESTIMATE" }, { label: "STATUS" }, { label: "" }],
+        docs.map((d) => [d.number || d.tmpNumber, branchName(d.branchId),
+          d.items.map((i) => i.shortText + " " + i.qty + " " + i.uom + " (open " + i.openQty + ")").join("; "),
+          money(d.totalEstimatedPaise), d.status,
+          actionCell([["DRAFT", "RETURNED"].includes(d.status) ? smallBtn("Submit", act(`/api/p2p/pr/${d.id}/submit`)) : null,
+            d.status === "SUBMITTED" ? smallBtn("Approve", act(`/api/p2p/pr/${d.id}/approve`)) : null,
+            d.status === "SUBMITTED" ? smallBtn("Return", act(`/api/p2p/pr/${d.id}/return`, { reason: "Returned from UI" })) : null].filter(Boolean))]),
+        "No server PRs yet. Create below (Maker), Submit, Approver approves."));
+      const form = el("div", "form-row");
+      spField(form, "branchId", "Branch / Plant", "text", "", branchOptions);
+      spField(form, "itemId", "Item", "text", "", itemOpts.length ? itemOpts : [["", "Create Server Item first"]]);
+      spField(form, "qty", "Qty *", "number", ""); spField(form, "uom", "UoM", "text", "NOS");
+      spField(form, "requiredBy", "Required By *", "date", "");
+      spField(form, "projectId", "Project ID (optional)"); spField(form, "costCentre", "Cost Centre (optional)");
+      spField(form, "estPrice", "Est. Price ₹", "number", "");
+      const btn = el("button", "primary", "Create PR (draft)"); btn.type = "button";
+      btn.addEventListener("click", async () => {
+        const r2 = await api("/api/p2p/pr", { method: "POST", quiet: true, body: JSON.stringify({
+          companyId, branchId: spVal("branchId") || null,
+          docType: spVal("projectId") ? "PR-PRJ" : "PR-STK",
+          projectId: spVal("projectId") || null, costCentre: spVal("costCentre") || null,
+          items: [{ itemId: spVal("itemId") || null, qty: spVal("qty"), uom: spVal("uom"),
+            requiredBy: spVal("requiredBy"),
+            accountAssignmentCat: spVal("projectId") ? "PROJECT" : spVal("costCentre") ? "COST_CENTRE" : "STOCK",
+            projectId: spVal("projectId") || null, costCentre: spVal("costCentre") || null,
+            estimatedPricePaise: toPaise(spVal("estPrice") || 0) }] }) });
+        if (!r2.res.ok) return showErr(r2.data, r2.res);
+        status.textContent = "PR draft " + r2.data.pr.tmpNumber + " created."; renderPurchase();
+      });
+      form.append(btn); bodyNode.append(form);
+    } else {
+      bodyNode.append(p2pTable(
+        [{ label: "PO" }, { label: "VENDOR" }, { label: "BRANCH" }, { label: "TAXABLE" }, { label: "GST" }, { label: "TOTAL" }, { label: "STATUS" }, { label: "" }],
+        docs.map((d) => [(d.number || d.tmpNumber) + " v" + d.versionNo,
+          (d.vendorCode || "") + " " + (d.vendorName || ""), branchName(d.branchId),
+          money(d.taxablePaise), money(d.cgstPaise + d.sgstPaise + d.igstPaise),
+          money(d.totalPaise), d.status + (d.posRuleUsed ? " · " + d.posRuleUsed : ""),
+          actionCell([["DRAFT", "RETURNED", "REVISION_PENDING"].includes(d.status) ? smallBtn("Submit", act(`/api/p2p/po/${d.id}/submit`)) : null,
+            d.status === "SUBMITTED" ? smallBtn("Approve", act(`/api/p2p/po/${d.id}/approve`)) : null,
+            d.status === "APPROVED" ? smallBtn("Send", act(`/api/p2p/po/${d.id}/send`)) : null,
+            ["APPROVED", "SENT"].includes(d.status) ? smallBtn("Short-close", act(`/api/p2p/po/${d.id}/short-close`, { reason: "Short-closed from UI", releasePrQty: true })) : null].filter(Boolean))]),
+        "No server POs yet. Create below from an open PR item (Maker), Submit, Approver approves."));
+      const form = el("div", "form-row");
+      spField(form, "branchId", "Ship-to Branch / Plant", "text", "", branchOptions);
+      spField(form, "vendorId", "Vendor (approved)", "text", "", vendorOpts.length ? vendorOpts : [["", "Approve a Server Vendor first"]]);
+      spField(form, "prItemId", "Open PR Item", "text", "", openOpts);
+      spField(form, "itemId", "Item", "text", "", itemOpts.length ? itemOpts : [["", "Create Server Item first"]]);
+      spField(form, "qty", "Qty *", "number", ""); spField(form, "uom", "UoM", "text", "NOS");
+      spField(form, "price", "Net Price ₹ *", "number", "");
+      spField(form, "gstRate", "GST % (blank = item rate)", "number", "");
+      spField(form, "deliveryDate", "Delivery Date *", "date", "");
+      spField(form, "projectId", "Project ID (optional)");
+      const btn = el("button", "primary", "Create PO (draft)"); btn.type = "button";
+      btn.addEventListener("click", async () => {
+        const r2 = await api("/api/p2p/po", { method: "POST", quiet: true, body: JSON.stringify({
+          companyId, branchId: spVal("branchId") || null, vendorId: spVal("vendorId"),
+          projectId: spVal("projectId") || null,
+          items: [{ prItemId: spVal("prItemId") || null, itemId: spVal("itemId") || null,
+            qty: spVal("qty"), uom: spVal("uom"), deliveryDate: spVal("deliveryDate"),
+            netPricePaise: toPaise(spVal("price") || 0),
+            gstRatePercent: spVal("gstRate") || null,
+            accountAssignmentCat: spVal("projectId") ? "PROJECT" : "STOCK",
+            projectId: spVal("projectId") || null }] }) });
+        if (!r2.res.ok) return showErr(r2.data, r2.res);
+        status.textContent = "PO draft " + r2.data.po.tmpNumber + " · " + r2.data.po.posRuleUsed;
+        renderPurchase();
+      });
+      form.append(btn); bodyNode.append(form);
+    }
     return;
   }
 

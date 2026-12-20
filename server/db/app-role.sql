@@ -52,3 +52,7 @@ GRANT SELECT, INSERT, UPDATE ON p2p_branches, p2p_vendors, p2p_items, p2p_number
   p2p_tolerances, p2p_approval_rules, p2p_master_changes TO app_user;
 REVOKE DELETE ON p2p_branches, p2p_vendors, p2p_items, p2p_numbering,
   p2p_tolerances, p2p_approval_rules, p2p_master_changes FROM app_user;
+
+-- P3 documents: app maintains draft/status, never deletes.
+GRANT SELECT, INSERT, UPDATE ON p2p_budgets, pr_header, pr_item, po_header, po_item, po_versions TO app_user;
+REVOKE DELETE ON p2p_budgets, pr_header, pr_item, po_header, po_item, po_versions FROM app_user;

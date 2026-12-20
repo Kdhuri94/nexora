@@ -165,6 +165,109 @@ async function main() {
   const list = await call("GET", "/api/p2p/vendors?companyId=co1&q=acme", { cookie: auditor.cookie });
   ok("vendor list search + pagination shape", list.status === 200 && list.json.total === 1
     && list.json.rows[0].bankAccountMasked === "****4321");
+
+  /* ===== P3: PR & PO linked documents ===== */
+  r = await call("GET", "/api/p2p/items?companyId=co1", { cookie: maker.cookie });
+  const itemId = r.json.rows[0].id;
+  r = await call("POST", "/api/p2p/budgets", { cookie: approver.cookie, body: {
+    companyId: "co1", projectId: "proj-classique", amountPaise: 10000000, hardStop: true } });
+  ok("budget master created (Approver)", r.status === 201);
+  r = await call("POST", "/api/p2p/pr", { cookie: auditor.cookie, body: { companyId: "co1", items: [] } });
+  ok("auditor cannot create PR 403", r.status === 403);
+  r = await call("POST", "/api/p2p/pr", { cookie: maker.cookie, body: {
+    companyId: "co1", docType: "PR-PRJ", projectId: "proj-classique", idempotencyKey: "pr-1",
+    items: [{ itemId, qty: "200", uom: "BAG", requiredBy: "2027-01-15",
+      accountAssignmentCat: "PROJECT", estimatedPricePaise: 40000 }] } });
+  console.log("EVIDENCE PR create:", r.status, JSON.stringify(r.json.pr));
+  ok("PR draft with tmp number, estimate 200xRs400", r.status === 201
+    && r.json.pr.status === "DRAFT" && r.json.pr.number === null
+    && r.json.pr.totalEstimatedPaise === 8000000);
+  const prId = r.json.pr.id, prItemId = r.json.pr.items[0].id;
+  r = await call("POST", `/api/p2p/pr/${prId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("approve draft PR blocked 409", r.status === 409);
+  r = await call("POST", `/api/p2p/pr/${prId}/submit`, { cookie: maker.cookie, body: {} });
+  ok("PR submit allocates gapless number", r.status === 200
+    && /^PR\/\d{4}-\d{2}\/00001$/.test(r.json.pr.number), r.json.pr.number);
+  r = await call("POST", `/api/p2p/pr/${prId}/approve`, { cookie: maker.cookie, body: {} });
+  ok("maker cannot approve PR (role/SoD) 403", r.status === 403);
+  r = await call("POST", `/api/p2p/pr/${prId}/approve`, { cookie: checker.cookie, body: {} });
+  ok("checker cannot approve PR (rule=Approver) 403", r.status === 403 && /Approver/.test(r.json.error));
+  r = await call("POST", `/api/p2p/pr/${prId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("approver approves PR", r.status === 200 && r.json.pr.status === "APPROVED");
+  r = await call("GET", "/api/p2p/pr/open-items?companyId=co1", { cookie: maker.cookie });
+  ok("open PR items picker shows 200 BAG", r.status === 200 && r.json.total === 1
+    && r.json.rows[0].openQty === "200" && r.json.rows[0].prItemId === prItemId);
+  /* PO 150 x Rs403, GST 18% intra-state (vendor 27, branch MAIN state null->IGST? MAIN legacy no state) */
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, projectId: "proj-classique",
+    idempotencyKey: "po-1",
+    items: [{ prItemId, itemId, qty: "150", uom: "BAG", deliveryDate: "2027-01-20",
+      netPricePaise: 40300, gstRatePercent: "18", accountAssignmentCat: "PROJECT" }] } });
+  console.log("EVIDENCE PO create:", r.status, JSON.stringify(r.json.po));
+  ok("PO linked pr_item_id, taxable 60450.00", r.status === 201
+    && r.json.po.items[0].prItemId === prItemId && r.json.po.taxablePaise === 6045000);
+  ok("PO GST intra-state CGST+SGST split (PUNE 27 = vendor 27)",
+    r.json.po.cgstPaise === 544050 && r.json.po.sgstPaise === 544050
+    && r.json.po.igstPaise === 0 && r.json.po.totalPaise === 7133100
+    && /CGST\+SGST/.test(r.json.po.posRuleUsed));
+  const poId = r.json.po.id;
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId,
+    items: [{ prItemId, itemId, qty: "100", deliveryDate: "2027-01-20",
+      netPricePaise: 40300, gstRatePercent: "18" }] } });
+  ok("PO qty exceeding open PR qty blocked 422 (P03)", r.status === 422 && /open PR/.test(r.json.error));
+  r = await call("GET", "/api/p2p/pr/open-items?companyId=co1", { cookie: maker.cookie });
+  ok("open PR qty now 50 after PO reservation", r.json.rows[0].openQty === "50");
+  r = await call("POST", `/api/p2p/po/${poId}/submit`, { cookie: maker.cookie, body: {} });
+  ok("PO submit allocates number", r.status === 200 && /^PO\/\d{4}-\d{2}\/00001$/.test(r.json.po.number),
+    r.json.po.number);
+  r = await call("POST", `/api/p2p/po/${poId}/approve`, { cookie: maker.cookie, body: {} });
+  ok("creator cannot approve own PO 403 SoD", r.status === 403);
+  r = await call("POST", `/api/p2p/po/${poId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("approver approves PO within budget", r.status === 200 && r.json.po.status === "APPROVED");
+  r = await call("GET", `/api/p2p/pr/${prId}`, { cookie: auditor.cookie });
+  ok("PR partially ordered 150/200", r.json.pr.status === "PARTIALLY_ORDERED"
+    && r.json.pr.items[0].orderedQty === "150" && r.json.pr.items[0].openQty === "50");
+  r = await call("GET", "/api/p2p/po/open-items?companyId=co1&vendorId=" + vendorId, { cookie: maker.cookie });
+  ok("open PO items picker for GRN (P4)", r.status === 200 && r.json.total === 1
+    && r.json.rows[0].openQty === "150");
+  r = await call("GET", `/api/p2p/documents/PO/${poId}/flow?companyId=co1`, { cookie: auditor.cookie });
+  ok("document flow PR->PO", r.status === 200 && r.json.nodes.length === 2 && r.json.edges.length === 1);
+  /* budget hard stop: second PO over budget */
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, projectId: "proj-classique",
+    items: [{ itemId, qty: "100", deliveryDate: "2027-01-20",
+      netPricePaise: 40300, gstRatePercent: "18", accountAssignmentCat: "PROJECT" }] } });
+  const po2Id = r.json.po.id;
+  await call("POST", `/api/p2p/po/${po2Id}/submit`, { cookie: maker.cookie, body: {} });
+  r = await call("POST", `/api/p2p/po/${po2Id}/approve`, { cookie: approver.cookie, body: {} });
+  ok("budget hard-stop blocks PO approval 422", r.status === 422 && /Budget/.test(r.json.error));
+  await call("POST", `/api/p2p/po/${po2Id}/cancel`, { cookie: maker.cookie, body: { reason: "over budget" } });
+  /* versioning: edit approved PO -> REVISION_PENDING + snapshot */
+  r = await call("PATCH", `/api/p2p/po/${poId}`, { cookie: maker.cookie, body: {
+    changeReason: "price correction",
+    items: [{ prItemId, itemId, qty: "150", uom: "BAG", deliveryDate: "2027-01-22",
+      netPricePaise: 40000, gstRatePercent: "18", accountAssignmentCat: "PROJECT" }] } });
+  ok("approved PO edit -> REVISION_PENDING v2", r.status === 200
+    && r.json.po.status === "REVISION_PENDING" && r.json.po.versionNo === 2
+    && r.json.po.taxablePaise === 6000000);
+  r = await call("GET", `/api/p2p/po/${poId}/versions`, { cookie: auditor.cookie });
+  ok("PO version snapshot saved", r.status === 200 && r.json.rows.length === 1
+    && r.json.rows[0].snapshot.totalPaise === 7133100);
+  await call("POST", `/api/p2p/po/${poId}/submit`, { cookie: maker.cookie, body: {} });
+  r = await call("POST", `/api/p2p/po/${poId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("revised PO re-approved", r.status === 200 && r.json.po.status === "APPROVED");
+  r = await call("POST", `/api/p2p/po/${poId}/send`, { cookie: maker.cookie, body: {} });
+  ok("PO sent to vendor", r.status === 200 && r.json.po.status === "SENT");
+  r = await call("POST", `/api/p2p/po/${poId}/short-close`, { cookie: approver.cookie,
+    body: { reason: "site complete", releasePrQty: true } });
+  console.log("EVIDENCE short-close:", r.status, JSON.stringify(r.json));
+  ok("PO short-closed with reason", r.status === 200 && r.json.po.status === "SHORT_CLOSED");
+  r = await call("GET", "/api/p2p/pr/open-items?companyId=co1", { cookie: maker.cookie });
+  ok("short-close releases PR qty back to open", r.json.rows[0].openQty === "200");
+  r = await call("GET", "/api/p2p/pr?companyId=co2", { cookie: maker.cookie });
+  ok("PR IDOR other company 404", r.status === 404);
+
   ok("audit chain verifies incl. P2P events", verifyAuditChain(store.auditLog).ok
     && store.auditLog.some((a) => a.action === "p2p.vendor.create")
     && !JSON.stringify(store.auditLog).includes("50100123456789"));

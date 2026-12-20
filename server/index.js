@@ -24,10 +24,10 @@ async function main() {
       "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1")
       .catch(() => null);
     const version = mig && mig.rows.length ? mig.rows[0].version : null;
-    if (version !== persistLib.EXPECTED_SCHEMA_VERSION && ![2, 3].includes(version))
+    if (version !== persistLib.EXPECTED_SCHEMA_VERSION && ![2, 3, 4].includes(version))
       throw new Error(`Schema version mismatch: expected v${persistLib.EXPECTED_SCHEMA_VERSION}, found ${version === null ? "none (not migrated)" : "v" + version}. Run the migration script (server/migrate-schema.js) as owner first; app runs as app_user only.`);
-    if (version === 2 || version === 3)
-      console.log(`Schema v${version}: P2P masters disabled until owner migration to v4 (multiple plants; MIGRATE_DATABASE_URL still set per operator, deploy migrates, then remove MIGRATE_DATABASE_URL + APP_DB_PASSWORD)`);
+    if ([2, 3, 4].includes(version))
+      console.log(`Schema v${version}: P2P documents disabled until owner migration to v5 (PR/PO; MIGRATE_DATABASE_URL still set per operator, deploy migrates, then remove MIGRATE_DATABASE_URL + APP_DB_PASSWORD)`);
     console.log("Startup stage: loading state");
     await persistLib.loadState(pool, store);
     persist = persistLib.makeSync(pool, store);

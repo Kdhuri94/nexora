@@ -319,7 +319,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         }
         const schemaGate = () => {
           if (pool && store.p2pSchemaReady === false)
-            throw new HttpError(503, "P2P schema v4 (multiple plants) not migrated yet: MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove both");
+            throw new HttpError(503, "P2P schema v5 (PR/PO documents) not migrated yet: MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove both");
         };
         let m;
         if (path === "/api/p2p/branches" && req.method === "GET") {
@@ -445,6 +445,119 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           user = auth(req, "p2p:config:write"); const cid = needCompany(body.companyId);
           schemaGate();
           return send(req, res, 200, { row: p2pLib.upsertConfig(store, user, cid, m[1], body) });
+        }
+
+        /* P3: PR & PO linked documents */
+        const docGate = () => { schemaGate();
+          if (pool && store.p2pDocSchemaReady === false)
+            throw new HttpError(503, "P2P schema v5 (PR/PO) not migrated yet: MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove both"); };
+        if (path === "/api/p2p/budgets" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          docGate();
+          return send(req, res, 200, p2pLib.listPage(
+            store.p2pBudgets.filter((b) => b.companyId === cid && !b.isDeleted),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/budgets" && req.method === "POST") {
+          user = auth(req, "p2p:config:write"); const cid = needCompany(body.companyId);
+          docGate();
+          return send(req, res, 201, { budget: p2pLib.upsertBudget(store, user, cid, body) });
+        }
+        if (path === "/api/p2p/pr/open-items" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          docGate();
+          return send(req, res, 200, p2pLib.listPage(
+            p2pLib.openPrItems(store, cid, Object.fromEntries(url.searchParams)),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/po/open-items" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          docGate();
+          return send(req, res, 200, p2pLib.listPage(
+            p2pLib.openPoItems(store, cid, Object.fromEntries(url.searchParams)),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/pr" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          docGate();
+          const status = url.searchParams.get("status");
+          const rows = store.p2pPrs.filter((x) => x.companyId === cid && !x.isDeleted
+            && (!status || x.status === status)).map((x) => p2pLib.prView(store, x));
+          return send(req, res, 200, p2pLib.listPage(rows, Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/pr" && req.method === "POST") {
+          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          docGate();
+          const out = p2pLib.createPR(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/pr\/([^/]+)\/(submit|approve|reject|return|cancel)$/)) && req.method === "POST") {
+          user = auth(req, m[2] === "submit" || m[2] === "cancel" ? "p2p:doc:create" : "p2p:doc:approve");
+          docGate();
+          const row = store.p2pPrs.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.transitionPR(store, user, row.id, m[2], body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/pr\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); docGate();
+          const row = store.p2pPrs.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { pr: p2pLib.prView(store, row) });
+        }
+        if (path === "/api/p2p/po" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          docGate();
+          const status = url.searchParams.get("status");
+          const rows = store.p2pPos.filter((x) => x.companyId === cid && !x.isDeleted
+            && (!status || x.status === status)).map((x) => p2pLib.poView(store, x));
+          return send(req, res, 200, p2pLib.listPage(rows, Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/po" && req.method === "POST") {
+          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          docGate();
+          const out = p2pLib.createPO(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/po\/([^/]+)\/(submit|approve|reject|return|send|acknowledge|short-close|cancel)$/)) && req.method === "POST") {
+          user = auth(req, ["submit", "send", "acknowledge", "cancel"].includes(m[2])
+            ? "p2p:doc:create" : "p2p:doc:approve");
+          docGate();
+          const row = store.p2pPos.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.transitionPO(store, user, row.id, m[2], body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/po\/([^/]+)\/versions$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); docGate();
+          const row = store.p2pPos.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { rows: store.p2pPoVersions
+            .filter((v) => v.poId === row.id)
+            .map((v) => ({ ...v, snapshot: typeof v.snapshot === "string" ? JSON.parse(v.snapshot || "{}") : (v.snapshot || {}) })) });
+        }
+        if ((m = path.match(/^\/api\/p2p\/po\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); docGate();
+          const row = store.p2pPos.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { po: p2pLib.poView(store, row) });
+        }
+        if ((m = path.match(/^\/api\/p2p\/po\/([^/]+)$/)) && req.method === "PATCH") {
+          user = auth(req, "p2p:doc:create"); docGate();
+          const row = store.p2pPos.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.updatePO(store, user, row.id, body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/documents\/(PR|PO)\/([^/]+)\/flow$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); docGate();
+          const cid = needCompany(url.searchParams.get("companyId"));
+          return send(req, res, 200, p2pLib.docFlow(store, cid, m[1], m[2]));
         }
         throw new HttpError(404, "Route not found");
       }

@@ -335,3 +335,125 @@ CREATE INDEX IF NOT EXISTS idx_p2p_vendors_branch ON p2p_vendors(company_id, bra
 CREATE INDEX IF NOT EXISTS idx_p2p_items_branch ON p2p_items(company_id, branch_id);
 CREATE INDEX IF NOT EXISTS idx_p2p_numbering_branch ON p2p_numbering(company_id, branch_id, doc_type);
 COMMIT;
+
+-- ===== Schema v5: P3 PR & PO linked documents (master spec §6-8) =====
+BEGIN;
+INSERT INTO schema_migrations(version) VALUES (5) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS p2p_budgets (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid REFERENCES p2p_branches(id),
+  project_id text, cost_centre text, fy text,
+  amount_paise bigint NOT NULL CHECK (amount_paise >= 0),
+  hard_stop boolean NOT NULL DEFAULT true, active boolean NOT NULL DEFAULT true,
+  created_by uuid REFERENCES users(id), is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (project_id IS NOT NULL OR cost_centre IS NOT NULL)
+);
+CREATE TABLE IF NOT EXISTS pr_header (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid REFERENCES p2p_branches(id),
+  doc_type text NOT NULL DEFAULT 'PR-STK', number text, tmp_number text NOT NULL,
+  date date NOT NULL, department text, cost_centre text, project_id text,
+  priority text, header_text text,
+  status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN
+    ('DRAFT','SUBMITTED','APPROVED','REJECTED','RETURNED','PARTIALLY_ORDERED','FULLY_ORDERED','CLOSED','CANCELLED')),
+  total_estimated_paise bigint NOT NULL DEFAULT 0 CHECK (total_estimated_paise >= 0),
+  created_by uuid REFERENCES users(id), submitted_by uuid REFERENCES users(id),
+  approved_by uuid REFERENCES users(id), approval_level int NOT NULL DEFAULT 0,
+  reject_reason text, idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, idempotency_key)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pr_number ON pr_header(company_id, branch_id, number)
+  WHERE number IS NOT NULL;
+CREATE TABLE IF NOT EXISTS pr_item (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  pr_id uuid NOT NULL REFERENCES pr_header(id), item_no int NOT NULL,
+  item_id uuid REFERENCES p2p_items(id), short_text text NOT NULL,
+  qty numeric(18,3) NOT NULL CHECK (qty > 0), uom text NOT NULL DEFAULT 'NOS',
+  required_by date NOT NULL, material_group text NOT NULL, storage_location text,
+  account_assignment_cat text NOT NULL DEFAULT 'STOCK',
+  gl_ledger_id uuid REFERENCES ledgers(id), cost_centre text, project_id text, asset_id text,
+  estimated_price_paise bigint NOT NULL DEFAULT 0 CHECK (estimated_price_paise >= 0),
+  currency text NOT NULL DEFAULT 'INR',
+  desired_vendor_id uuid REFERENCES p2p_vendors(id), item_text text,
+  ordered_qty numeric(18,3) NOT NULL DEFAULT 0, open_qty numeric(18,3),
+  status text NOT NULL DEFAULT 'OPEN',
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pr_item_no ON pr_item(pr_id, item_no) WHERE is_deleted = false;
+CREATE TABLE IF NOT EXISTS po_header (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid REFERENCES p2p_branches(id),
+  vendor_id uuid NOT NULL REFERENCES p2p_vendors(id),
+  doc_type text NOT NULL DEFAULT 'PO-STD', number text, tmp_number text NOT NULL,
+  date date NOT NULL, currency text NOT NULL DEFAULT 'INR',
+  payment_terms_days int NOT NULL DEFAULT 30 CHECK (payment_terms_days >= 0),
+  incoterms text, ship_to_branch_id uuid REFERENCES p2p_branches(id),
+  place_of_supply_state_code text, pos_rule_used text,
+  project_id text, cost_centre text, header_text text,
+  header_discount_paise bigint NOT NULL DEFAULT 0 CHECK (header_discount_paise >= 0),
+  taxable_paise bigint NOT NULL DEFAULT 0, cgst_paise bigint NOT NULL DEFAULT 0,
+  sgst_paise bigint NOT NULL DEFAULT 0, igst_paise bigint NOT NULL DEFAULT 0,
+  total_paise bigint NOT NULL DEFAULT 0 CHECK (total_paise >= 0),
+  status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN
+    ('DRAFT','SUBMITTED','APPROVED','REJECTED','RETURNED','SENT','ACKNOWLEDGED',
+     'REVISION_PENDING','SHORT_CLOSED','CANCELLED','CLOSED')),
+  version_no int NOT NULL DEFAULT 1,
+  created_by uuid REFERENCES users(id), submitted_by uuid REFERENCES users(id),
+  approved_by uuid REFERENCES users(id), approval_level int NOT NULL DEFAULT 0,
+  reject_reason text, short_close_reason text, idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, idempotency_key)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_po_number ON po_header(company_id, branch_id, number)
+  WHERE number IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_po_company_status ON po_header(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_po_vendor ON po_header(company_id, vendor_id);
+CREATE TABLE IF NOT EXISTS po_item (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  po_id uuid NOT NULL REFERENCES po_header(id), item_no int NOT NULL,
+  pr_item_id uuid REFERENCES pr_item(id), item_id uuid REFERENCES p2p_items(id),
+  short_text text NOT NULL, qty numeric(18,3) NOT NULL CHECK (qty > 0),
+  uom text NOT NULL DEFAULT 'NOS', delivery_date date NOT NULL,
+  net_price_paise bigint NOT NULL CHECK (net_price_paise >= 0),
+  price_unit int NOT NULL DEFAULT 1 CHECK (price_unit >= 1),
+  is_foc boolean NOT NULL DEFAULT false,
+  discount_percent numeric(7,4) NOT NULL DEFAULT 0, discount_paise bigint NOT NULL DEFAULT 0,
+  freight_paise bigint NOT NULL DEFAULT 0, header_discount_share_paise bigint NOT NULL DEFAULT 0,
+  taxable_paise bigint NOT NULL DEFAULT 0, gst_rate_percent numeric(7,4) NOT NULL DEFAULT 0,
+  cgst_paise bigint NOT NULL DEFAULT 0, sgst_paise bigint NOT NULL DEFAULT 0,
+  igst_paise bigint NOT NULL DEFAULT 0, total_paise bigint NOT NULL DEFAULT 0,
+  hsn_sac text, account_assignment_cat text NOT NULL DEFAULT 'STOCK',
+  gl_ledger_id uuid REFERENCES ledgers(id), cost_centre text, project_id text, asset_id text,
+  storage_location text,
+  over_delivery_tol_percent numeric(7,4) NOT NULL DEFAULT 5,
+  under_delivery_tol_percent numeric(7,4) NOT NULL DEFAULT 5,
+  gr_required boolean NOT NULL DEFAULT true, gr_based_iv boolean NOT NULL DEFAULT true,
+  received_qty numeric(18,3) NOT NULL DEFAULT 0 CHECK (received_qty >= 0),
+  invoiced_qty numeric(18,3) NOT NULL DEFAULT 0 CHECK (invoiced_qty >= 0),
+  status text NOT NULL DEFAULT 'OPEN', release_pr_qty boolean NOT NULL DEFAULT true,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_po_item_no ON po_item(po_id, item_no) WHERE is_deleted = false;
+CREATE INDEX IF NOT EXISTS idx_po_item_pr_item ON po_item(pr_item_id);
+CREATE TABLE IF NOT EXISTS po_versions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  po_id uuid NOT NULL REFERENCES po_header(id), version_no int NOT NULL,
+  reason text, snapshot jsonb NOT NULL,
+  created_by uuid REFERENCES users(id),
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+COMMIT;

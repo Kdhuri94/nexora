@@ -1,5 +1,13 @@
 # Nexora Changelog
 
+## P2P P3 — server PR & PO linked documents — 2026-12-20
+Schema v5 budgets + pr/po header-item (pr_item_id link) + po_versions.
+Number on Submit, approval slabs + SoD, pricing/GST POS, budget
+hard-stop, versioning REVISION_PENDING, open-items pickers, doc flow,
+Purchase Server PR/PO tabs (v9.8). Tests P2P 60/60. Migration on
+deploy (MIGRATE env still set); delete MIGRATE vars after v5 logs.
+STOP before P4 (GRN/SES).
+
 ## P2P P1–P2 update — multiple plants/branches — 2026-12-20
 Schema v4 `p2p_branches` (branch GSTIN/state), branch_id on
 vendors/items/numbering/tolerances/approval rules, branch APIs + Server

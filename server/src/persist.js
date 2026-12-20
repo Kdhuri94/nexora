@@ -66,23 +66,35 @@ const P2P_TABLES = [
   ["p2pTolerances", "p2p_tolerances", ["id","companyId","branchId","toleranceKey","percent","amountPaise","days","vendorGroup","itemCategory","role","effectiveFrom","effectiveTo","active","version","createdAt","updatedAt"]],
   ["p2pApprovalRules", "p2p_approval_rules", ["id","companyId","branchId","docType","level","minAmountPaise","maxAmountPaise","approverRole","effectiveFrom","effectiveTo","active","version","createdAt","updatedAt"]],
   ["p2pMasterChanges", "p2p_master_changes", ["id","companyId","entity","entityId","changes","bankChange","status","requestedBy","decidedBy","reason","createdAt","decidedAt","version"]],
+  ["p2pBudgets", "p2p_budgets", ["id","companyId","branchId","projectId","costCentre","fy","amountPaise","hardStop","active","createdBy","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pPrs", "pr_header", ["id","companyId","branchId","docType","number","tmpNumber","date","department","costCentre","projectId","priority","headerText","status","totalEstimatedPaise","createdBy","submittedBy","approvedBy","approvalLevel","rejectReason","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pPrItems", "pr_item", ["id","companyId","prId","itemNo","itemId","shortText","qty","uom","requiredBy","materialGroup","storageLocation","accountAssignmentCat","glLedgerId","costCentre","projectId","assetId","estimatedPricePaise","currency","desiredVendorId","itemText","orderedQty","openQty","status","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pPos", "po_header", ["id","companyId","branchId","vendorId","docType","number","tmpNumber","date","currency","paymentTermsDays","incoterms","shipToBranchId","placeOfSupplyStateCode","posRuleUsed","projectId","costCentre","headerText","headerDiscountPaise","taxablePaise","cgstPaise","sgstPaise","igstPaise","totalPaise","status","versionNo","createdBy","submittedBy","approvedBy","approvalLevel","rejectReason","shortCloseReason","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pPoItems", "po_item", ["id","companyId","poId","itemNo","prItemId","itemId","shortText","qty","uom","deliveryDate","netPricePaise","priceUnit","isFoc","discountPercent","discountPaise","freightPaise","headerDiscountSharePaise","taxablePaise","gstRatePercent","cgstPaise","sgstPaise","igstPaise","totalPaise","hsnSac","accountAssignmentCat","glLedgerId","costCentre","projectId","assetId","storageLocation","overDeliveryTolPercent","underDeliveryTolPercent","grRequired","grBasedIv","receivedQty","invoicedQty","status","releasePrQty","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pPoVersions", "po_versions", ["id","companyId","poId","versionNo","reason","snapshot","createdBy","isDeleted","version","createdAt","updatedAt"]],
 ];
 const snake = (k) => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())
   .replace("gstin", "gstin").replace("ifsc", "ifsc");
 const UUID_FIELDS = new Set(["id","companyId","branchId","reconciliationLedgerId","advanceLedgerId",
   "createdBy","approvedBy","defaultGlLedgerId","preferredVendorId","entityId",
-  "requestedBy","decidedBy"]);
+  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId"]);
 async function loadP2P(pool, store) {
   const exists = await pool.query(
     "SELECT to_regclass('public.p2p_branches') AS t").catch(() => null);
   store.p2pSchemaReady = !!(exists && exists.rows[0].t);
+  const docExists = await pool.query(
+    "SELECT to_regclass('public.pr_header') AS t").catch(() => null);
+  store.p2pDocSchemaReady = !!(docExists && docExists.rows[0].t);
+  const existing = new Set((await pool.query(
+    "SELECT table_name FROM information_schema.tables WHERE table_schema='public'"))
+    .rows.map((r) => r.table_name));
   for (const [key, table, fields] of P2P_TABLES) {
-    if (!store.p2pSchemaReady) { store[key] = []; continue; }
+    if (!store.p2pSchemaReady || !existing.has(table)) { store[key] = []; continue; }
     const rows = (await pool.query(`SELECT * FROM ${table}`)).rows;
     store[key] = rows.map((r) => Object.fromEntries(fields.map((f) => {
       let v = r[snake(f)];
       if (v instanceof Date) v = f.endsWith("At") ? v.toISOString() : v.toISOString().slice(0, 10);
-      if (typeof v === "string" && /^-?\d+$/.test(v) && /Paise$|nextNumber/.test(f)) v = Number(v);
+      if (typeof v === "string" && /^-?\d+$/.test(v) && /Paise$|nextNumber|versionNo|approvalLevel|itemNo|paymentTermsDays|priceUnit/.test(f)) v = Number(v);
       return [f, v === undefined ? null : v];
     })));
   }
@@ -90,13 +102,16 @@ async function loadP2P(pool, store) {
 async function syncP2P(client, store) {
   if (store.p2pSchemaReady === false) return;
   for (const [key, table, fields] of P2P_TABLES) {
+    if (store.p2pDocSchemaReady === false
+      && ["p2p_budgets","pr_header","pr_item","po_header","po_item","po_versions"].includes(table)
+      && !(store[key] || []).length) continue;
     const cols = fields.map(snake);
     const updates = cols.slice(1).map((c) => `${c}=EXCLUDED.${c}`).join(",");
     for (const row of store[key] || []) {
       const vals = fields.map((f) => {
         let v = row[f] === undefined ? null : row[f];
         if (UUID_FIELDS.has(f)) v = uuidify(v);
-        if (f === "changes") v = JSON.stringify(v || {});
+        if (f === "changes" || f === "snapshot") v = typeof v === "string" ? v : JSON.stringify(v || {});
         return v;
       });
       await client.query(
@@ -247,5 +262,5 @@ async function syncOnce(pool, store) {
   } finally { client.release(); }
 }
 
-const EXPECTED_SCHEMA_VERSION = 4;
+const EXPECTED_SCHEMA_VERSION = 5;
 module.exports = { connect, ensureSchema, ensureAppRole, loadState, makeSync, uuidify, EXPECTED_SCHEMA_VERSION };

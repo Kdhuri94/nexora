@@ -37,6 +37,8 @@ const PERMISSIONS = {
   "p2p:master:create": ["Maker", "Checker", "Approver", "Admin"],
   "p2p:master:approve": ["Checker", "Approver", "Admin"],
   "p2p:config:write": ["Approver", "Admin"],
+  "p2p:doc:create": ["Maker", "Checker", "Approver", "Admin"],
+  "p2p:doc:approve": ["Checker", "Approver", "Admin"],
   "audit:read": ["Auditor", "Admin"],
   "import": ["Admin"],
   "admin:reset": ["Admin"],
@@ -118,6 +120,8 @@ class Store {
     this.masters = []; this.auditLog = []; this.revokedTokens = new Set();
     this.p2pVendors = []; this.p2pItems = []; this.p2pNumbering = [];
     this.p2pTolerances = []; this.p2pApprovalRules = []; this.p2pMasterChanges = [];
+    this.p2pBranches = []; this.p2pBudgets = []; this.p2pPrs = []; this.p2pPrItems = [];
+    this.p2pPos = []; this.p2pPoItems = []; this.p2pPoVersions = [];
     this.p2pSchemaReady = true;
   }
   addCompany(company) {
@@ -131,7 +135,10 @@ class Store {
       masters: this.masters, auditLog: this.auditLog,
       p2pVendors: this.p2pVendors, p2pItems: this.p2pItems,
       p2pNumbering: this.p2pNumbering, p2pTolerances: this.p2pTolerances,
-      p2pApprovalRules: this.p2pApprovalRules, p2pMasterChanges: this.p2pMasterChanges });
+      p2pApprovalRules: this.p2pApprovalRules, p2pMasterChanges: this.p2pMasterChanges,
+      p2pBranches: this.p2pBranches, p2pBudgets: this.p2pBudgets, p2pPrs: this.p2pPrs,
+      p2pPrItems: this.p2pPrItems, p2pPos: this.p2pPos, p2pPoItems: this.p2pPoItems,
+      p2pPoVersions: this.p2pPoVersions });
     try { return fn(); } catch (e) { Object.assign(this, snapshot); throw e; }
   }
   audit(user, action, entity, entityId, oldValue, newValue) {

@@ -89,6 +89,10 @@ function ensureP2P(store) {
   store.p2pTolerances = store.p2pTolerances || [];
   store.p2pApprovalRules = store.p2pApprovalRules || [];
   store.p2pMasterChanges = store.p2pMasterChanges || [];
+  store.p2pBudgets = store.p2pBudgets || [];
+  store.p2pPrs = store.p2pPrs || []; store.p2pPrItems = store.p2pPrItems || [];
+  store.p2pPos = store.p2pPos || []; store.p2pPoItems = store.p2pPoItems || [];
+  store.p2pPoVersions = store.p2pPoVersions || [];
   return store;
 }
 
@@ -257,7 +261,7 @@ function seedDefaults(store, actor, companyId) {
     for (const docType of ["PR", "PO", "BILL", "PAYMENT", "VENDOR", "VENDOR_BANK"]) {
       store.p2pApprovalRules.push({ id: uid(), companyId, docType, level: 1,
         minAmountPaise: 0, maxAmountPaise: null,
-        approverRole: docType === "VENDOR_BANK" ? "Approver" : "Checker",
+        approverRole: ["VENDOR_BANK", "PR", "PO"].includes(docType) ? "Approver" : "Checker",
         effectiveFrom: nowISO().slice(0, 10), effectiveTo: null, active: true,
         createdAt: nowISO(), updatedAt: nowISO(), version: 1 }); created++;
     }
@@ -623,7 +627,592 @@ function listPage(rows, q) {
     page, pageSize, total: rows.length };
 }
 
+/* ===== P3: PR & PO linked documents (master spec §6, §7.3-7.4, §8) =====
+   Number on first Submit (gapless, branch+FY series). Approvals from
+   p2p_approval_rules slabs; creator/submitter can never approve (SoD).
+   Pricing integer paise, round-half-up per line; GST POS = vendor state
+   vs ship-to branch state (SEZ/import = IGST; composition/unregistered
+   vendor charges no GST on PO estimate). Budget/commitment basic:
+   Available = Budget - approved PO commitments (same project/CC/FY). */
+const qtyMilli = (v, field = "qty") => {
+  const s = String(v ?? "").trim();
+  if (!/^\d+(\.\d{1,3})?$/.test(s)) throw new HttpError(400, `${field} must be a quantity (max 3 decimals)`);
+  const [a, b = ""] = s.split(".");
+  const milli = Number(a) * 1000 + Number((b + "000").slice(0, 3));
+  if (milli <= 0) throw new HttpError(400, `${field} must be > 0`);
+  return milli;
+};
+const fmtQty = (milli) => {
+  const a = Math.floor(milli / 1000), b = milli % 1000;
+  return b ? `${a}.${String(b).padStart(3, "0").replace(/0+$/, "")}` : String(a);
+};
+const roundHalfUpDiv = (num, den) => Math.floor((num * 2 + den) / (den * 2));
+function approvalChain(store, companyId, docType, amountPaise, branchId) {
+  const rules = store.p2pApprovalRules.filter((r) => r.companyId === companyId
+    && r.docType === docType && r.active !== false
+    && (!r.branchId || r.branchId === branchId)
+    && amountPaise >= (r.minAmountPaise || 0)
+    && (r.maxAmountPaise === null || r.maxAmountPaise === undefined || amountPaise <= r.maxAmountPaise))
+    .sort((a, b) => a.level - b.level);
+  if (!rules.length) return [{ level: 1, approverRole: "Approver" }];
+  const byLevel = new Map();
+  for (const r of rules) if (!byLevel.has(r.level) || r.branchId) byLevel.set(r.level, r);
+  return [...byLevel.values()].sort((a, b) => a.level - b.level);
+}
+function budgetCheck(store, companyId, { projectId, costCentre, fy, amountPaise, excludePoId }) {
+  const budgets = store.p2pBudgets.filter((b) => b.companyId === companyId && b.active !== false
+    && (!b.fy || b.fy === fy)
+    && ((projectId && b.projectId === projectId) || (costCentre && b.costCentre === costCentre)));
+  if (!budgets.length) return { checked: false, warnings: [] };
+  const warnings = [];
+  for (const b of budgets) {
+    const committed = store.p2pPos.filter((po) => po.companyId === companyId && po.id !== excludePoId
+      && ["APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status)
+      && ((b.projectId && po.projectId === b.projectId) || (b.costCentre && po.costCentre === b.costCentre)))
+      .reduce((sum, po) => sum + (po.totalPaise || 0), 0);
+    const available = b.amountPaise - committed;
+    if (amountPaise > available) {
+      const msg = `Budget exceeded: available ${available} paise, document ${amountPaise} paise (R04/P09)`;
+      if (b.hardStop) throw new HttpError(422, msg);
+      warnings.push(msg);
+    }
+  }
+  return { checked: true, warnings };
+}
+function upsertBudget(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const amountPaise = intPaise(data.amountPaise, "amountPaise");
+    if (amountPaise === null) throw new HttpError(400, "amountPaise is required");
+    const branchId = data.branchId || data.branchCode
+      ? resolveBranch(store, companyId, data.branchId || data.branchCode).id : null;
+    let row = data.id ? store.p2pBudgets.find((b) => b.id === data.id && b.companyId === companyId) : null;
+    const fields = { branchId, projectId: str(data.projectId, 80) || null,
+      costCentre: str(data.costCentre, 80) || null,
+      fy: str(data.fy, 7) || fyOf(nowISO().slice(0, 10)), amountPaise,
+      hardStop: data.hardStop === undefined ? true : bool(data.hardStop),
+      active: data.active === undefined ? true : bool(data.active) };
+    if (!fields.projectId && !fields.costCentre)
+      throw new HttpError(400, "budget needs projectId or costCentre");
+    if (row) Object.assign(row, fields, { version: (row.version || 1) + 1, updatedAt: nowISO() });
+    else { row = { id: uid(), companyId, ...fields, createdBy: actor.id,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
+      store.p2pBudgets.push(row); }
+    store.audit(actor, "p2p.budget.upsert", "p2p_budget", row.id, null, fields);
+    return row;
+  });
+}
+const prItemsOf = (store, prId) => store.p2pPrItems.filter((i) => i.prId === prId && !i.isDeleted)
+  .sort((a, b) => a.itemNo - b.itemNo);
+const poItemsOf = (store, poId) => store.p2pPoItems.filter((i) => i.poId === poId && !i.isDeleted)
+  .sort((a, b) => a.itemNo - b.itemNo);
+function reservedMilli(store, prItemId, excludePoId = null) {
+  let total = 0;
+  for (const it of store.p2pPoItems) {
+    if (it.prItemId !== prItemId || it.isDeleted || it.poId === excludePoId) continue;
+    const po = store.p2pPos.find((x) => x.id === it.poId);
+    if (!po || ["REJECTED", "CANCELLED"].includes(po.status)) continue;
+    if (po.status === "SHORT_CLOSED" && it.releasePrQty !== false)
+      total += Math.round(Number(it.receivedQty || 0) * 1000);
+    else total += qtyMilli(it.qty);
+  }
+  return total;
+}
+function refreshPrStatus(store, pr) {
+  if (!["APPROVED", "PARTIALLY_ORDERED", "FULLY_ORDERED"].includes(pr.status)) return;
+  const items = prItemsOf(store, pr.id);
+  let any = false, all = items.length > 0;
+  for (const it of items) {
+    const ordered = reservedMilli(store, it.id);
+    it.orderedQty = fmtQty(ordered);
+    it.openQty = fmtQty(Math.max(0, qtyMilli(it.qty) - ordered));
+    it.status = ordered >= qtyMilli(it.qty) ? "FULLY_ORDERED" : ordered > 0 ? "PARTIALLY_ORDERED" : "OPEN";
+    if (ordered > 0) any = true;
+    if (ordered < qtyMilli(it.qty)) all = false;
+  }
+  pr.status = all ? "FULLY_ORDERED" : any ? "PARTIALLY_ORDERED" : "APPROVED";
+}
+function validatePrItems(store, companyId, items, header) {
+  if (!Array.isArray(items) || !items.length) throw new HttpError(400, "PR needs at least 1 item (R01)");
+  return items.map((raw, idx) => {
+    const item = raw.itemId ? store.p2pItems.find((x) => x.id === raw.itemId
+      && x.companyId === companyId && !x.isDeleted) : null;
+    if (raw.itemId && !item) throw new HttpError(400, `items[${idx}].itemId unknown for this company`);
+    const shortText = str(raw.shortText, 200) || (item && item.name);
+    if (!shortText) throw new HttpError(400, `items[${idx}].shortText is required`);
+    const qty = fmtQty(qtyMilli(raw.qty, `items[${idx}].qty`));
+    const requiredBy = dateOrNull(raw.requiredBy, "requiredBy");
+    if (!requiredBy) throw new HttpError(400, `items[${idx}].requiredBy is required`);
+    if (requiredBy < header.date) throw new HttpError(400, "requiredBy cannot be before PR date (R02)");
+    const cat = oneOf(raw.accountAssignmentCat,
+      ["STOCK", "COST_CENTRE", "PROJECT", "ASSET", "ORDER"], "accountAssignmentCat", "STOCK");
+    const projectId = str(raw.projectId, 80) || header.projectId || null;
+    const costCentre = str(raw.costCentre, 80) || header.costCentre || null;
+    if (cat === "PROJECT" && !projectId) throw new HttpError(400, "PROJECT assignment needs projectId");
+    if (cat === "COST_CENTRE" && !costCentre) throw new HttpError(400, "COST_CENTRE assignment needs costCentre");
+    if (cat === "ASSET" && !str(raw.assetId, 80)) throw new HttpError(400, "ASSET assignment needs assetId");
+    return { itemId: item ? item.id : null, shortText, qty,
+      uom: upper(raw.uom, 10) || (item && item.purchaseUom) || "NOS",
+      requiredBy, materialGroup: str(raw.materialGroup, 80) || (item && item.materialGroup)
+        || (() => { throw new HttpError(400, `items[${idx}].materialGroup is required (R06)`); })(),
+      storageLocation: str(raw.storageLocation, 80) || null,
+      accountAssignmentCat: cat, glLedgerId: str(raw.glLedgerId, 80) || (item && item.defaultGlLedgerId) || null,
+      costCentre, projectId, assetId: str(raw.assetId, 80) || null,
+      estimatedPricePaise: intPaise(raw.estimatedPricePaise, "estimatedPricePaise") || 0,
+      currency: upper(raw.currency, 3) || "INR",
+      desiredVendorId: str(raw.desiredVendorId, 80) || null,
+      itemText: str(raw.itemText, 1000) || null };
+  });
+}
+function createPR(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    if (data.idempotencyKey) {
+      const dup = store.p2pPrs.find((x) => x.companyId === companyId && x.idempotencyKey === data.idempotencyKey);
+      if (dup) return { pr: prView(store, dup), idempotent: true };
+    }
+    const branch = resolveBranch(store, companyId, data.branchId || data.branchCode);
+    const header = { date: dateOrNull(data.date, "date") || nowISO().slice(0, 10),
+      projectId: str(data.projectId, 80) || null, costCentre: str(data.costCentre, 80) || null };
+    const docType = oneOf(data.docType, ["PR-STK", "PR-SVC", "PR-AST", "PR-PRJ"], "docType", "PR-STK");
+    if (docType === "PR-PRJ" && !header.projectId) throw new HttpError(400, "PR-PRJ needs projectId");
+    const items = validatePrItems(store, companyId, data.items, header);
+    const total = items.reduce((s, i) => s + roundHalfUpDiv(qtyMilli(i.qty) * i.estimatedPricePaise, 1000), 0);
+    const pr = { id: uid(), companyId, branchId: branch.id, docType, number: null,
+      tmpNumber: "TMP-PR-" + uid().slice(0, 8).toUpperCase(), date: header.date,
+      department: str(data.department, 100) || null, costCentre: header.costCentre,
+      projectId: header.projectId, priority: str(data.priority, 20) || null,
+      headerText: str(data.headerText, 500) || null, status: "DRAFT",
+      totalEstimatedPaise: total, createdBy: actor.id, submittedBy: null,
+      approvedBy: null, approvalLevel: 0, rejectReason: null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
+    store.p2pPrs.push(pr);
+    items.forEach((it, idx) => store.p2pPrItems.push({ id: uid(), companyId, prId: pr.id,
+      itemNo: idx + 1, ...it, orderedQty: "0", openQty: it.qty, status: "OPEN",
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() }));
+    store.audit(actor, "p2p.pr.create", "p2p_pr", pr.id, null,
+      { tmpNumber: pr.tmpNumber, items: items.length, totalEstimatedPaise: total });
+    return { pr: prView(store, pr) };
+  });
+}
+function prView(store, pr) {
+  return { ...pr, items: prItemsOf(store, pr.id).map((i) => ({ ...i,
+    orderedQty: fmtQty(reservedMilli(store, i.id)),
+    openQty: fmtQty(Math.max(0, qtyMilli(i.qty) - reservedMilli(store, i.id))) })) };
+}
+function transitionDoc(store, actor, doc, action, chain, amountPaise) {
+  if (action === "approve") {
+    if (doc.createdBy === actor.id || doc.submittedBy === actor.id)
+      throw new HttpError(403, "SoD: creator/submitter cannot approve own document (R05/P08)");
+    const step = chain[doc.approvalLevel || 0];
+    if (!step) throw new HttpError(409, "No approval step pending");
+    if (actor.role !== step.approverRole && actor.role !== "Admin")
+      throw new HttpError(403, `Approval level ${step.level} needs role ${step.approverRole}`);
+    doc.approvalLevel = (doc.approvalLevel || 0) + 1;
+    if (doc.approvalLevel >= chain.length) { doc.status = "APPROVED"; doc.approvedBy = actor.id; }
+    else doc.status = "SUBMITTED";
+  }
+}
+function transitionPR(store, actor, prId, action, data = {}) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const pr = store.p2pPrs.find((x) => x.id === prId && !x.isDeleted);
+    if (!pr) throw new HttpError(404, "Not found");
+    const old = pr.status;
+    if (action === "submit") {
+      if (!["DRAFT", "RETURNED"].includes(pr.status)) throw new HttpError(409, `Cannot submit PR in ${pr.status}`);
+      if (!pr.number) pr.number = allocateNumber(store, pr.companyId, "PR", pr.date, pr.branchId).formatted;
+      pr.status = "SUBMITTED"; pr.submittedBy = actor.id; pr.approvalLevel = 0; pr.rejectReason = null;
+    } else if (action === "approve") {
+      if (pr.status !== "SUBMITTED") throw new HttpError(409, `Cannot approve PR in ${pr.status}`);
+      const chain = approvalChain(store, pr.companyId, "PR", pr.totalEstimatedPaise, pr.branchId);
+      budgetCheck(store, pr.companyId, { projectId: pr.projectId, costCentre: pr.costCentre,
+        fy: fyOf(pr.date), amountPaise: pr.totalEstimatedPaise });
+      transitionDoc(store, actor, pr, action, chain, pr.totalEstimatedPaise);
+      if (pr.status === "APPROVED") refreshPrStatus(store, pr);
+    } else if (action === "reject" || action === "return") {
+      if (pr.status !== "SUBMITTED") throw new HttpError(409, `Cannot ${action} PR in ${pr.status}`);
+      if (pr.createdBy === actor.id) throw new HttpError(403, "SoD: creator cannot reject/return own PR");
+      pr.status = action === "reject" ? "REJECTED" : "RETURNED";
+      pr.rejectReason = str(data.reason, 500) || null;
+    } else if (action === "cancel") {
+      if (["FULLY_ORDERED", "CANCELLED"].includes(pr.status)) throw new HttpError(409, `Cannot cancel PR in ${pr.status}`);
+      if (prItemsOf(store, pr.id).some((i) => reservedMilli(store, i.id) > 0))
+        throw new HttpError(409, "PR has ordered quantity; cancel/short-close the PO first");
+      pr.status = "CANCELLED"; pr.rejectReason = str(data.reason, 500) || null;
+    } else throw new HttpError(404, "Unknown PR action");
+    pr.version = (pr.version || 1) + 1; pr.updatedAt = nowISO();
+    store.audit(actor, "p2p.pr." + action, "p2p_pr", pr.id, { status: old },
+      { status: pr.status, number: pr.number, approvalLevel: pr.approvalLevel });
+    return { pr: prView(store, pr) };
+  });
+}
+function openPrItems(store, companyId, q = {}) {
+  ensureP2P(store);
+  const rows = [];
+  for (const pr of store.p2pPrs) {
+    if (pr.companyId !== companyId || pr.isDeleted) continue;
+    if (!["APPROVED", "PARTIALLY_ORDERED"].includes(pr.status)) continue;
+    if (q.branchId && pr.branchId !== q.branchId) continue;
+    if (q.projectId && pr.projectId !== q.projectId) continue;
+    for (const it of prItemsOf(store, pr.id)) {
+      const open = qtyMilli(it.qty) - reservedMilli(store, it.id);
+      if (open <= 0) continue;
+      if (q.itemId && it.itemId !== q.itemId) continue;
+      rows.push({ prId: pr.id, prNumber: pr.number, prItemId: it.id, itemNo: it.itemNo,
+        itemId: it.itemId, shortText: it.shortText, qty: it.qty, uom: it.uom,
+        orderedQty: fmtQty(reservedMilli(store, it.id)), openQty: fmtQty(open),
+        requiredBy: it.requiredBy, projectId: it.projectId, costCentre: it.costCentre,
+        branchId: pr.branchId, estimatedPricePaise: it.estimatedPricePaise });
+    }
+  }
+  return rows;
+}
+/* ---- PO pricing ---- */
+function pricePo(store, companyId, branch, vendor, rawItems, headerDiscountPaise) {
+  if (!Array.isArray(rawItems) || !rawItems.length) throw new HttpError(400, "PO needs at least 1 item");
+  const posState = branch.stateCode || null;
+  const intra = vendor.stateCode && posState && vendor.stateCode === posState
+    && !["sez", "import"].includes(vendor.gstRegistrationType);
+  const noGst = ["composition", "unregistered"].includes(vendor.gstRegistrationType);
+  const lines = rawItems.map((raw, idx) => {
+    const item = raw.itemId ? store.p2pItems.find((x) => x.id === raw.itemId
+      && x.companyId === companyId && !x.isDeleted) : null;
+    if (raw.itemId && !item) throw new HttpError(400, `items[${idx}].itemId unknown for this company`);
+    const shortText = str(raw.shortText, 200) || (item && item.name);
+    if (!shortText) throw new HttpError(400, `items[${idx}].shortText is required`);
+    const qty = fmtQty(qtyMilli(raw.qty, `items[${idx}].qty`));
+    const netPricePaise = intPaise(raw.netPricePaise, "netPricePaise");
+    if (netPricePaise === null) throw new HttpError(400, `items[${idx}].netPricePaise is required`);
+    const isFoc = bool(raw.isFoc);
+    if (netPricePaise === 0 && !isFoc) throw new HttpError(400, "Zero price needs isFoc=true (P02)");
+    const priceUnit = Number(raw.priceUnit || 1);
+    if (!Number.isInteger(priceUnit) || priceUnit < 1) throw new HttpError(400, "priceUnit must be integer >= 1");
+    const deliveryDate = dateOrNull(raw.deliveryDate, "deliveryDate");
+    if (!deliveryDate) throw new HttpError(400, `items[${idx}].deliveryDate is required`);
+    const gross = isFoc ? 0 : roundHalfUpDiv(qtyMilli(qty) * netPricePaise, 1000 * priceUnit);
+    const discountPercent = decimal(raw.discountPercent ?? "0", "discountPercent", { max: 100 });
+    const discount = roundHalfUpDiv(gross * Math.round(Number(discountPercent) * 10000), 1000000);
+    const freightPaise = intPaise(raw.freightPaise, "freightPaise") || 0;
+    const gstRatePercent = noGst ? "0"
+      : (decimal(raw.gstRatePercent, "gstRatePercent", { max: 100 })
+        ?? (item ? String(item.gstRatePercent) : null));
+    if (gstRatePercent === null) throw new HttpError(400, `items[${idx}].gstRatePercent required (no item master rate)`);
+    return { raw, item, shortText, qty, netPricePaise, priceUnit, isFoc, deliveryDate,
+      grossPaise: gross, discountPercent, discountPaise: discount, freightPaise,
+      netPaise: gross - discount, gstRatePercent };
+  });
+  /* Header discount pro-rata on net item value, largest remainder. */
+  const totalNet = lines.reduce((s, l) => s + l.netPaise, 0);
+  if (headerDiscountPaise > totalNet) throw new HttpError(400, "headerDiscountPaise exceeds item net value");
+  let allocated = 0;
+  const shares = lines.map((l, i) => {
+    if (!headerDiscountPaise || !totalNet) return { i, share: 0, rem: 0 };
+    const exact = headerDiscountPaise * l.netPaise;
+    const share = Math.floor(exact / totalNet);
+    allocated += share;
+    return { i, share, rem: exact - share * totalNet };
+  });
+  shares.sort((a, b) => b.rem - a.rem || a.i - b.i);
+  for (let k = 0; allocated < headerDiscountPaise && shares.length; k = (k + 1) % shares.length) {
+    shares[k].share++; allocated++;
+  }
+  const shareByIdx = Object.fromEntries(shares.map((s) => [s.i, s.share]));
+  return lines.map((l, idx) => {
+    const headerShare = shareByIdx[idx] || 0;
+    const taxablePaise = l.netPaise - headerShare + l.freightPaise;
+    const gstPaise = roundHalfUpDiv(taxablePaise * Math.round(Number(l.gstRatePercent) * 10000), 1000000);
+    const cgstPaise = intra ? Math.ceil(gstPaise / 2) : 0;
+    const sgstPaise = intra ? gstPaise - cgstPaise : 0;
+    const igstPaise = intra ? 0 : gstPaise;
+    return { ...l, headerDiscountSharePaise: headerShare, taxablePaise,
+      cgstPaise, sgstPaise, igstPaise, totalPaise: taxablePaise + gstPaise,
+      placeOfSupplyStateCode: posState,
+      posRuleUsed: noGst ? "vendor composition/unregistered: no GST charged"
+        : ["sez", "import"].includes(vendor.gstRegistrationType) ? "SEZ/import: IGST"
+        : intra ? "vendor state = ship-to branch state: CGST+SGST"
+        : "vendor state != ship-to branch state: IGST" };
+  });
+}
+function validatePoLinks(store, companyId, priced, excludePoId) {
+  for (const [idx, l] of priced.entries()) {
+    const prItemId = str(l.raw.prItemId, 80) || null;
+    if (!prItemId) continue;
+    const prItem = store.p2pPrItems.find((x) => x.id === prItemId && x.companyId === companyId && !x.isDeleted);
+    if (!prItem) throw new HttpError(400, `items[${idx}].prItemId unknown for this company`);
+    const pr = store.p2pPrs.find((x) => x.id === prItem.prId);
+    if (!pr || !["APPROVED", "PARTIALLY_ORDERED", "FULLY_ORDERED"].includes(pr.status))
+      throw new HttpError(409, "Linked PR is not approved (P03)");
+    const open = qtyMilli(prItem.qty) - reservedMilli(store, prItemId, excludePoId);
+    const sameDoc = priced.filter((x) => str(x.raw.prItemId, 80) === prItemId)
+      .reduce((s, x) => s + qtyMilli(x.qty), 0);
+    if (sameDoc > open)
+      throw new HttpError(422, `PO qty exceeds open PR qty ${fmtQty(Math.max(0, open))} (P03)`);
+    l.prItem = prItem; l.pr = pr;
+  }
+}
+function buildPoItems(store, companyId, po, priced) {
+  priced.forEach((l, idx) => {
+    const raw = l.raw;
+    const cat = oneOf(raw.accountAssignmentCat,
+      ["STOCK", "COST_CENTRE", "PROJECT", "ASSET", "ORDER"], "accountAssignmentCat",
+      l.prItem ? l.prItem.accountAssignmentCat : "STOCK");
+    const projectId = str(raw.projectId, 80) || (l.prItem && l.prItem.projectId) || po.projectId || null;
+    const costCentre = str(raw.costCentre, 80) || (l.prItem && l.prItem.costCentre) || po.costCentre || null;
+    if (cat === "PROJECT" && !projectId) throw new HttpError(400, "PROJECT assignment needs projectId");
+    if (cat === "COST_CENTRE" && !costCentre) throw new HttpError(400, "COST_CENTRE assignment needs costCentre");
+    store.p2pPoItems.push({ id: uid(), companyId, poId: po.id, itemNo: idx + 1,
+      prItemId: l.prItem ? l.prItem.id : null,
+      itemId: l.item ? l.item.id : (l.prItem && l.prItem.itemId) || null,
+      shortText: l.shortText, qty: l.qty, uom: upper(raw.uom, 10) || (l.item && l.item.purchaseUom) || "NOS",
+      deliveryDate: l.deliveryDate, netPricePaise: l.netPricePaise, priceUnit: l.priceUnit,
+      isFoc: l.isFoc, discountPercent: l.discountPercent, discountPaise: l.discountPaise,
+      freightPaise: l.freightPaise, headerDiscountSharePaise: l.headerDiscountSharePaise,
+      taxablePaise: l.taxablePaise, gstRatePercent: l.gstRatePercent,
+      cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise,
+      totalPaise: l.totalPaise, hsnSac: str(raw.hsnSac, 10) || (l.item && l.item.hsnSac) || null,
+      accountAssignmentCat: cat,
+      glLedgerId: str(raw.glLedgerId, 80) || (l.item && l.item.defaultGlLedgerId) || null,
+      costCentre, projectId, assetId: str(raw.assetId, 80) || null,
+      storageLocation: str(raw.storageLocation, 80) || null,
+      overDeliveryTolPercent: decimal(raw.overDeliveryTolPercent ?? "5", "overDeliveryTolPercent", { max: 100 }),
+      underDeliveryTolPercent: decimal(raw.underDeliveryTolPercent ?? "5", "underDeliveryTolPercent", { max: 100 }),
+      grRequired: raw.grRequired === undefined ? true : bool(raw.grRequired),
+      grBasedIv: raw.grBasedIv === undefined ? true : bool(raw.grBasedIv),
+      receivedQty: "0", invoicedQty: "0", status: "OPEN", releasePrQty: true,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() });
+  });
+}
+function poTotals(priced) {
+  const sum = (k) => priced.reduce((s, l) => s + l[k], 0);
+  return { taxablePaise: sum("taxablePaise"), cgstPaise: sum("cgstPaise"),
+    sgstPaise: sum("sgstPaise"), igstPaise: sum("igstPaise"), totalPaise: sum("totalPaise") };
+}
+function createPO(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    if (data.idempotencyKey) {
+      const dup = store.p2pPos.find((x) => x.companyId === companyId && x.idempotencyKey === data.idempotencyKey);
+      if (dup) return { po: poView(store, dup), idempotent: true };
+    }
+    const branch = resolveBranch(store, companyId, data.branchId || data.branchCode);
+    const vendor = store.p2pVendors.find((x) => x.id === data.vendorId
+      && x.companyId === companyId && !x.isDeleted);
+    if (!vendor) throw new HttpError(400, "vendorId unknown for this company");
+    if (vendor.approvalStatus !== "Approved") throw new HttpError(409, "Vendor is not approved (P01)");
+    if (vendor.status !== "Active" || vendor.purchasingBlock)
+      throw new HttpError(409, "Vendor is blocked for purchasing (V09/P01)");
+    const headerDiscountPaise = intPaise(data.headerDiscountPaise, "headerDiscountPaise") || 0;
+    const priced = pricePo(store, companyId, branch, vendor, data.items, headerDiscountPaise);
+    validatePoLinks(store, companyId, priced, null);
+    const totals = poTotals(priced);
+    const po = { id: uid(), companyId, branchId: branch.id, vendorId: vendor.id,
+      docType: oneOf(data.docType, ["PO-STD", "PO-SVC", "PO-AST", "PO-PRJ", "PO-BLK", "PO-REL", "PO-VAR"], "docType", "PO-STD"),
+      number: null, tmpNumber: "TMP-PO-" + uid().slice(0, 8).toUpperCase(),
+      date: dateOrNull(data.date, "date") || nowISO().slice(0, 10),
+      currency: upper(data.currency, 3) || vendor.currency || "INR",
+      paymentTermsDays: data.paymentTermsDays === undefined ? vendor.paymentTermsDays
+        : Number(data.paymentTermsDays),
+      incoterms: str(data.incoterms, 50) || vendor.incoterms || null,
+      shipToBranchId: branch.id,
+      placeOfSupplyStateCode: priced[0].placeOfSupplyStateCode,
+      posRuleUsed: priced[0].posRuleUsed,
+      projectId: str(data.projectId, 80) || null, costCentre: str(data.costCentre, 80) || null,
+      headerText: str(data.headerText, 500) || null, headerDiscountPaise,
+      ...totals, status: "DRAFT", versionNo: 1, createdBy: actor.id, submittedBy: null,
+      approvedBy: null, approvalLevel: 0, rejectReason: null, shortCloseReason: null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
+    if (!Number.isInteger(po.paymentTermsDays) || po.paymentTermsDays < 0)
+      throw new HttpError(400, "paymentTermsDays invalid (P10)");
+    store.p2pPos.push(po);
+    buildPoItems(store, companyId, po, priced);
+    for (const l of priced) if (l.pr) refreshPrStatus(store, l.pr);
+    store.audit(actor, "p2p.po.create", "p2p_po", po.id, null,
+      { tmpNumber: po.tmpNumber, vendorId: vendor.id, totalPaise: po.totalPaise,
+        posRuleUsed: po.posRuleUsed });
+    return { po: poView(store, po) };
+  });
+}
+function poView(store, po) {
+  const vendor = store.p2pVendors.find((x) => x.id === po.vendorId);
+  return { ...po, vendorCode: vendor && vendor.code, vendorName: vendor && vendor.name,
+    items: poItemsOf(store, po.id) };
+}
+function updatePO(store, actor, poId, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const po = store.p2pPos.find((x) => x.id === poId && !x.isDeleted);
+    if (!po) throw new HttpError(404, "Not found");
+    if (!["DRAFT", "RETURNED", "APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status))
+      throw new HttpError(409, `Cannot edit PO in ${po.status}`);
+    const wasApproved = ["APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status);
+    const branch = resolveBranch(store, po.companyId, data.branchId || po.branchId);
+    const vendor = store.p2pVendors.find((x) => x.id === (data.vendorId || po.vendorId)
+      && x.companyId === po.companyId && !x.isDeleted);
+    if (!vendor) throw new HttpError(400, "vendorId unknown for this company");
+    if (wasApproved && vendor.id !== po.vendorId
+      && poItemsOf(store, po.id).some((i) => Number(i.receivedQty) > 0 || Number(i.invoicedQty) > 0))
+      throw new HttpError(409, "Vendor cannot change after GRN/Bill (P13)");
+    const rawItems = data.items || poItemsOf(store, po.id).map((i) => ({ ...i }));
+    const headerDiscountPaise = data.headerDiscountPaise === undefined
+      ? po.headerDiscountPaise : intPaise(data.headerDiscountPaise, "headerDiscountPaise") || 0;
+    const priced = pricePo(store, po.companyId, branch, vendor, rawItems, headerDiscountPaise);
+    validatePoLinks(store, po.companyId, priced, po.id);
+    if (wasApproved) {
+      store.p2pPoVersions.push({ id: uid(), companyId: po.companyId, poId: po.id,
+        versionNo: po.versionNo, reason: str(data.changeReason, 500) || "Revision",
+        snapshot: JSON.stringify(poView(store, po)), createdBy: actor.id,
+        createdAt: nowISO(), updatedAt: nowISO(), version: 1, isDeleted: false });
+      po.versionNo += 1; po.status = "REVISION_PENDING"; po.approvalLevel = 0;
+    }
+    po.branchId = branch.id; po.shipToBranchId = branch.id; po.vendorId = vendor.id;
+    po.headerDiscountPaise = headerDiscountPaise;
+    po.placeOfSupplyStateCode = priced[0].placeOfSupplyStateCode;
+    po.posRuleUsed = priced[0].posRuleUsed;
+    Object.assign(po, poTotals(priced));
+    if (data.headerText !== undefined) po.headerText = str(data.headerText, 500) || null;
+    if (data.projectId !== undefined) po.projectId = str(data.projectId, 80) || null;
+    if (data.costCentre !== undefined) po.costCentre = str(data.costCentre, 80) || null;
+    store.p2pPoItems.forEach((i) => { if (i.poId === po.id) i.isDeleted = true; });
+    buildPoItems(store, po.companyId, po, priced);
+    for (const l of priced) if (l.pr) refreshPrStatus(store, l.pr);
+    po.version = (po.version || 1) + 1; po.updatedAt = nowISO();
+    store.audit(actor, "p2p.po.update", "p2p_po", po.id, null,
+      { status: po.status, versionNo: po.versionNo, totalPaise: po.totalPaise });
+    return { po: poView(store, po) };
+  });
+}
+function transitionPO(store, actor, poId, action, data = {}) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const po = store.p2pPos.find((x) => x.id === poId && !x.isDeleted);
+    if (!po) throw new HttpError(404, "Not found");
+    const old = po.status;
+    let warnings = [];
+    if (action === "submit") {
+      if (!["DRAFT", "RETURNED", "REVISION_PENDING"].includes(po.status))
+        throw new HttpError(409, `Cannot submit PO in ${po.status}`);
+      if (!po.number) po.number = allocateNumber(store, po.companyId, "PO", po.date, po.branchId).formatted;
+      po.status = "SUBMITTED"; po.submittedBy = actor.id; po.approvalLevel = 0; po.rejectReason = null;
+    } else if (action === "approve") {
+      if (po.status !== "SUBMITTED") throw new HttpError(409, `Cannot approve PO in ${po.status}`);
+      warnings = budgetCheck(store, po.companyId, { projectId: po.projectId,
+        costCentre: po.costCentre, fy: fyOf(po.date), amountPaise: po.totalPaise,
+        excludePoId: po.id }).warnings;
+      const chain = approvalChain(store, po.companyId, "PO", po.totalPaise, po.branchId);
+      transitionDoc(store, actor, po, action, chain, po.totalPaise);
+      if (po.status === "APPROVED") {
+        for (const it of poItemsOf(store, po.id)) {
+          const item = store.p2pItems.find((x) => x.id === it.itemId);
+          if (item) item.lastPoPricePaise = it.netPricePaise;
+          if (it.prItemId) {
+            const prItem = store.p2pPrItems.find((x) => x.id === it.prItemId);
+            const pr = prItem && store.p2pPrs.find((x) => x.id === prItem.prId);
+            if (pr) refreshPrStatus(store, pr);
+          }
+        }
+      }
+    } else if (action === "reject" || action === "return") {
+      if (po.status !== "SUBMITTED") throw new HttpError(409, `Cannot ${action} PO in ${po.status}`);
+      if (po.createdBy === actor.id) throw new HttpError(403, "SoD: creator cannot reject/return own PO");
+      po.status = action === "reject" ? "REJECTED" : "RETURNED";
+      po.rejectReason = str(data.reason, 500) || null;
+    } else if (action === "send") {
+      if (po.status !== "APPROVED") throw new HttpError(409, `Cannot send PO in ${po.status}`);
+      po.status = "SENT";
+    } else if (action === "acknowledge") {
+      if (po.status !== "SENT") throw new HttpError(409, `Cannot acknowledge PO in ${po.status}`);
+      po.status = "ACKNOWLEDGED";
+    } else if (action === "short-close") {
+      if (!["APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status))
+        throw new HttpError(409, `Cannot short-close PO in ${po.status}`);
+      if (!str(data.reason, 500)) throw new HttpError(400, "short-close reason is required (P12)");
+      po.status = "SHORT_CLOSED"; po.shortCloseReason = str(data.reason, 500);
+      const release = data.releasePrQty === undefined ? true : bool(data.releasePrQty);
+      for (const it of poItemsOf(store, po.id)) {
+        it.releasePrQty = release; it.status = "SHORT_CLOSED";
+        if (it.prItemId) {
+          const prItem = store.p2pPrItems.find((x) => x.id === it.prItemId);
+          const pr = prItem && store.p2pPrs.find((x) => x.id === prItem.prId);
+          if (pr) { if (pr.status === "FULLY_ORDERED") pr.status = "APPROVED"; refreshPrStatus(store, pr); }
+        }
+      }
+    } else if (action === "cancel") {
+      if (["SHORT_CLOSED", "CANCELLED"].includes(po.status)) throw new HttpError(409, `Cannot cancel PO in ${po.status}`);
+      if (poItemsOf(store, po.id).some((i) => Number(i.receivedQty) > 0 || Number(i.invoicedQty) > 0))
+        throw new HttpError(409, "PO has received/invoiced quantity; short-close open part instead");
+      po.status = "CANCELLED"; po.rejectReason = str(data.reason, 500) || null;
+      for (const it of poItemsOf(store, po.id)) if (it.prItemId) {
+        const prItem = store.p2pPrItems.find((x) => x.id === it.prItemId);
+        const pr = prItem && store.p2pPrs.find((x) => x.id === prItem.prId);
+        if (pr) { if (pr.status === "FULLY_ORDERED") pr.status = "APPROVED"; refreshPrStatus(store, pr); }
+      }
+    } else throw new HttpError(404, "Unknown PO action");
+    po.version = (po.version || 1) + 1; po.updatedAt = nowISO();
+    store.audit(actor, "p2p.po." + action, "p2p_po", po.id, { status: old },
+      { status: po.status, number: po.number, approvalLevel: po.approvalLevel, warnings });
+    return { po: poView(store, po), warnings };
+  });
+}
+function openPoItems(store, companyId, q = {}) {
+  ensureP2P(store);
+  const rows = [];
+  for (const po of store.p2pPos) {
+    if (po.companyId !== companyId || po.isDeleted) continue;
+    if (!["APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status)) continue;
+    if (q.vendorId && po.vendorId !== q.vendorId) continue;
+    if (q.branchId && po.branchId !== q.branchId) continue;
+    for (const it of poItemsOf(store, po.id)) {
+      const open = qtyMilli(it.qty) - Math.round(Number(it.receivedQty || 0) * 1000);
+      if (open <= 0) continue;
+      rows.push({ poId: po.id, poNumber: po.number, poItemId: it.id, itemNo: it.itemNo,
+        vendorId: po.vendorId, branchId: po.branchId, itemId: it.itemId,
+        shortText: it.shortText, qty: it.qty, uom: it.uom, openQty: fmtQty(open),
+        receivedQty: it.receivedQty, invoicedQty: it.invoicedQty,
+        netPricePaise: it.netPricePaise, deliveryDate: it.deliveryDate,
+        grRequired: it.grRequired, grBasedIv: it.grBasedIv, projectId: it.projectId });
+    }
+  }
+  return rows;
+}
+function docFlow(store, companyId, type, id) {
+  ensureP2P(store);
+  const nodes = [], edges = [];
+  const addPr = (pr) => { if (pr && !nodes.some((n) => n.type === "PR" && n.id === pr.id))
+    nodes.push({ type: "PR", id: pr.id, number: pr.number || pr.tmpNumber, status: pr.status,
+      totalPaise: pr.totalEstimatedPaise }); };
+  const addPo = (po) => { if (po && !nodes.some((n) => n.type === "PO" && n.id === po.id))
+    nodes.push({ type: "PO", id: po.id, number: po.number || po.tmpNumber, status: po.status,
+      totalPaise: po.totalPaise, versionNo: po.versionNo }); };
+  if (type === "PR") {
+    const pr = store.p2pPrs.find((x) => x.id === id && x.companyId === companyId && !x.isDeleted);
+    if (!pr) throw new HttpError(404, "Not found");
+    addPr(pr);
+    for (const it of prItemsOf(store, pr.id))
+      for (const poIt of store.p2pPoItems.filter((x) => x.prItemId === it.id && !x.isDeleted)) {
+        const po = store.p2pPos.find((x) => x.id === poIt.poId);
+        addPo(po);
+        if (po) edges.push({ from: "PR:" + pr.id, to: "PO:" + po.id, qty: poIt.qty, uom: poIt.uom });
+      }
+  } else if (type === "PO") {
+    const po = store.p2pPos.find((x) => x.id === id && x.companyId === companyId && !x.isDeleted);
+    if (!po) throw new HttpError(404, "Not found");
+    addPo(po);
+    for (const it of poItemsOf(store, po.id)) if (it.prItemId) {
+      const prItem = store.p2pPrItems.find((x) => x.id === it.prItemId);
+      const pr = prItem && store.p2pPrs.find((x) => x.id === prItem.prId);
+      addPr(pr);
+      if (pr) edges.push({ from: "PR:" + pr.id, to: "PO:" + po.id, qty: it.qty, uom: it.uom });
+    }
+  } else throw new HttpError(404, "Document flow type must be PR or PO in P3");
+  return { nodes, edges };
+}
+
 module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   createBranch, updateBranch, resolveBranch,
   createVendor, createItem, requestChange, decideChange, approveVendor,
-  upsertConfig, publicVendor, listPage, gstinChecksumOk };
+  upsertConfig, publicVendor, listPage, gstinChecksumOk,
+  upsertBudget, createPR, transitionPR, prView, openPrItems,
+  createPO, updatePO, transitionPO, poView, openPoItems, docFlow, pricePo };
