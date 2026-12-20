@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=11.9">
+  <link rel="stylesheet" href="styles.css?v=12.0">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -99,6 +99,39 @@
         <article class="metric metric-sm"><div class="metric-head"><span>Receivables</span></div><strong id="receivablesTotal">₹0</strong><small id="receivablesDetail">Sundry Debtors balance</small></article>
         <article class="metric metric-sm"><div class="metric-head"><span>Payables</span></div><strong id="payablesTotal">₹0</strong><small id="payablesDetail">Sundry Creditors balance</small></article>
         <article class="metric metric-sm"><div class="metric-head"><span>Vouchers</span></div><strong id="voucherCount">0</strong><small id="ledgerCount">0 ledgers</small></article>
+      </section>
+
+      <section class="bento" aria-label="Finance overview">
+        <article class="panel bento-card bento-area">
+          <div class="panel-heading"><div><h2>Cash-flow trend</h2><p class="muted">Net receipts less payments · last 6 months</p></div><span class="tag" id="bentoNetTag">—</span></div>
+          <div id="bentoArea" class="bento-area-chart" role="img" aria-label="Area chart of monthly net cash flow"></div>
+          <div class="bento-axis" id="bentoAxis"></div>
+        </article>
+        <article class="panel bento-card">
+          <div class="panel-heading"><div><h2>Top projects</h2><p class="muted">By voucher value</p></div></div>
+          <ol class="bento-list" id="bentoProjects"></ol>
+          <p class="muted bento-empty" id="bentoProjectsEmpty" hidden>No project vouchers yet.</p>
+        </article>
+        <article class="panel bento-card bento-ring-card">
+          <div class="panel-heading"><div><h2>Profit margin</h2><p class="muted">Profit ÷ income</p></div></div>
+          <div class="bento-ring" id="bentoRing" role="img" aria-label="Profit margin ring"></div>
+          <p class="muted bento-ring-note" id="bentoRingNote">—</p>
+        </article>
+        <article class="panel bento-card bento-map">
+          <div class="panel-heading"><div><h2>Business footprint</h2><p class="muted" id="bentoFootprint">Companies &amp; projects</p></div><span class="tag">No geo data</span></div>
+          <div class="bento-dots" aria-hidden="true"></div>
+          <p class="muted small-note">Location is not tracked in Nexora books, so no map pins are shown.</p>
+          <div class="bento-foot-stats" id="bentoFootStats"></div>
+        </article>
+        <article class="panel bento-card">
+          <div class="panel-heading"><div><h2>Voucher mix</h2><p class="muted">Share by type</p></div></div>
+          <div id="bentoMix" class="bento-mix"></div>
+        </article>
+        <article class="panel bento-card">
+          <div class="panel-heading"><div><h2>Top ledgers</h2><p class="muted">By movement value</p></div></div>
+          <ol class="bento-list" id="bentoLedgers"></ol>
+          <p class="muted bento-empty" id="bentoLedgersEmpty" hidden>No ledger movements yet.</p>
+        </article>
       </section>
 
     <div class="dash-layout">
@@ -619,7 +652,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <script src="knowledge-base.js?v=11.9"></script>
   <script src="knowledge-hub.js?v=11.9"></script>
-  <script src="app.js?v=11.9"></script>
+  <script src="app.js?v=12.0"></script>
 <div id="userPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>User Information</h2>
 <p><strong>Kiran Dhuri (KD)</strong></p><p>Role: Administrator / Finance User</p><p>Company: All companies access</p><p>Timezone: Asia/Kolkata</p><p>Permissions: Dashboard, Vouchers, Purchase, Finance, Reports, AI Assistant, Users & roles, Backup</p><p>Session: API login via Nexora backend when connected</p></div>
 <script>document.getElementById('helpBtn').onclick=()=>openKnowledgeHub();document.getElementById('kdBtn').onclick=()=>{document.getElementById('userPanel').hidden=false};</script><div id="createMenu" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Create New — All Forms</h2>

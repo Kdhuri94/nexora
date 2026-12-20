@@ -1968,3 +1968,38 @@ body.sb-collapsed .sb-user:focus-visible{outline:2px solid #fafafa;outline-offse
 .main{scrollbar-color:#404040 #0a0a0a}
 .main::-webkit-scrollbar{width:8px}.main::-webkit-scrollbar-thumb{background:#333;border-radius:8px}
 .main::-webkit-scrollbar-track{background:#0a0a0a}
+
+/* v12.0 clean modern dark bento dashboard (black & white) */
+#dashboard .bento{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0 0 14px}
+#dashboard .bento-card{padding:18px;border-radius:18px;min-width:0}
+#dashboard .bento-area{grid-column:span 2}
+#dashboard .bento-map{grid-column:span 2}
+#dashboard .bento-card h2{font-size:15px;margin:0}
+#dashboard .bento-area-chart svg{width:100%;height:170px;display:block}
+#dashboard .bento-axis{display:flex;justify-content:space-between;color:#8a8a8a;font-size:11px;padding:4px 8px 0}
+#dashboard .bento-list{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:13px}
+#dashboard .bento-list li{display:grid;grid-template-columns:minmax(0,1fr) 70px auto;gap:10px;align-items:center;font-size:12.5px}
+#dashboard .bento-rank-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e5e5e5}
+#dashboard .bento-rank-bar{height:6px;background:#262626;border-radius:99px;overflow:hidden;display:block}
+#dashboard .bento-rank-bar i{display:block;height:100%;background:#fafafa;border-radius:99px}
+#dashboard .bento-list strong{color:#fafafa;font-size:12px}
+#dashboard .bento-ring{display:grid;place-items:center;padding-top:8px}
+#dashboard .bento-ring svg{width:138px;height:138px}
+#dashboard .bento-ring-note{text-align:center;font-size:12px}
+#dashboard .bento-dots{height:118px;margin-top:12px;border-radius:12px;background:
+  radial-gradient(circle at 22% 38%,#fafafa 0 2px,transparent 3px),
+  radial-gradient(circle at 48% 30%,#a3a3a3 0 2px,transparent 3px),
+  radial-gradient(circle at 68% 52%,#fafafa 0 2px,transparent 3px),
+  radial-gradient(circle at 82% 34%,#737373 0 2px,transparent 3px),
+  radial-gradient(#333 1.2px,transparent 1.3px);background-size:auto,auto,auto,auto,13px 13px;
+  border:1px solid #262626;opacity:.9}
+#dashboard .bento-foot-stats{display:flex;gap:22px;flex-wrap:wrap;margin-top:12px;color:#8a8a8a;font-size:12px}
+#dashboard .bento-foot-stats strong{color:#fafafa;font-size:17px;margin-right:5px}
+#dashboard .bento-mix{display:grid;gap:15px;margin-top:16px}
+#dashboard .bento-mix-row{display:grid;grid-template-columns:62px 1fr auto;gap:10px;align-items:center;font-size:12.5px;color:#e5e5e5}
+#dashboard .bento-mix-row strong{font-size:12px;color:#fafafa}
+#dashboard .cards{gap:14px}
+#dashboard .metric{border-radius:18px}
+@media(max-width:1100px){#dashboard .bento{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:640px){#dashboard .bento{grid-template-columns:1fr}
+  #dashboard .bento-area,#dashboard .bento-map{grid-column:span 1}}

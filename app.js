@@ -861,6 +861,94 @@ function renderKpis() {
   $("#tdsPayable2").textContent = money(tax.tdsPayable);
   $("#tdsReceivable2").textContent = money(tax.tdsReceivable);
 }
+/* v12.0 bento dashboard: every figure from real local books. */
+function renderBento() {
+  const esc = (x)=>String(x).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const host = $("#bentoArea"); if (!host) return;
+  const vouchers = dashVouchers();
+  const per = dashPeriod();
+  const now = per.mode === "all" ? new Date() : new Date(per.to + "T00:00:00");
+  const months = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    months.push({ key: `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`,
+      label: d.toLocaleDateString("en-IN",{month:"short"}), net: 0 });
+  }
+  dashBaseVouchers().forEach((v) => {
+    const m = months.find((x) => x.key === String(v.date).slice(0,7));
+    if (!m) return;
+    if (v.type === "Receipt") m.net += netOf(v);
+    if (v.type === "Payment") m.net -= netOf(v);
+  });
+  const vals = months.map((m)=>m.net);
+  const max = Math.max(1,...vals), min = Math.min(0,...vals), span=(max-min)||1;
+  const pts = vals.map((v,i)=>[i/(vals.length-1)*560+20, 150-((v-min)/span)*130]);
+  const line = pts.map((p)=>p.map((n)=>n.toFixed(1)).join(",")).join(" ");
+  const zeroY = (150-((0-min)/span)*130).toFixed(1);
+  host.innerHTML = `<svg viewBox="0 0 600 170" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="bentoFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fafafa" stop-opacity=".32"/><stop offset="1" stop-color="#fafafa" stop-opacity="0"/>
+    </linearGradient></defs>
+    ${[30,70,110,150].map((y)=>`<line x1="20" x2="580" y1="${y}" y2="${y}" stroke="#262626"/>`).join("")}
+    <line x1="20" x2="580" y1="${zeroY}" y2="${zeroY}" stroke="#525252" stroke-dasharray="4 4"/>
+    <polygon points="20,${zeroY} ${line} 580,${zeroY}" fill="url(#bentoFill)"/>
+    <polyline points="${line}" fill="none" stroke="#fafafa" stroke-width="2.5" stroke-linejoin="round"/>
+    ${pts.map((p,i)=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.5" fill="#0a0a0a" stroke="#fafafa" stroke-width="2"><title>${months[i].label}: ${money(months[i].net)}</title></circle>`).join("")}
+  </svg>`;
+  host.setAttribute("aria-label","Monthly net cash flow: "+months.map((m)=>`${m.label} ${money(m.net)}`).join(", "));
+  $("#bentoAxis").innerHTML = months.map((m)=>`<span>${m.label}</span>`).join("");
+  const net6 = vals.reduce((a,b)=>a+b,0);
+  $("#bentoNetTag").textContent = `6M net ${moneyShort(net6)}`;
+
+  const rank = (rows, hostSel, emptySel) => {
+    const top = rows.filter((r)=>r.value>0).sort((a,b)=>b.value-a.value).slice(0,4);
+    const maxV = Math.max(1,...top.map((r)=>r.value));
+    $(hostSel).innerHTML = top.map((r)=>`<li><span class="bento-rank-name">${esc(r.name)}</span>
+      <span class="bento-rank-bar"><i style="width:${Math.round(r.value/maxV*100)}%"></i></span>
+      <strong>${moneyShort(r.value)}</strong></li>`).join("");
+    $(emptySel).hidden = top.length>0;
+  };
+  const byProject = new Map(), byLedger = new Map();
+  vouchers.forEach((v)=>{
+    const val = Math.abs(netOf(v));
+    const pn = projectById(v.projectId)?.name || "No project";
+    byProject.set(pn,(byProject.get(pn)||0)+val);
+    [v.debitLedgerId,v.creditLedgerId].forEach((id)=>{
+      const n = ledgerById(id)?.name; if(n) byLedger.set(n,(byLedger.get(n)||0)+val);
+    });
+  });
+  rank([...byProject].map(([name,value])=>({name,value})),"#bentoProjects","#bentoProjectsEmpty");
+  rank([...byLedger].map(([name,value])=>({name,value})),"#bentoLedgers","#bentoLedgersEmpty");
+
+  const fig = kpiFigures(vouchers, dashBaseVouchers().filter((v)=>v.date<=per.to),
+    Boolean($("#dashCompanyFilter").value||$("#dashProjectFilter").value));
+  const margin = fig.income!==0 ? fig.profit/fig.income*100 : 0;
+  const shown = Math.max(0,Math.min(100,margin));
+  const circ = 2*Math.PI*52;
+  $("#bentoRing").innerHTML = `<svg viewBox="0 0 128 128" aria-hidden="true">
+    <circle cx="64" cy="64" r="52" fill="none" stroke="#262626" stroke-width="11"/>
+    <circle cx="64" cy="64" r="52" fill="none" stroke="#fafafa" stroke-width="11" stroke-linecap="round"
+      stroke-dasharray="${(circ*shown/100).toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 64 64)"/>
+    <text x="64" y="62" text-anchor="middle" fill="#fafafa" font-size="24" font-weight="700">${margin.toFixed(1)}%</text>
+    <text x="64" y="82" text-anchor="middle" fill="#8a8a8a" font-size="10">MARGIN</text></svg>`;
+  $("#bentoRing").setAttribute("aria-label",`Profit margin ${margin.toFixed(1)} percent`);
+  $("#bentoRingNote").textContent = fig.income===0 ? "No income in this period yet."
+    : `${moneyShort(fig.profit)} profit on ${moneyShort(fig.income)} income`;
+
+  $("#bentoFootprint").textContent = `${state.companies.length} companies · ${state.projects.length} projects`;
+  $("#bentoFootStats").innerHTML =
+    `<span><strong>${state.companies.length}</strong> Companies</span>
+     <span><strong>${state.projects.length}</strong> Projects</span>
+     <span><strong>${state.ledgers.length}</strong> Ledgers</span>`;
+
+  const types = ["Receipt","Payment","Journal","Contra"];
+  const counts = types.map((t)=>vouchers.filter((v)=>v.type===t).length);
+  const total = Math.max(1,counts.reduce((a,b)=>a+b,0));
+  $("#bentoMix").innerHTML = types.map((t,i)=>`<div class="bento-mix-row">
+    <span>${t}</span><span class="bento-rank-bar"><i style="width:${Math.round(counts[i]/total*100)}%"></i></span>
+    <strong>${counts[i]} · ${Math.round(counts[i]/total*100)}%</strong></div>`).join("");
+}
+
 function renderChart() {
   const chart = $("#chart");
   chart.innerHTML = "";
@@ -1764,6 +1852,7 @@ function render() {
   ensureFinanceDefaults(state);
   renderFilterSelects();
   renderKpis();
+  renderBento();
   renderChart();
   renderVouchers();
   renderRecentVouchers();

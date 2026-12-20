@@ -1,3 +1,15 @@
+## v12.0 — Clean modern dark bento dashboard (2026-12-20)
+- Bento grid matching black & white theme: KPI cards with
+  sparklines, cash-flow trend area chart (6M net), top projects
+  and top ledgers ranked bars, profit-margin target ring,
+  voucher-mix share bars, business-footprint dotted card
+  (honest: no geo data tracked, no fake map pins).
+- All figures computed from real local books and dashboard
+  filters; monthly bar chart, GST/TDS, modules and recent
+  transactions retained below. Responsive 4/2/1 columns.
+- Tests: assistant 14, log-redaction 10, MCP token 16 -
+  0 failed. Screenshot-verified headless.
+
 ## v11.9 — Dashboard greeting, black & white design, visible charts (2026-12-20)
 - Greeting follows IST clock (morning/afternoon/evening/night),
   name from signed-in session only; date pill is live IST date.
