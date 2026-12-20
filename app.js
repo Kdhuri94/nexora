@@ -2775,9 +2775,9 @@ function initSidebar() {
     const btn = $("#sbCollapse");
     if (btn) { btn.setAttribute("aria-expanded", String(!on));
       btn.setAttribute("aria-label", on ? "Expand sidebar" : "Collapse sidebar"); }
-    if (savePref) { try { localStorage.setItem("nexora-sidebar-v117", on ? "1" : "0"); } catch { /* UI pref only */ } }
+    if (savePref) { try { localStorage.setItem("nexora-sidebar-v118", on ? "1" : "0"); } catch { /* UI pref only */ } }
   };
-  try { setCollapsed(localStorage.getItem("nexora-sidebar-v117") === "1", false); } catch { setCollapsed(false, false); } /* v11.7: expanded 272px fintech sidebar is the default; 68px rail on collapse */
+  try { setCollapsed(localStorage.getItem("nexora-sidebar-v118") !== "0", false); } catch { setCollapsed(true, false); } /* v11.8: v11.6 72px black icon rail is the default; toggle expands to 272px sidebar */
   const kbd = $("#sbKbd"); if (kbd && !/Mac|iPhone|iPad/.test(navigator.platform || "")) kbd.textContent = "Ctrl K";
   $("#sbCollapse")?.addEventListener("click", () =>
     setCollapsed(!document.body.classList.contains("sb-collapsed"), true));

@@ -1,3 +1,12 @@
+## v11.8 — v11.6 icon rail restored as default (2026-12-20)
+- Default view is again the v11.6 Muse-style 72px black icon rail
+  (white outline icons, grey circle active, hairline group dividers,
+  tooltips). New preference key so it shows first even if expanded
+  was chosen before.
+- Toggle expands to the v11.7 272px labelled sidebar (search, company
+  switcher, real-state badges); choice persists. Mobile drawer
+  unchanged. No route/API/accounting logic changed.
+
 ## v11.7 — Premium fintech sidebar (obsidian glass) (2026-12-20)
 - Sidebar per full spec: expanded 272px by default (supersedes
   rail-only default), 68px collapsed icon rail with tooltips and

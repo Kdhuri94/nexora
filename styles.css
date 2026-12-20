@@ -1856,3 +1856,51 @@ body.sb-collapsed .shell .sidebar .sidebar-bottom{justify-content:center}
 .sb-pill-storage{margin-left:auto}
 body.sb-collapsed .sb-user{flex:0 0 auto}
 @media(max-width:900px){body.sb-collapsed .sb-user{flex:1 1 100%}}
+
+/* ===== v11.8 restore v11.6 rail as default (72px black icon rail, Muse style) =====
+   Expanded sidebar (v11.7, 272px) stays available via the toggle. */
+body.sb-collapsed .shell .sidebar{width:72px;min-width:72px;padding:18px 0 14px;
+  background:#0a0a0a!important;border-right:1px solid #262626;color:#fafafa}
+body.sb-collapsed .shell .sidebar .brand{flex-direction:column;align-items:center;gap:14px;
+  padding:0 0 14px;border-bottom:0}
+body.sb-collapsed .brand-tile{width:46px;height:46px;flex-basis:46px;border-radius:50%;
+  background:#262626;border:0;box-shadow:none}
+body.sb-collapsed .brand-tile stop{stop-color:#fafafa}
+body.sb-collapsed .brand-tile svg{width:24px;height:24px}
+body.sb-collapsed .sb-collapse{width:40px;height:40px;flex-basis:40px;border-radius:50%;
+  border:0;color:#fafafa;background:transparent;margin-left:0}
+body.sb-collapsed .sb-collapse:hover{background:#1c1c1c;color:#fafafa}
+body.sb-collapsed .sb-collapse svg{width:20px;height:20px;transform:rotate(180deg)}
+body.sb-collapsed .shell .sidebar .sb-nav{padding:4px 0}
+body.sb-collapsed .shell .sidebar .nav-label{display:block!important;font-size:0;line-height:0;
+  height:1px;background:#262626;margin:12px 18px;padding:0}
+body.sb-collapsed .shell .sidebar .sb-nav .nav-label:first-child{margin-top:6px}
+body.sb-collapsed .shell .sidebar .nav{width:48px;height:48px;margin:3px auto;padding:0;
+  border-radius:50%;border:0;justify-content:center;overflow:visible;color:#fafafa;box-shadow:none}
+body.sb-collapsed .shell .sidebar .nav .nav-icon{width:23px;height:23px;flex-basis:23px;
+  color:#fafafa;stroke-width:1.7}
+body.sb-collapsed .shell .sidebar .nav:hover{background:#1c1c1c;color:#fafafa}
+body.sb-collapsed .shell .sidebar .nav.active{background:#262626;color:#fafafa;box-shadow:none}
+body.sb-collapsed .shell .sidebar .nav.active .nav-icon{color:#fafafa}
+body.sb-collapsed .shell .sidebar .nav:hover::after,body.sb-collapsed .sb-user:hover::after{
+  background:#262626;color:#fafafa;border:0;border-radius:8px;padding:7px 11px;
+  font-size:13px;font-weight:500;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+body.sb-collapsed .sidebar-foot{border-top:0;padding-top:6px}
+body.sb-collapsed .shell .sidebar .sidebar-bottom{justify-content:center}
+body.sb-collapsed .sb-user{flex:0 0 auto;padding:0;border-radius:50%}
+body.sb-collapsed .sb-user:hover{background:#1c1c1c}
+body.sb-collapsed .shell .sidebar .avatar{width:42px;height:42px;flex-basis:42px;
+  background:#262626;border:0;color:#fafafa}
+body.sb-collapsed .shell .sidebar .avatar .nav-icon{width:21px;height:21px;color:#fafafa}
+body.sb-collapsed .sb-presence{border-color:#0a0a0a}
+@media(max-width:900px){
+  body.sb-collapsed .shell .sidebar{width:min(300px,88vw);min-width:0;padding:16px 14px 12px}
+  body.sb-collapsed .shell .sidebar .brand{flex-direction:row;align-items:flex-start;gap:11px;
+    padding:2px 2px 12px;border-bottom:1px solid rgba(148,163,184,.10)}
+  body.sb-collapsed .brand-tile{width:40px;height:40px;flex-basis:40px;border-radius:10px}
+  body.sb-collapsed .shell .sidebar .nav-label{display:block!important;font-size:10.5px;line-height:normal;
+    height:auto;background:none;margin:14px 10px 5px}
+  body.sb-collapsed .shell .sidebar .nav{width:auto;height:37px;margin:0 0 4px;padding:0 10px;
+    border-radius:9px;justify-content:flex-start}
+  body.sb-collapsed .shell .sidebar .nav .nav-icon{width:17px;height:17px;flex-basis:17px}
+}
