@@ -1,3 +1,17 @@
+## v11.0 — Help & Knowledge Hub (2026-12-20)
+- Floating book icon / ? button open a wide two-pane searchable
+  Knowledge Hub (1120px, 85vh; mobile drawer at 360px), context-aware
+  to the current route/Purchase/Finance tab.
+- Structured content in knowledge-base.js: 35 articles, 85 fields,
+  95 don'ts, 37 error codes; honest Server/Local data-source badges;
+  flow diagrams, steps, M/O/S field tables, Do/Don't cards, GL tables.
+- Instant search (All/Articles/Fields/Errors/Don'ts) with highlighted
+  snippets, where-matched badges, arrow-key + Enter, / shortcut, Esc.
+- No accounting/API/migration/business-form changes. Tests: node
+  --check x3, route/prev-next validation 0 dead links, Playwright
+  browser smoke (context GRN, search, filters, mobile) 0 page errors,
+  server 36, reports 69, assistant 10, log-redaction 10 — 0 failed.
+
 ## v10.9 — AI Assistant tabs + MCP Connector panel (2026-12-20)
 - Ask Nexora / MCP Connector tabs; context badge (company + FY + role);
   chips Cashflow/Trend/Open POs/Blocked bills; loading spinner, Cancel
