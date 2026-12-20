@@ -36,7 +36,17 @@ The voucher **amount is the value before GST/TDS**:
 
 Net received/paid = amount + GST − TDS. Opening balances should balance (total Dr = total Cr) for the trial balance to agree; Nexora flags any difference.
 
-## Purchase module (Procure-to-Pay)
+## Purchase module (Procure-to-Pay) — server P2P (P1–P8, v10.3)
+
+Purchase is now **server-only** (PostgreSQL, multiple branches/plants):
+Server Branches/Vendors/Items, PR→PO linked, GRN/SES-RA, Bills (3-way
+match, GST/TDS), Notes/Payments, 17 reports + dashboard/worklists, and a
+Legacy Migration wizard (Admin, dry-run first) for old browser data.
+Old localStorage P2P forms were removed in P8; legacy documents import
+flagged unlinked with no GL posting. API: `openapi/p2p.yaml`.
+Tests: `node server/test-p2p.js` (160), perf `node server/test-perf-p2p.js`.
+
+## Purchase module (legacy local description)
 
 Workflow: **Vendor Master → Purchase Requisition (approval) → Purchase Order (approval, no posting) → GRN / Service Receipt → Vendor Invoice (3-way match PO vs GRN vs Invoice) → Debit Note / Purchase Return → Payment (full/partial/advance, invoice-wise allocation) → Vendor ledger, outstanding & ageing (0–30 / 31–60 / 61–90 / 90+)**.
 

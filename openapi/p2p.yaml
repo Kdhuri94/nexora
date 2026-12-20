@@ -1,0 +1,34 @@
+openapi: 3.0.3
+info:
+  title: Nexora P2P API
+  version: 10.3.0
+  description: Server-side linked Procure-to-Pay (P1-P8). Session cookie + CSRF on writes. Money integer paise. Company IDOR returns 404.
+servers:
+  - url: https://nexora-api-9k5a.onrender.com
+paths:
+  /api/p2p/branches: {get: {summary: List branches/plants, responses: {'200': {description: OK}, '401': {description: Unauth}}}, post: {summary: Create branch, responses: {'201': {description: Created}}}}
+  /api/p2p/vendors: {get: {summary: List vendors, responses: {'200': {description: OK}}}, post: {summary: Create vendor (PendingApproval), responses: {'201': {description: Created}}}}
+  /api/p2p/vendors/{id}/approve: {post: {summary: Approve vendor (SoD), parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: {'200': {description: OK}, '403': {description: SoD}}}}
+  /api/p2p/items: {get: {summary: List items, responses: {'200': {description: OK}}}, post: {summary: Create item, responses: {'201': {description: Created}}}}
+  /api/p2p/config: {get: {summary: Numbering/tolerances/approval config, responses: {'200': {description: OK}}}}
+  /api/p2p/pr: {get: {summary: List PRs, responses: {'200': {description: OK}}}, post: {summary: Create PR, responses: {'201': {description: Created}}}}
+  /api/p2p/pr/open-items: {get: {summary: Open PR items picker, responses: {'200': {description: OK}}}}
+  /api/p2p/po: {get: {summary: List POs, responses: {'200': {description: OK}}}, post: {summary: Create PO linked to PR items, responses: {'201': {description: Created}}}}
+  /api/p2p/po/open-items: {get: {summary: Open PO items picker, responses: {'200': {description: OK}}}}
+  /api/p2p/grn: {get: {summary: List GRNs, responses: {'200': {description: OK}}}, post: {summary: Create GRN linked to PO, responses: {'201': {description: Created}}}}
+  /api/p2p/ses: {get: {summary: List SES/RA, responses: {'200': {description: OK}}}, post: {summary: Create SES/RA, responses: {'201': {description: Created}}}}
+  /api/p2p/bills: {get: {summary: List vendor bills, responses: {'200': {description: OK}}}, post: {summary: Create bill (3-way match on post), responses: {'201': {description: Created}}}}
+  /api/p2p/bills/open-items: {get: {summary: Billable GRN/SES items, responses: {'200': {description: OK}}}}
+  /api/p2p/notes: {get: {summary: List DN/CN/SUB notes, responses: {'200': {description: OK}}}, post: {summary: Create note, responses: {'201': {description: Created}}}}
+  /api/p2p/payments: {get: {summary: List payments/advances, responses: {'200': {description: OK}}}, post: {summary: Create payment (3-step approval), responses: {'201': {description: Created}}}}
+  /api/p2p/payments/open-advances: {get: {summary: Open advances, responses: {'200': {description: OK}}}}
+  /api/p2p/reports: {get: {summary: List 17 reports, responses: {'200': {description: OK}}}}
+  /api/p2p/reports/{name}: {get: {summary: Run report (GL tie-out), parameters: [{name: name, in: path, required: true, schema: {type: string}}], responses: {'200': {description: OK}, '404': {description: Unknown report}}}}
+  /api/p2p/dashboard: {get: {summary: P2P funnel/KPIs/alerts, responses: {'200': {description: OK}}}}
+  /api/p2p/worklists: {get: {summary: Role worklists (SoD own excluded), responses: {'200': {description: OK}}}}
+  /api/p2p/documents/{type}/{id}/flow: {get: {summary: Document flow chain, parameters: [{name: type, in: path, required: true, schema: {type: string}}, {name: id, in: path, required: true, schema: {type: string}}], responses: {'200': {description: OK}, '404': {description: Not found/IDOR}}}}
+  /api/p2p/migration/import-legacy:
+    post:
+      summary: Legacy localStorage migration (Admin only, dryRun=true preview, Idempotency-Key)
+      parameters: [{name: dryRun, in: query, schema: {type: boolean}}]
+      responses: {'200': {description: Dry-run or idempotent}, '201': {description: Imported}, '403': {description: Admin only}, '409': {description: Idempotency payload mismatch}}

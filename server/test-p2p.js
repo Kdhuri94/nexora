@@ -844,6 +844,43 @@ async function main() {
   ok("reports p2p-summary available:true funnel", r.status === 200
     && r.json.available === true && !!r.json.funnel);
 
+  /* P8 legacy migration */
+  const adminLogin = await login("admin@x.in");
+  const legacy = { vendors: [{ id: "lv1", name: "Legacy Traders", state: "Maharashtra",
+      stateCode: "27", address: "Old MIDC", pin: "400601", pan: "", gstin: "", paymentTermsDays: 30 }],
+    items: [{ id: "li1", name: "Legacy Cement", type: "Stock", uom: "BAG",
+      hsnSac: "2523", gstRate: 28 }],
+    purchaseOrders: [{ id: "lpo1", number: "PO-OLD-1" }],
+    vendorInvoices: [{ id: "linv1", number: "INV-OLD-1" }] };
+  const tbBefore = reports(store, "co1").trialBalance;
+  r = await call("POST", "/api/p2p/migration/import-legacy?dryRun=true",
+    { cookie: maker.cookie, body: { companyId: "co1", data: legacy } });
+  ok("legacy migration non-admin 403", r.status === 403);
+  r = await call("POST", "/api/p2p/migration/import-legacy?dryRun=true",
+    { cookie: adminLogin.cookie, body: { companyId: "co1", data: legacy } });
+  console.log("EVIDENCE legacy dry-run:", JSON.stringify(r.json));
+  ok("legacy dry-run counts, no import", r.status === 200 && r.json.dryRun === true
+    && r.json.counts.vendors === 1 && r.json.documentCount === 2
+    && !store.p2pVendors.some((v) => v.name === "Legacy Traders"));
+  r = await call("POST", "/api/p2p/migration/import-legacy",
+    { cookie: adminLogin.cookie, body: { companyId: "co1", data: legacy, idempotencyKey: "legacy-test-1" } });
+  console.log("EVIDENCE legacy import:", r.status, JSON.stringify(r.json.counts), r.json.vendorsImported, r.json.itemsImported);
+  ok("legacy import masters flagged, docs unlinked, no GL", r.status === 201
+    && r.json.vendorsImported === 1 && r.json.itemsImported === 1
+    && r.json.unlinkedLegacyDocuments === 2 && r.json.glPosting === false
+    && store.p2pVendors.some((v) => v.name === "Legacy Traders" && v.isLegacy)
+    && store.p2pItems.some((i) => i.name === "Legacy Cement" && i.isLegacy));
+  const tbAfter = reports(store, "co1").trialBalance;
+  ok("legacy import TB unchanged", tbBefore.totalDebitPaise === tbAfter.totalDebitPaise
+    && tbBefore.totalCreditPaise === tbAfter.totalCreditPaise);
+  r = await call("POST", "/api/p2p/migration/import-legacy",
+    { cookie: adminLogin.cookie, body: { companyId: "co1", data: legacy, idempotencyKey: "legacy-test-1" } });
+  ok("legacy import idempotent retry", r.status === 200 && r.json.idempotent === true
+    && store.p2pVendors.filter((v) => v.name === "Legacy Traders").length === 1);
+  r = await call("POST", "/api/p2p/migration/import-legacy",
+    { cookie: adminLogin.cookie, body: { companyId: "co1", data: { vendors: [] }, idempotencyKey: "legacy-test-1" } });
+  ok("legacy idempotency payload mismatch 409", r.status === 409);
+
   ok("audit chain verifies incl. P2P events", verifyAuditChain(store.auditLog).ok
     && store.auditLog.some((a) => a.action === "p2p.vendor.create")
     && !JSON.stringify(store.auditLog).includes("50100123456789"));

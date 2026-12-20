@@ -325,6 +325,14 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             throw new HttpError(503, "P2P schema v5 (PR/PO documents) not migrated yet: MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove both");
         };
         let m;
+        if (path === "/api/p2p/migration/import-legacy" && req.method === "POST") {
+          user = auth(req, "p2p:config:write"); const cid = needCompany(body.companyId);
+          schemaGate();
+          const dryRun = url.searchParams.get("dryRun") === "true" || body.dryRun === true;
+          const out = p2pLib.importLegacy(store, user, cid, body.data || body,
+            { dryRun, secret, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, dryRun || out.idempotent ? 200 : 201, out);
+        }
         if (path === "/api/p2p/branches" && req.method === "GET") {
           user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
           schemaGate();

@@ -751,3 +751,23 @@ CREATE INDEX IF NOT EXISTS idx_pay_alloc_bill ON payment_alloc(bill_id);
 ALTER TABLE retention_ledger ADD COLUMN IF NOT EXISTS payment_id uuid;
 ALTER TABLE retention_ledger ADD COLUMN IF NOT EXISTS reason text;
 INSERT INTO schema_migrations(version) VALUES (8) ON CONFLICT DO NOTHING;
+
+-- P8 legacy migration batches (schema v9)
+CREATE TABLE IF NOT EXISTS p2p_migration_batches (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  idempotency_key text, payload_hash text, counts jsonb,
+  document_count int NOT NULL DEFAULT 0, vendors_imported int NOT NULL DEFAULT 0,
+  items_imported int NOT NULL DEFAULT 0, vendors_skipped_existing int NOT NULL DEFAULT 0,
+  items_skipped_existing int NOT NULL DEFAULT 0, errors jsonb, warnings jsonb,
+  is_legacy boolean NOT NULL DEFAULT true, unlinked_legacy_documents int NOT NULL DEFAULT 0,
+  gl_posting boolean NOT NULL DEFAULT false, tb_unchanged boolean NOT NULL DEFAULT true,
+  created_by uuid, is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS uq_p2p_migration_idem
+  ON p2p_migration_batches(company_id,idempotency_key) WHERE idempotency_key IS NOT NULL;
+ALTER TABLE p2p_vendors ADD COLUMN IF NOT EXISTS is_legacy boolean NOT NULL DEFAULT false;
+ALTER TABLE p2p_vendors ADD COLUMN IF NOT EXISTS legacy_id text;
+ALTER TABLE p2p_items ADD COLUMN IF NOT EXISTS is_legacy boolean NOT NULL DEFAULT false;
+ALTER TABLE p2p_items ADD COLUMN IF NOT EXISTS legacy_id text;
+INSERT INTO schema_migrations(version) VALUES (9) ON CONFLICT DO NOTHING;

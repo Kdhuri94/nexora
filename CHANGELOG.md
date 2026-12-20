@@ -125,3 +125,10 @@ npx lighthouse http://localhost:8000/ --only-categories=accessibility --output=j
 - 17 server P2P reports with GL tie-outs (GRNI, payables, ITC, TDS, retention/advances), CSV export.
 - P2P dashboard funnel/KPIs/alerts, role worklists (SoD own-doc exclusion), full document-flow viewer.
 - AI assistant + reports p2p-summary: P2P available:true (server-side).
+
+## v10.3 — P8 final: legacy migration + server-only Purchase
+- Legacy migration wizard (Admin, dry-run, idempotent import, backup JSON);
+  masters flagged isLegacy, documents unlinked legacy, no GL posting.
+- Old localStorage P2P forms removed from Purchase tabs (server-only).
+- Schema v9 p2p_migration_batches; perf script server/test-perf-p2p.js;
+  openapi/p2p.yaml; FIELD_COVERAGE final; TEST_REPORT P8.

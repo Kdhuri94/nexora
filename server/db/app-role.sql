@@ -72,3 +72,10 @@ DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='app_user') THEN
   EXECUTE 'GRANT SELECT,INSERT,UPDATE ON note_header,note_item,payment_header,payment_alloc TO app_user';
   EXECUTE 'REVOKE DELETE ON note_header,note_item,payment_header,payment_alloc FROM app_user';
 END IF; END $$;
+-- P8 legacy migration batches
+DO $$ BEGIN
+  IF to_regclass('public.p2p_migration_batches') IS NOT NULL THEN
+    EXECUTE 'GRANT SELECT,INSERT,UPDATE ON p2p_migration_batches TO app_user';
+    EXECUTE 'REVOKE DELETE ON p2p_migration_batches FROM app_user';
+  END IF;
+END $$;

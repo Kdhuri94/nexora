@@ -100,16 +100,16 @@ const P2P_LEDGERS = [
 ];
 const P2P_COLLECTIONS = ["vendors", "items", "purchaseRequisitions", "purchaseOrders",
   "grns", "vendorInvoices", "debitNotes", "vendorPayments", "auditTrail"];
+/* P8: old localStorage P2P forms removed — Purchase is server-only.
+   Legacy browser data moves via the Legacy Migration wizard tab. */
 const PURCHASE_TABS = [
-  ["vendors", "Vendors"], ["items", "Items"], ["prs", "Requisitions"], ["pos", "Purchase Orders"],
-  ["grns", "GRN"], ["invoices", "Vendor Invoices"], ["debitNotes", "Debit Notes"],
-  ["payments", "Payments"], ["outstanding", "Outstanding / Ageing"],
+  ["p2pDashboard", "P2P Dashboard"], ["p2pReports", "P2P Reports (17)"],
+  ["p2pWorklists", "P2P Worklists"],
   ["serverBranches", "Server Branches"], ["serverVendors", "Server Vendors"], ["serverItems", "Server Items"],
   ["serverPr", "Server PR"], ["serverPo", "Server PO"],
   ["serverGrn", "Server GRN"], ["serverSes", "Server SES / RA"], ["serverBills", "Server Bills"],
   ["serverNotes", "Server Notes (DN/CN)"], ["serverPayments", "Server Payments"],
-  ["p2pDashboard", "P2P Dashboard"], ["p2pReports", "P2P Reports (17)"],
-  ["p2pWorklists", "P2P Worklists"], ["p2pConfig", "P2P Config"]
+  ["legacyMigration", "Legacy Migration"], ["p2pConfig", "P2P Config"]
 ];
 
 const $ = (sel) => document.querySelector(sel);
@@ -4052,7 +4052,7 @@ function financeRole(permission) {
 
 
 /* ---------- Purchase UI ---------- */
-let purchaseTab = "vendors";
+let purchaseTab = "p2pDashboard";
 function journalButton(journalRef) {
   const btn = el("button", "icon-btn", "Journal");
   btn.type = "button";
@@ -4111,7 +4111,7 @@ function renderPurchase() {
   });
   bodyNode.innerHTML = "";
   const head = el("div", "panel-heading wrap");
-  const title = PURCHASE_TABS.find(([k]) => k === purchaseTab)[1];
+  const title = (PURCHASE_TABS.find(([k]) => k === purchaseTab) || PURCHASE_TABS[0])[1];
   const titleWrap = el("div");
   titleWrap.append(el("h2", "", title), el("p", "muted", "Procure-to-Pay · postings flow into Trial Balance, P&L and Balance Sheet"));
   head.append(titleWrap);
@@ -4515,6 +4515,35 @@ async function renderServerP2P(tab, bodyNode) {
     : [["", "Default branch (MAIN)"]];
   const branchName = (id, plant) => branches.find((b) => b.id === id)?.code || plant || "MAIN";
   const showErr = (data, res) => { status.textContent = data.error || ("Request failed (" + res.status + ")"); };
+
+  if (tab === "legacyMigration") {
+    status.textContent = "Admin only. Reads this browser's legacy P2P data, dry-run first. " +
+      "Masters import as legacy/PendingApproval; documents stay unlinked legacy, no GL posting.";
+    const out = el("pre", "muted small-note", ""); out.setAttribute("aria-live", "polite");
+    const legacyData = () => ({ vendors: state.vendors || [], items: state.items || [],
+      purchaseRequisitions: state.purchaseRequisitions || [], purchaseOrders: state.purchaseOrders || [],
+      grns: state.grns || [], vendorInvoices: state.vendorInvoices || [],
+      debitNotes: state.debitNotes || [], vendorPayments: state.vendorPayments || [] });
+    const run = async (dryRun) => {
+      const r2 = await api("/api/p2p/migration/import-legacy" + (dryRun ? "?dryRun=true" : ""),
+        { method: "POST", quiet: true, body: JSON.stringify({ companyId, data: legacyData(),
+          idempotencyKey: "legacy-" + companyId }) });
+      out.textContent = JSON.stringify(r2.data, null, 2);
+      status.textContent = r2.res.ok ? (dryRun ? "Dry-run complete — nothing imported."
+        : "Legacy import complete (idempotent).") : (r2.data.error || "Failed " + r2.res.status);
+    };
+    const dry = el("button", "secondary", "Dry-run (preview)"); dry.type = "button";
+    dry.addEventListener("click", () => run(true));
+    const imp = el("button", "primary", "Import legacy data"); imp.type = "button";
+    imp.addEventListener("click", () => { if (confirm("Import legacy masters to server? Documents stay unlinked, no GL posting.")) run(false); });
+    const backup = el("button", "secondary", "Download legacy backup JSON"); backup.type = "button";
+    backup.addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(legacyData(), null, 2)], { type: "application/json" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+      a.download = "nexora-legacy-p2p-backup.json"; a.click(); URL.revokeObjectURL(a.href); });
+    bodyNode.append(dry, imp, backup, out);
+    return;
+  }
 
   if (tab === "serverBranches") {
     status.textContent = branches.length + " branches/plants";

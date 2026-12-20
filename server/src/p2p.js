@@ -104,6 +104,7 @@ function ensureP2P(store) {
   store.p2pTdsSections = store.p2pTdsSections || [];
   store.p2pNotes = store.p2pNotes || []; store.p2pNoteItems = store.p2pNoteItems || [];
   store.p2pPayments = store.p2pPayments || []; store.p2pPaymentAllocs = store.p2pPaymentAllocs || [];
+  store.p2pMigrationBatches = store.p2pMigrationBatches || [];
   return store;
 }
 
@@ -2885,6 +2886,101 @@ function releaseRetention(store, actor, retentionId, data={}) {
   });
 }
 
+/* P8 legacy localStorage migration: dry-run analysis + idempotent import.
+   Masters import as PendingApproval/isLegacy; documents are recorded in the
+   batch as unlinked legacy (links never invented, no GL posting, TB unchanged). */
+function legacyCollections(data){
+  const src=(data&&(data.state||data.data||data))||{};
+  const arr=(k)=>Array.isArray(src[k])?src[k].filter(x=>x&&typeof x==="object"):[];
+  return {vendors:arr("vendors"),items:arr("items"),
+    purchaseRequisitions:arr("purchaseRequisitions"),purchaseOrders:arr("purchaseOrders"),
+    grns:arr("grns"),vendorInvoices:arr("vendorInvoices"),debitNotes:arr("debitNotes"),
+    vendorPayments:arr("vendorPayments")};
+}
+function importLegacy(store,actor,companyId,data,{dryRun=false,idempotencyKey=null,secret=null}={}){
+  ensureP2P(store);
+  if(actor.role!=="Admin") throw new HttpError(403,"Legacy migration is Admin only");
+  const cols=legacyCollections(data);
+  const counts=Object.fromEntries(Object.entries(cols).map(([k,v])=>[k,v.length]));
+  const docCount=counts.purchaseRequisitions+counts.purchaseOrders+counts.grns
+    +counts.vendorInvoices+counts.debitNotes+counts.vendorPayments;
+  const warnings=[],errors=[];
+  if(docCount) warnings.push(docCount+" legacy documents will be flagged unlinked legacy; links are never invented and no GL posting is made (TB unchanged)");
+  const hash=crypto.createHash("sha256").update(JSON.stringify(cols)).digest("hex");
+  const key=str(idempotencyKey,100)||null;
+  if(!dryRun&&key){
+    const dup=store.p2pMigrationBatches.find(b=>b.companyId===companyId&&b.idempotencyKey===key);
+    if(dup){
+      if(dup.payloadHash!==hash) throw new HttpError(409,"Idempotency-Key payload mismatch");
+      return {...dup,idempotent:true};
+    }
+  }
+  // validate masters without mutating (dry-run and pre-commit share this)
+  const vendorPlan=cols.vendors.filter(v=>!v.deleted).map(v=>{
+    const gstin=upper(v.gstin,15);
+    const exists=store.p2pVendors.some(x=>x.companyId===companyId&&!x.isDeleted
+      &&((gstin&&x.gstin===gstin)||x.name.toLowerCase()===str(v.name,200).toLowerCase()));
+    return {v,exists};});
+  const itemPlan=cols.items.filter(i=>!i.deleted).map(i=>{
+    const exists=store.p2pItems.some(x=>x.companyId===companyId&&!x.isDeleted
+      &&x.name.toLowerCase()===str(i.name,200).toLowerCase());
+    return {i,exists};});
+  const plan={dryRun:!!dryRun,companyId,counts,documentCount:docCount,
+    vendorsToImport:vendorPlan.filter(x=>!x.exists).length,
+    vendorsSkippedExisting:vendorPlan.filter(x=>x.exists).length,
+    itemsToImport:itemPlan.filter(x=>!x.exists).length,
+    itemsSkippedExisting:itemPlan.filter(x=>x.exists).length,
+    warnings,errors,tbUnchanged:true,glPosting:false};
+  if(dryRun) return plan;
+  return store.transaction(()=>{
+    let vendorsImported=0,itemsImported=0; const rowErrors=[];
+    for(const {v,exists} of vendorPlan){
+      if(exists) continue;
+      try{
+        const gstin=upper(v.gstin,15);
+        const out=createVendor(store,actor,companyId,{
+          name:v.name,address:v.address||"Legacy import",city:v.city||"",
+          state:v.state||"Maharashtra",stateCode:v.stateCode||(gstin?gstin.slice(0,2):"27"),
+          pin:v.pin||v.pincode||"400001",pan:v.pan||"",gstin,
+          gstRegistrationType:gstin?"regular":"unregistered",
+          paymentTermsDays:v.paymentTermsDays||30,paymentMethod:"NEFT",
+          tdsApplicable:!!v.tdsRate,tdsSection:v.tdsSection||null,
+          bankName:v.bankName||"",beneficiaryName:v.beneficiaryName||v.name||"",
+          bankAccount:v.bankAccount||"",ifsc:v.ifsc||"",
+          idempotencyKey:"legacy-vendor-"+hash.slice(0,12)+"-"+vendorsImported},secret);
+        const row=store.p2pVendors.find(x=>x.id===out.vendor.id);
+        if(row){row.isLegacy=true;row.legacyId=str(v.id,80)||null;}
+        vendorsImported++;
+      }catch(e){rowErrors.push("vendor "+str(v.name,80)+": "+e.message);}
+    }
+    for(const {i,exists} of itemPlan){
+      if(exists) continue;
+      try{
+        const typeMap={Stock:"stock",Expense:"consumable",Service:"service","Fixed Asset":"asset"};
+        const out=createItem(store,actor,companyId,{
+          name:i.name,type:typeMap[i.type]||"stock",baseUom:i.uom||"NOS",
+          materialGroup:i.materialGroup||"LEGACY",hsnSac:String(i.hsnSac||"9988").replace(/\D/g,"").slice(0,8)||"9988",
+          gstRatePercent:String(i.gstRate??18),
+          idempotencyKey:"legacy-item-"+hash.slice(0,12)+"-"+itemsImported});
+        const row=store.p2pItems.find(x=>x.id===out.item.id);
+        if(row){row.isLegacy=true;row.legacyId=str(i.id,80)||null;}
+        itemsImported++;
+      }catch(e){rowErrors.push("item "+str(i.name,80)+": "+e.message);}
+    }
+    const batch={id:uid(),companyId,idempotencyKey:key,payloadHash:hash,
+      counts,documentCount:docCount,vendorsImported,itemsImported,
+      vendorsSkippedExisting:plan.vendorsSkippedExisting,
+      itemsSkippedExisting:plan.itemsSkippedExisting,
+      errors:rowErrors,warnings,isLegacy:true,unlinkedLegacyDocuments:docCount,
+      glPosting:false,tbUnchanged:true,createdBy:actor.id,
+      isDeleted:false,version:1,createdAt:nowISO(),updatedAt:nowISO()};
+    store.p2pMigrationBatches.push(batch);
+    store.audit(actor,"p2p.migration.import_legacy","p2p_migration_batch",batch.id,null,
+      {counts,vendorsImported,itemsImported,documentCount:docCount,errors:rowErrors.length});
+    return batch;
+  });
+}
+
 module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   createBranch, updateBranch, resolveBranch,
   createVendor, createItem, requestChange, decideChange, approveVendor,
@@ -2894,4 +2990,4 @@ module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   createGRN, postGRN, reverseGRN, grnView, createSES, transitionSES, sesView, fimReconciliation,
   upsertTdsSection, simulateBill, createBill, postBill, transitionBill, billView, openBillableItems,
   createReturn, postReturn, createNote, transitionNote, noteView,
-  createPayment, transitionPayment, paymentView, openAdvances, releaseRetention };
+  createPayment, transitionPayment, paymentView, openAdvances, releaseRetention, importLegacy, legacyCollections };

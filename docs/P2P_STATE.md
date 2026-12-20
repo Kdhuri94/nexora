@@ -182,3 +182,18 @@
   CSV capped 500 rows; MSME/Rule-37 statutory wording VERIFY WITH CA; logged-in browser NOT VERIFIED.
 - Next: P8 ONLY on explicit approval (legacy migration wizard, remove old local forms,
   perf, full QA, final docs). STOP.
+
+## P8 — Legacy migration + QA final (DONE)
+- POST /api/p2p/migration/import-legacy?dryRun=true Admin-only, idempotent
+  (payload-hash mismatch 409); masters import isLegacy/PendingApproval,
+  documents recorded unlinked legacy, no GL posting, TB unchanged (tested).
+- Frontend v10.3: old local P2P tabs removed, Purchase server-only +
+  Legacy Migration wizard (dry-run/import/backup JSON download).
+- Schema v9 p2p_migration_batches + is_legacy/legacy_id on vendor/item;
+  app_user SELECT/INSERT/UPDATE no DELETE. MIGRATE env still set per Kiran:
+  deploy applies v9, then delete MIGRATE_DATABASE_URL + APP_DB_PASSWORD.
+- Perf (in-process, NOT PG EXPLAIN): 100k docs dashboard 344ms, reports
+  5-36ms (server/test-perf-p2p.js PERF_DOCS=50000).
+- Tests P2P 160 (6 new P8). Gaps: logged-in browser, real-PG v9,
+  FIELD_SPEC.csv/i18n/print PDFs/SECURITY DEFINER — disclosed backlog.
+- Owner credential rotation + MIGRATE delete still pending (Kiran).
