@@ -771,3 +771,322 @@ ALTER TABLE p2p_vendors ADD COLUMN IF NOT EXISTS legacy_id text;
 ALTER TABLE p2p_items ADD COLUMN IF NOT EXISTS is_legacy boolean NOT NULL DEFAULT false;
 ALTER TABLE p2p_items ADD COLUMN IF NOT EXISTS legacy_id text;
 INSERT INTO schema_migrations(version) VALUES (9) ON CONFLICT DO NOTHING;
+
+-- ===== Schema v10: Wave 1 QA-01/QA-03/QA-04/QA-07/QA-09 + fixtures =====
+-- Owner migration only. Idempotent.
+BEGIN;
+-- QA-07 roles Store/AP/Buyer
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+DO $$ BEGIN
+  ALTER TABLE users ADD CONSTRAINT users_role_check
+    CHECK (role IN ('Maker','Checker','Approver','Auditor','Admin','Buyer','Store','AP'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+-- T075 foreign vendor: state/PIN nullable, foreign tax id / SWIFT allowed
+ALTER TABLE p2p_vendors ALTER COLUMN state DROP NOT NULL;
+ALTER TABLE p2p_vendors ALTER COLUMN state_code DROP NOT NULL;
+ALTER TABLE p2p_vendors ALTER COLUMN pin DROP NOT NULL;
+ALTER TABLE p2p_vendors DROP CONSTRAINT IF EXISTS p2p_vendors_pan_check;
+ALTER TABLE p2p_vendors DROP CONSTRAINT IF EXISTS p2p_vendors_ifsc_check;
+DO $$ BEGIN
+  ALTER TABLE p2p_vendors ADD CONSTRAINT p2p_vendors_pan_len_check
+    CHECK (pan IS NULL OR length(pan) BETWEEN 3 AND 20);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE p2p_vendors ADD CONSTRAINT p2p_vendors_ifsc_len_check
+    CHECK (ifsc IS NULL OR ifsc ~ '^[A-Z0-9-]{4,34}$');
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE p2p_vendors ADD CONSTRAINT p2p_vendors_india_address_check
+    CHECK (country <> 'IN' OR (state IS NOT NULL AND state_code ~ '^[0-9]{2}$'
+      AND pin ~ '^[1-9][0-9]{5}$'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+-- T056 bank-change hold + QA-03 request hashes
+ALTER TABLE p2p_vendors ADD COLUMN IF NOT EXISTS bank_change_hold boolean NOT NULL DEFAULT false;
+ALTER TABLE p2p_vendors ADD COLUMN IF NOT EXISTS bank_change_hold_reason text;
+ALTER TABLE p2p_vendors ADD COLUMN IF NOT EXISTS bank_change_hold_since timestamptz;
+ALTER TABLE p2p_vendors ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE p2p_items ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE p2p_branches ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE pr_header ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE po_header ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE ses_header ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE note_header ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE payment_header ADD COLUMN IF NOT EXISTS request_hash text;
+-- J.6/J.7/T069 fields
+ALTER TABLE po_header ADD COLUMN IF NOT EXISTS exchange_rate numeric(18,6) NOT NULL DEFAULT 1;
+ALTER TABLE po_header ADD COLUMN IF NOT EXISTS freight_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE po_header ADD COLUMN IF NOT EXISTS planned_freight_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS planned_freight_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS tax_inclusive boolean NOT NULL DEFAULT false;
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS foreign_net_price_paise bigint;
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS planned_freight_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE ses_item ADD COLUMN IF NOT EXISTS planned_freight_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS exchange_rate numeric(18,6) NOT NULL DEFAULT 1;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS is_final_bill boolean NOT NULL DEFAULT false;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS price_variance_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS fx_variance_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS bsx_variance_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS prd_variance_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS freight_clearing_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS planned_freight_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_header ADD COLUMN IF NOT EXISTS advance_allocations jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS foreign_basic_paise bigint;
+ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS tax_inclusive boolean NOT NULL DEFAULT false;
+ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS planned_freight_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS freight_clearing_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS price_variance_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS fx_variance_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS bsx_variance_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS is_freight boolean NOT NULL DEFAULT false;
+ALTER TABLE note_header ADD COLUMN IF NOT EXISTS planned_freight_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE note_item ADD COLUMN IF NOT EXISTS planned_freight_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE payment_header ADD COLUMN IF NOT EXISTS exchange_rate numeric(18,6) NOT NULL DEFAULT 1;
+ALTER TABLE payment_header ADD COLUMN IF NOT EXISTS foreign_amount_paise bigint;
+ALTER TABLE payment_header ADD COLUMN IF NOT EXISTS fx_gain_loss_paise bigint NOT NULL DEFAULT 0;
+-- T036 duplicate UTR (reversed/cancelled excluded so re-entry works)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_utr ON payment_header(company_id, utr_no)
+  WHERE utr_no IS NOT NULL AND NOT is_deleted AND status NOT IN ('REVERSED','CANCELLED');
+-- T099 dashboard/report indexes
+CREATE INDEX IF NOT EXISTS idx_bill_company_status_date ON bill_header(company_id, status, posting_date);
+CREATE INDEX IF NOT EXISTS idx_bill_company_vendor_status ON bill_header(company_id, vendor_id, status);
+CREATE INDEX IF NOT EXISTS idx_po_company_branch_status ON po_header(company_id, branch_id, status);
+CREATE INDEX IF NOT EXISTS idx_grn_company_status_date ON grn_header(company_id, status, posting_date);
+CREATE INDEX IF NOT EXISTS idx_ses_company_status_date ON ses_header(company_id, status, posting_date);
+CREATE INDEX IF NOT EXISTS idx_pay_company_vendor_status ON payment_header(company_id, vendor_id, status);
+CREATE INDEX IF NOT EXISTS idx_note_company_vendor_status ON note_header(company_id, vendor_id, status);
+CREATE INDEX IF NOT EXISTS idx_pr_company_status ON pr_header(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_bill_item_po_item ON bill_item(po_item_id);
+CREATE INDEX IF NOT EXISTS idx_retention_company_vendor ON retention_ledger(company_id, vendor_id, status);
+CREATE INDEX IF NOT EXISTS idx_inventory_ledger_company_item_date
+  ON inventory_ledger(company_id, item_key, date);
+-- Missing business FKs (ON DELETE RESTRICT)
+DO $$ BEGIN
+  ALTER TABLE note_header ADD CONSTRAINT note_header_branch_fk
+    FOREIGN KEY (branch_id) REFERENCES p2p_branches(id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE note_header ADD CONSTRAINT note_header_vendor_fk
+    FOREIGN KEY (vendor_id) REFERENCES p2p_vendors(id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE payment_header ADD CONSTRAINT payment_header_branch_fk
+    FOREIGN KEY (branch_id) REFERENCES p2p_branches(id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE payment_header ADD CONSTRAINT payment_header_vendor_fk
+    FOREIGN KEY (vendor_id) REFERENCES p2p_vendors(id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE payment_header ADD CONSTRAINT payment_header_po_fk
+    FOREIGN KEY (po_id) REFERENCES po_header(id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE payment_alloc ADD CONSTRAINT payment_alloc_bill_fk
+    FOREIGN KEY (bill_id) REFERENCES bill_header(id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE payment_alloc ADD CONSTRAINT payment_alloc_advance_fk
+    FOREIGN KEY (advance_payment_id) REFERENCES payment_header(id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+-- T038: every existing business FK becomes ON DELETE RESTRICT
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT c.conname, t.relname AS table_name,
+           pg_get_constraintdef(c.oid) AS def
+    FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE c.contype = 'f' AND n.nspname = 'public' AND c.confdeltype = 'a'
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT %I', r.table_name, r.conname);
+    EXECUTE format('ALTER TABLE public.%I ADD CONSTRAINT %I %s ON DELETE RESTRICT',
+                   r.table_name, r.conname, r.def);
+  END LOOP;
+END $$;
+
+-- QA-09 SECURITY DEFINER sync: app_user has no table UPDATE on P2P tables;
+-- the only write path is p2p_sync_row with strict session checks.
+CREATE OR REPLACE FUNCTION p2p_assert_session(p_company_id uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public AS $$
+DECLARE
+  v_user text := current_setting('app.current_user_id', true);
+  v_company text := current_setting('app.current_company_id', true);
+BEGIN
+  IF v_user IS NULL OR v_user = '' THEN
+    RAISE EXCEPTION 'p2p session user not set' USING ERRCODE = '42501'; END IF;
+  IF v_company IS NULL OR v_company = '' OR v_company::uuid <> p_company_id THEN
+    RAISE EXCEPTION 'p2p session company mismatch' USING ERRCODE = '42501'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = v_user::uuid AND u.active
+      AND (u.role = 'Admin' OR p_company_id = ANY(u.company_ids))) THEN
+    RAISE EXCEPTION 'p2p session user has no access to company' USING ERRCODE = '42501';
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION p2p_assert_session(uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION p2p_sync_row(p_table text, p_row jsonb)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public AS $$
+DECLARE
+  v_allowed text[] := ARRAY['p2p_branches','p2p_vendors','p2p_items','p2p_numbering',
+    'p2p_tolerances','p2p_approval_rules','p2p_master_changes','p2p_budgets',
+    'pr_header','pr_item','po_header','po_item','po_versions','grn_header','grn_item',
+    'ses_header','ses_item','ses_measurements','inventory_stock_summary',
+    'inventory_ledger','p2p_tds_sections','bill_header','bill_item',
+    'bill_tds_breakup','retention_ledger','note_header','note_item',
+    'payment_header','payment_alloc','p2p_migration_batches'];
+  v_id uuid := (p_row->>'id')::uuid;
+  v_company uuid := (p_row->>'company_id')::uuid;
+  v_existing jsonb; v_cols text; v_updates text; k text;
+BEGIN
+  IF NOT (p_table = ANY(v_allowed)) THEN
+    RAISE EXCEPTION 'p2p_sync_row table not allowed: %', p_table USING ERRCODE = '42501';
+  END IF;
+  PERFORM public.p2p_assert_session(v_company);
+  EXECUTE format('SELECT to_jsonb(t) FROM public.%I t WHERE t.id = $1', p_table)
+    INTO v_existing USING v_id;
+  IF v_existing IS NOT NULL THEN
+    FOREACH k IN ARRAY ARRAY['id','company_id','idempotency_key','request_hash'] LOOP
+      IF (p_row ? k) AND (v_existing->k) IS DISTINCT FROM (p_row->k)
+         AND NOT (v_existing->k IS NULL AND p_row->k = 'null'::jsonb) THEN
+        RAISE EXCEPTION 'immutable column % on % cannot change', k, p_table
+          USING ERRCODE = '42501';
+      END IF;
+    END LOOP;
+  END IF;
+  SELECT string_agg(quote_ident(column_name), ','),
+         string_agg(format('%I = EXCLUDED.%I', column_name, column_name), ',')
+           FILTER (WHERE column_name <> 'id')
+    INTO v_cols, v_updates
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = p_table AND p_row ? column_name;
+  EXECUTE format(
+    'INSERT INTO public.%I (%s) SELECT %s FROM jsonb_populate_record(NULL::public.%I, $1) '
+    || 'ON CONFLICT (id) DO UPDATE SET %s',
+    p_table, v_cols, v_cols, p_table, v_updates) USING p_row;
+END $$;
+REVOKE ALL ON FUNCTION p2p_sync_row(text, jsonb) FROM PUBLIC;
+
+-- Posted-document immutability triggers (defense in depth; app_user also
+-- has no UPDATE grant, owner direct SQL is still blocked here).
+CREATE OR REPLACE FUNCTION p2p_guard_row() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+DECLARE
+  v_old jsonb := to_jsonb(OLD); v_new jsonb;
+  v_allowed text[]; k text;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'immutable: DELETE on % is forbidden; use reversal/soft-delete',
+      TG_TABLE_NAME USING ERRCODE = '42501';
+  END IF;
+  v_new := to_jsonb(NEW);
+  -- Append-only ledgers/snapshots: no column may change.
+  IF TG_TABLE_NAME = 'bill_tds_breakup' THEN
+    -- soft-delete only while re-storing a DRAFT bill's lines
+    v_allowed := ARRAY['version','updated_at','is_deleted'];
+  ELSIF TG_TABLE_NAME IN ('inventory_ledger','po_versions',
+      'ses_measurements','p2p_migration_batches') THEN
+    v_allowed := ARRAY['version','updated_at'];
+  ELSIF TG_TABLE_NAME = 'retention_ledger' THEN
+    v_allowed := ARRAY['balance_paise','status','payment_id','reason','version','updated_at'];
+  ELSIF TG_TABLE_NAME = 'p2p_master_changes' THEN
+    v_allowed := ARRAY['status','decided_by','decided_at','version'];
+  ELSIF TG_TABLE_NAME IN ('grn_header','ses_header','bill_header','note_header',
+      'payment_header')
+      AND (v_old->>'status') IN ('POSTED','POSTED_BLOCKED','RELEASED',
+        'PARTIALLY_PAID','PAID','CLEARED','REVERSED') THEN
+    v_allowed := ARRAY['status','version','updated_at','paid_amount_paise',
+      'payment_hold','released_by','release_reason','reversed_by_id',
+      'advance_balance_paise','cleared_date','voucher_id'];
+  ELSIF TG_TABLE_NAME = 'pr_header' AND (v_old->>'status') = 'APPROVED' THEN
+    v_allowed := ARRAY['status','version','updated_at','approval_level'];
+  ELSIF TG_TABLE_NAME = 'grn_item' THEN
+    v_allowed := ARRAY['invoiced_qty','version','updated_at'];
+  ELSIF TG_TABLE_NAME = 'ses_item' THEN
+    v_allowed := ARRAY['invoiced_qty','version','updated_at'];
+  ELSIF TG_TABLE_NAME IN ('bill_item','note_item','payment_alloc') THEN
+    v_allowed := ARRAY['version','updated_at','is_deleted'];
+  ELSIF TG_TABLE_NAME = 'pr_item' THEN
+    v_allowed := ARRAY['ordered_qty','open_qty','status','version','updated_at','is_deleted'];
+  ELSE
+    RETURN NEW;
+  END IF;
+  FOR k IN SELECT jsonb_object_keys(v_old) LOOP
+    IF NOT (k = ANY(v_allowed)) AND (v_old->k) IS DISTINCT FROM (v_new->k) THEN
+      RAISE EXCEPTION 'immutable: % on % cannot change after posting (status %)',
+        k, TG_TABLE_NAME, v_old->>'status' USING ERRCODE = '42501';
+    END IF;
+  END LOOP;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION p2p_guard_po() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'immutable: DELETE on % is forbidden', TG_TABLE_NAME
+      USING ERRCODE = '42501';
+  END IF;
+  IF TG_TABLE_NAME = 'po_header' THEN
+   IF (NEW.vendor_id, NEW.branch_id, NEW.currency, NEW.exchange_rate)
+         IS DISTINCT FROM (OLD.vendor_id, OLD.branch_id, OLD.currency, OLD.exchange_rate)
+     AND (EXISTS (SELECT 1 FROM public.grn_header g WHERE g.po_id = OLD.id
+                    AND NOT g.is_deleted AND g.status <> 'REVERSED')
+       OR EXISTS (SELECT 1 FROM public.ses_header s WHERE s.po_id = OLD.id
+                    AND NOT s.is_deleted AND s.status <> 'REVERSED')
+       OR EXISTS (SELECT 1 FROM public.bill_item bi JOIN public.po_item pi
+                    ON pi.id = bi.po_item_id WHERE pi.po_id = OLD.id AND NOT bi.is_deleted)
+       OR EXISTS (SELECT 1 FROM public.payment_header p WHERE p.po_id = OLD.id
+                    AND p.doc_type = 'PAY-ADV' AND NOT p.is_deleted
+                    AND p.status <> 'REVERSED')) THEN
+    RAISE EXCEPTION 'PO vendor/branch/currency cannot change after downstream documents (T049)'
+      USING ERRCODE = '42501';
+   END IF;
+  END IF;
+  IF TG_TABLE_NAME = 'po_item' THEN
+    IF NEW.qty < GREATEST(OLD.received_qty, OLD.invoiced_qty) THEN
+      RAISE EXCEPTION 'PO qty below received/invoiced qty (T050)' USING ERRCODE = '42501';
+    END IF;
+    IF OLD.invoiced_qty > 0 AND (NEW.net_price_paise, NEW.price_unit,
+        NEW.discount_percent, NEW.freight_paise, NEW.planned_freight_paise,
+        NEW.gst_rate_percent, NEW.tax_inclusive)
+        IS DISTINCT FROM (OLD.net_price_paise, OLD.price_unit,
+        OLD.discount_percent, OLD.freight_paise, OLD.planned_freight_paise,
+        OLD.gst_rate_percent, OLD.tax_inclusive) THEN
+      RAISE EXCEPTION 'PO price cannot change after billing; use DN/CN/SUB (QA-04)'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['p2p_branches','p2p_vendors','p2p_items','p2p_numbering',
+    'p2p_tolerances','p2p_approval_rules','p2p_master_changes','p2p_budgets',
+    'pr_header','pr_item','grn_header','grn_item','ses_header','ses_item',
+    'ses_measurements','inventory_stock_summary','inventory_ledger',
+    'p2p_tds_sections','bill_header','bill_item','bill_tds_breakup',
+    'retention_ledger','note_header','note_item','payment_header',
+    'payment_alloc','p2p_migration_batches'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_p2p_%s_guard ON public.%I', t, t);
+    EXECUTE format('CREATE TRIGGER trg_p2p_%s_guard BEFORE UPDATE OR DELETE ON public.%I '
+      || 'FOR EACH ROW EXECUTE FUNCTION p2p_guard_row()', t, t);
+  END LOOP;
+  FOREACH t IN ARRAY ARRAY['po_header','po_item','po_versions'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_p2p_%s_guard ON public.%I', t, t);
+    IF t = 'po_versions' THEN
+      EXECUTE format('CREATE TRIGGER trg_p2p_%s_guard BEFORE UPDATE OR DELETE ON public.%I '
+        || 'FOR EACH ROW EXECUTE FUNCTION p2p_guard_row()', t, t);
+    ELSE
+      EXECUTE format('CREATE TRIGGER trg_p2p_%s_guard BEFORE UPDATE OR DELETE ON public.%I '
+        || 'FOR EACH ROW EXECUTE FUNCTION p2p_guard_po()', t, t);
+    END IF;
+  END LOOP;
+END $$;
+INSERT INTO schema_migrations(version) VALUES (10) ON CONFLICT DO NOTHING;
+COMMIT;

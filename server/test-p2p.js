@@ -454,10 +454,13 @@ async function main() {
   console.log("EVIDENCE J.1a post:", r.status, JSON.stringify(r.json.bill));
   const j1Lines = store.journalLines.filter((l) => l.voucherId === r.json.bill.voucherId);
   const j1Name = (id) => (store.ledgers.find((l) => l.id === id) || {}).name;
-  ok("J.1a posted clean PB number, Dr GRNI 60000 + PriceDiff 450 + Input GST, Cr Payables 71331",
+  /* Wave1 J.1c MAP rule: 150/150 on hand => full variance capitalises
+     to BSX inventory (was PRD before MAP split existed). */
+  ok("J.1a posted clean PB number, Dr GRNI 60000 + BSX 450 + Input GST, Cr Payables 71331",
     r.status === 200 && r.json.bill.status === "POSTED" && /^PB\//.test(r.json.bill.number)
     && j1Lines.some((l) => /GRNI/.test(j1Name(l.ledgerId)) && l.debitPaise === 6000000)
-    && j1Lines.some((l) => /Price Variance/.test(j1Name(l.ledgerId)) && l.debitPaise === 45000)
+    && j1Lines.some((l) => /Inventory/.test(j1Name(l.ledgerId)) && l.debitPaise === 45000)
+    && r.json.bill.bsxVariancePaise === 45000 && r.json.bill.prdVariancePaise === 0
     && j1Lines.some((l) => j1Name(l.ledgerId) === "Input CGST" && l.debitPaise === 544050)
     && j1Lines.some((l) => j1Name(l.ledgerId) === "Trade Payables" && l.creditPaise === 7133100));
   ok("J.1a GRN/PO invoiced qty updated 150",
@@ -880,6 +883,426 @@ async function main() {
   r = await call("POST", "/api/p2p/migration/import-legacy",
     { cookie: adminLogin.cookie, body: { companyId: "co1", data: { vendors: [] }, idempotencyKey: "legacy-test-1" } });
   ok("legacy idempotency payload mismatch 409", r.status === 409);
+
+
+  /* ===== Wave 1: QA-03/04/05/07 + E2E gaps ===== */
+  store._p2pHits && store._p2pHits.clear(); // simulate rate-limit minute rollover
+  const w1Item = async (name) => {
+    const x = await call("POST", "/api/p2p/items", { cookie: maker.cookie, body: {
+      companyId: "co1", name, type: "stock", baseUom: "KG", purchaseUom: "KG",
+      materialGroup: "W1", hsnSac: "7208", gstRatePercent: "18",
+      itcEligibility: "eligible", valuationMethod: "weighted_average",
+      storageLocation: "SITE-STORE", branchId: puneId,
+      idempotencyKey: "item-" + name } });
+    if (x.status !== 201) console.log("EVIDENCE w1Item fail", name, x.status, JSON.stringify(x.json));
+    return x.json.item.id;
+  };
+  const w1Po = async (tag, itemIdW, qty, price, extraItem = {}, extraPo = {}, vid = vendorId) => {
+    let x = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+      companyId: "co1", vendorId: vid, branchId: puneId, idempotencyKey: "po-" + tag,
+      items: [{ itemId: itemIdW, qty: String(qty), uom: "KG", deliveryDate: "2026-12-10",
+        netPricePaise: price, gstRatePercent: "18", accountAssignmentCat: "STOCK",
+        storageLocation: "SITE-STORE", ...extraItem }], ...extraPo } });
+    if (x.status !== 201) console.log("EVIDENCE w1Po fail", tag, x.status, JSON.stringify(x.json));
+    const poIdW = x.json.po.id, poItemIdW = x.json.po.items[0].id;
+    await call("POST", `/api/p2p/po/${poIdW}/submit`, { cookie: maker.cookie, body: {} });
+    await call("POST", `/api/p2p/po/${poIdW}/approve`, { cookie: approver.cookie, body: {} });
+    return { poId: poIdW, poItemId: poItemIdW, po: x.json.po };
+  };
+  const w1Grn = async (tag, poItemIdW, qty, dates = {}) => {
+    let x = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+      companyId: "co1", branchId: puneId, challanNo: "CH-" + tag,
+      docDate: dates.docDate || "2026-12-10", postingDate: dates.postingDate || "2026-12-10",
+      idempotencyKey: "grn-" + tag,
+      items: [{ poItemId: poItemIdW, receivedQty: String(qty),
+        acceptedQty: String(qty), rejectedQty: "0" }] } });
+    if (x.status !== 201) return x;
+    const grnIdW = x.json.grn.id, grnItemIdW = x.json.grn.items[0].id;
+    x = await call("POST", `/api/p2p/grn/${grnIdW}/post`, { cookie: maker.cookie, body: {} });
+    return { ...x, grnId: grnIdW, grnItemId: grnItemIdW };
+  };
+  const w1Bill = async (tag, vid, items, extra = {}) => {
+    let x = await call("POST", "/api/p2p/bills", { cookie: maker.cookie, body: {
+      companyId: "co1", vendorId: vid, branchId: puneId, vendorInvoiceNo: "INV-" + tag,
+      vendorInvoiceDate: "2026-12-10", postingDate: "2026-12-12",
+      tdsApplicable: false, idempotencyKey: "bill-" + tag, items, ...extra } });
+    if (x.status !== 201) return x;
+    const billIdW = x.json.bill.id;
+    x = await call("POST", `/api/p2p/bills/${billIdW}/post`, { cookie: maker.cookie, body: {} });
+    return { ...x, billId: billIdW };
+  };
+  const jLines = (vid) => store.journalLines.filter((l) => l.voucherId === vid);
+  const lName = (id) => (store.ledgers.find((l) => l.id === id) || {}).name || "";
+  const invRow = (itemIdW) => store.p2pInventory.find((x) => x.itemKey === itemIdW
+    && x.branchId === puneId && x.storageLocation === "SITE-STORE");
+
+  /* QA-03 idempotency payload mismatch */
+  r = await call("POST", "/api/p2p/vendors", { cookie: maker.cookie,
+    body: { ...vendorBody, name: "Changed Name" } });
+  ok("QA-03 same idempotencyKey different payload 409 code",
+    r.status === 409 && r.json.code === "P2P_IDEMPOTENCY_MISMATCH");
+  /* QA-04 optimistic locking + billed PO guards (j1b invoiced 150) */
+  r = await call("PATCH", `/api/p2p/po/${j1b.poId}`, { cookie: maker.cookie,
+    body: { expectedVersion: 999, headerText: "stale" } });
+  ok("QA-04 stale version PATCH 409 P2P_CONFLICT_VERSION",
+    r.status === 409 && r.json.code === "P2P_CONFLICT_VERSION");
+  r = await call("PATCH", `/api/p2p/po/${j1b.poId}`, { cookie: maker.cookie, body: {
+    items: [{ id: j1b.poItemId, itemId: steelId, qty: "200", deliveryDate: "2026-12-10",
+      netPricePaise: 41000, gstRatePercent: "18", accountAssignmentCat: "STOCK" }] } });
+  ok("QA-04 billed PO price edit blocked, use DN/CN/SUB",
+    r.status === 409 && /DN\/CN\/SUB/.test(r.json.error));
+  r = await call("PATCH", `/api/p2p/po/${j1b.poId}`, { cookie: maker.cookie, body: {
+    items: [{ id: j1b.poItemId, itemId: steelId, qty: "100", deliveryDate: "2026-12-10",
+      netPricePaise: 40000, gstRatePercent: "18", accountAssignmentCat: "STOCK" }] } });
+  ok("T050 PO qty below received/invoiced blocked 422",
+    r.status === 422 && /T050/.test(r.json.error));
+  r = await call("PATCH", `/api/p2p/po/${j1b.poId}`, { cookie: maker.cookie,
+    body: { vendorId: p6VendorId } });
+  ok("T049 PO vendor change after GRN/Bill blocked 409",
+    r.status === 409 && /T049/.test(r.json.error));
+
+  /* QA-07 Store/AP/Buyer roles */
+  const adminUser = store.users.find((u) => u.email === "admin@x.in");
+  for (const [email, role] of [["buyer@x.in", "Buyer"], ["store@x.in", "Store"], ["ap@x.in", "AP"]])
+    createUser(store, adminUser, { email, name: role, password: pw, role, companyIds: ["co1"] });
+  const buyer = await login("buyer@x.in"), storeUser = await login("store@x.in"),
+    apUser = await login("ap@x.in");
+  r = await call("POST", "/api/p2p/pr", { cookie: buyer.cookie, body: {
+    companyId: "co1", items: [{ itemId: steelId, qty: "5", requiredBy: "2026-12-20" }] } });
+  ok("QA-07 Buyer can create PR", r.status === 201);
+  r = await call("POST", "/api/p2p/pr", { cookie: apUser.cookie, body: {
+    companyId: "co1", items: [{ itemId: steelId, qty: "5", requiredBy: "2026-12-20" }] } });
+  ok("QA-07 AP cannot create PR 403", r.status === 403);
+  r = await call("POST", "/api/p2p/po", { cookie: apUser.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId,
+    items: [{ itemId: steelId, qty: "1", netPricePaise: 10000, gstRatePercent: "18" }] } });
+  ok("QA-07 AP cannot create PO 403", r.status === 403);
+  r = await call("POST", `/api/p2p/po/${j1b.poId}/approve`, { cookie: storeUser.cookie, body: {} });
+  ok("QA-07 Store cannot approve PO 403", r.status === 403);
+  r = await call("POST", "/api/p2p/bills", { cookie: storeUser.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, docType: "BILL-NPO",
+    vendorInvoiceNo: "INV-STORE-1", vendorInvoiceDate: "2026-12-10",
+    items: [{ shortText: "x", qty: "1", unitPricePaise: 10000, gstRatePercent: "0" }] } });
+  ok("QA-07 Store cannot create/post bill 403", r.status === 403);
+  r = await call("POST", `/api/p2p/payments/${sodId}/approve`, { cookie: apUser.cookie, body: {} });
+  ok("QA-07 AP cannot approve payment 403", r.status === 403);
+
+  /* T048 GRN vs DRAFT / REVISION_PENDING PO */
+  const t048Item = await w1Item("T048 Steel");
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, idempotencyKey: "po-t048",
+    items: [{ itemId: t048Item, qty: "10", deliveryDate: "2026-12-10",
+      netPricePaise: 40000, gstRatePercent: "18" }] } });
+  const t048PoItem = r.json.po.items[0].id;
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+    companyId: "co1", challanNo: "CH-T048", docDate: "2026-12-10", postingDate: "2026-12-10",
+    items: [{ poItemId: t048PoItem, receivedQty: "10", acceptedQty: "10", rejectedQty: "0" }] } });
+  ok("T048 GRN vs DRAFT PO blocked 409", r.status === 409 && /DRAFT/.test(r.json.error));
+
+  /* J.1c MAP split: GRN150@400, issue100, bill150@403 => BSX150 PRD300 */
+  const j1cItem = await w1Item("J1C Steel");
+  const j1c = await w1Po("j1c", j1cItem, 200, 40000);
+  const j1cGrn = await w1Grn("j1c", j1c.poItemId, 150);
+  r = await call("POST", "/api/p2p/inventory/issue", { cookie: storeUser.cookie, body: {
+    companyId: "co1", branchId: puneId, storageLocation: "SITE-STORE",
+    itemId: j1cItem, qty: "100", postingDate: "2026-12-11" } });
+  ok("J.1c stock issue 100 at MAP value 40000, on hand 50",
+    r.status === 200 && r.json.valuePaise === 4000000
+    && invRow(j1cItem).qtyOnHand === "50" && invRow(j1cItem).valuePaise === 2000000);
+  r = await call("POST", "/api/p2p/inventory/issue", { cookie: storeUser.cookie, body: {
+    companyId: "co1", branchId: puneId, storageLocation: "SITE-STORE",
+    itemId: j1cItem, qty: "999", postingDate: "2026-12-11" } });
+  ok("T065 negative stock issue blocked 422", r.status === 422);
+  r = await w1Bill("j1c", vendorId, [{ grnItemId: j1cGrn.grnItemId, qty: "150", unitPricePaise: 40300 }]);
+  const j1cLines = jLines(r.json.bill.voucherId);
+  console.log("EVIDENCE J.1c:", r.status, JSON.stringify({ bsx: r.json.bill.bsxVariancePaise,
+    prd: r.json.bill.prdVariancePaise, invValue: invRow(j1cItem).valuePaise }));
+  ok("J.1c MAP split BSX 150.00 + PRD 300.00 exact paise",
+    r.status === 200 && r.json.bill.bsxVariancePaise === 15000
+    && r.json.bill.prdVariancePaise === 30000
+    && j1cLines.some((l) => /Inventory/.test(lName(l.ledgerId)) && l.debitPaise === 15000)
+    && j1cLines.some((l) => /Price Variance/.test(lName(l.ledgerId)) && l.debitPaise === 30000)
+    && invRow(j1cItem).valuePaise === 2015000);
+
+  /* J.3 returns: GRN150, pre-bill return20, bill130@403, DN-RET10 = 4755.40 */
+  const j3Item = await w1Item("J3 Steel");
+  const j3 = await w1Po("j3", j3Item, 200, 40000);
+  const j3Grn = await w1Grn("j3", j3.poItemId, 150);
+  r = await call("POST", "/api/p2p/returns", { cookie: maker.cookie, body: {
+    companyId: "co1", docDate: "2026-12-11", postingDate: "2026-12-11",
+    reason: "damaged", items: [{ grnItemId: j3Grn.grnItemId, qty: "20" }] } });
+  const j3RetId = r.json.grn.id;
+  r = await call("POST", `/api/p2p/returns/${j3RetId}/post`, { cookie: maker.cookie, body: {} });
+  ok("J.3 pre-bill GRN-RET 20x400 posted, stock 130",
+    r.status === 200 && invRow(j3Item).qtyOnHand === "130");
+  r = await w1Bill("j3", vendorId, [{ grnItemId: j3Grn.grnItemId, qty: "130", unitPricePaise: 40300 }]);
+  const j3BillItemId = r.json.bill.items[0].id;
+  r = await call("POST", "/api/p2p/notes", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, docType: "DN-RET",
+    reason: "post-bill return", postingDate: "2026-12-15",
+    items: [{ billItemId: j3BillItemId, qty: "10", unitPricePaise: 40300, gstRatePercent: "18" }] } });
+  const j3NoteId = r.json.note.id;
+  ok("J.3 DN-RET total 4755.40 (4030 + GST 725.40)",
+    r.status === 201 && r.json.note.totalPaise === 475540
+    && r.json.note.basicPaise === 403000 && r.json.note.gstPaise === 72540);
+  await call("POST", `/api/p2p/notes/${j3NoteId}/submit`, { cookie: maker.cookie, body: {} });
+  await call("POST", `/api/p2p/notes/${j3NoteId}/approve`, { cookie: approver.cookie, body: {} });
+  r = await call("POST", `/api/p2p/notes/${j3NoteId}/post`, { cookie: maker.cookie, body: {} });
+  const j3Lines = jLines(r.json.note.voucherId);
+  console.log("EVIDENCE J.3 DN-RET:", r.status, JSON.stringify(j3Lines.map((l) =>
+    ({ ledger: lName(l.ledgerId), dr: l.debitPaise, cr: l.creditPaise }))));
+  ok("J.3 DN-RET posted Dr Payables 4755.40 Cr Inventory 4000 PRD 30 GST 725.40, stock 120",
+    r.status === 200
+    && j3Lines.some((l) => lName(l.ledgerId) === "Trade Payables" && l.debitPaise === 475540)
+    && j3Lines.some((l) => /Inventory/.test(lName(l.ledgerId)) && l.creditPaise === 400000)
+    && j3Lines.some((l) => /Price Variance/.test(lName(l.ledgerId)) && l.creditPaise === 3000)
+    && invRow(j3Item).qtyOnHand === "120");
+
+  /* J.6 GTA freight: PO100@400 planned freight 5000, GRN BSX45000 WRX40000 FR1 5000,
+     material bill, BILL-FRT 5000 + IGST RCM 250 */
+  r = await call("POST", "/api/p2p/vendors", { cookie: maker.cookie, body: {
+    ...vendorBody, idempotencyKey: "vend-gta", name: "GTA Delhi Transport",
+    state: "Delhi", stateCode: "07", pin: "110001", gstin: "07ABCDE1234F1Z2",
+    msme: false, udyamNumber: undefined, tdsApplicable: false } });
+  const gtaVendorId = r.json.vendor.id;
+  await call("POST", `/api/p2p/vendors/${gtaVendorId}/approve`, { cookie: checker.cookie, body: {} });
+  const j6Item = await w1Item("J6 Steel");
+  const j6 = await w1Po("j6", j6Item, 100, 40000,
+    { plannedFreightPaise: 500000 }, {}, gtaVendorId);
+  ok("J.6 PO taxable incl planned freight 45000", j6.po.taxablePaise === 4500000
+    && j6.po.plannedFreightPaise === 500000);
+  const j6Grn = await w1Grn("j6", j6.poItemId, 100);
+  const j6GrnLines = jLines(store.p2pGrns.find((g) => g.id === j6Grn.grnId).voucherId);
+  console.log("EVIDENCE J.6 GRN:", JSON.stringify(j6GrnLines.map((l) =>
+    ({ ledger: lName(l.ledgerId), dr: l.debitPaise, cr: l.creditPaise }))));
+  ok("J.6 GRN Dr BSX 45000 Cr WRX/GRNI 40000 Cr FR1 5000",
+    j6GrnLines.some((l) => /Inventory/.test(lName(l.ledgerId)) && l.debitPaise === 4500000)
+    && j6GrnLines.some((l) => /GRNI/.test(lName(l.ledgerId)) && l.creditPaise === 4000000)
+    && j6GrnLines.some((l) => /FR1/.test(lName(l.ledgerId)) && l.creditPaise === 500000));
+  r = await w1Bill("j6mat", gtaVendorId,
+    [{ grnItemId: j6Grn.grnItemId, qty: "100", unitPricePaise: 40000 }]);
+  ok("J.6 material bill poValue 40000 variance 0 (freight excluded)",
+    r.status === 200 && r.json.bill.poValuePaise === 4000000
+    && r.json.bill.variancePaise === 0);
+  r = await w1Bill("j6frt", gtaVendorId,
+    [{ poItemId: j6.poItemId, qty: "1", unitPricePaise: 500000, gstRatePercent: "5" }],
+    { docType: "BILL-FRT", isRcm: true });
+  const j6FrtLines = jLines(r.json.bill.voucherId);
+  console.log("EVIDENCE J.6 BILL-FRT:", r.status, JSON.stringify(j6FrtLines.map((l) =>
+    ({ ledger: lName(l.ledgerId), dr: l.debitPaise, cr: l.creditPaise }))));
+  ok("J.6 BILL-FRT clears FR1 5000 + IGST RCM 250",
+    r.status === 200 && r.json.bill.freightClearingPaise === 500000
+    && r.json.bill.rcmGstPaise === 25000 && r.json.bill.igstPaise === 25000
+    && j6FrtLines.some((l) => /FR1/.test(lName(l.ledgerId)) && l.debitPaise === 500000)
+    && j6FrtLines.some((l) => /GST RCM/.test(lName(l.ledgerId)) && l.creditPaise === 25000));
+
+  /* T075 foreign vendor + J.7 FX $1000 GRN@84 Bill@85 KDM Dr1000 Pay@84.50 KDM Cr500 */
+  r = await call("POST", "/api/p2p/vendors", { cookie: maker.cookie, body: {
+    companyId: "co1", name: "Foreign Supplier Inc", country: "US",
+    address: "1 Industrial Way, Ohio", pan: "US-TAX-12345",
+    gstRegistrationType: "import", currency: "USD", paymentMethod: "SWIFT",
+    bankName: "Chase", beneficiaryName: "Foreign Supplier Inc",
+    bankAccount: "US12345678901234", ifsc: "CHASUS33", tdsApplicable: false,
+    paymentTermsDays: 30, idempotencyKey: "vend-fx" } });
+  ok("T075 foreign vendor no state/PIN/GSTIN/IFSC accepted",
+    r.status === 201 && r.json.vendor.country === "US"
+    && r.json.vendor.stateCode === null && r.json.vendor.pin === null);
+  const fxVendorId = r.json.vendor.id;
+  await call("POST", `/api/p2p/vendors/${fxVendorId}/approve`, { cookie: checker.cookie, body: {} });
+  const j7Item = await w1Item("J7 Import");
+  const j7 = await w1Po("j7", j7Item, 1, 100000,
+    { gstRatePercent: "0" }, { currency: "USD", exchangeRate: "84" }, fxVendorId);
+  ok("J.7 PO $1000 @84 taxable INR 84000", j7.po.taxablePaise === 8400000
+    && j7.po.currency === "USD");
+  const j7Grn = await w1Grn("j7", j7.poItemId, 1);
+  ok("J.7 GRN value @84 = 84000", store.p2pGrns.find((g) => g.id === j7Grn.grnId)
+    .totalValuePaise === 8400000);
+  r = await w1Bill("j7", fxVendorId,
+    [{ grnItemId: j7Grn.grnItemId, qty: "1", unitPricePaise: 100000, gstRatePercent: "0" }],
+    { currency: "USD", exchangeRate: "85" });
+  const j7BillId = r.json.bill.id, j7Lines = jLines(r.json.bill.voucherId);
+  console.log("EVIDENCE J.7 bill:", r.status, JSON.stringify({ basic: r.json.bill.basicPaise,
+    fxVar: r.json.bill.fxVariancePaise, priceVar: r.json.bill.priceVariancePaise }));
+  ok("J.7 Bill @85 basic 85000 KDM Dr 1000 price variance 0",
+    r.status === 200 && r.json.bill.basicPaise === 8500000
+    && r.json.bill.fxVariancePaise === 100000 && r.json.bill.priceVariancePaise === 0
+    && j7Lines.some((l) => /KDM/.test(lName(l.ledgerId)) && l.debitPaise === 100000));
+  r = await payFlow({ companyId: "co1", vendorId: fxVendorId, branchId: puneId,
+    docType: "PAY-BILL", amountPaise: 8500000, currency: "USD", exchangeRate: "84.50",
+    foreignAmountPaise: 100000, mode: "SWIFT", utrNo: "SWIFT-J7-1",
+    bankLedgerName: "HDFC Bank", postingDate: "2026-12-16",
+    allocations: [{ billId: j7BillId, amountPaise: 8500000 }] });
+  const j7PayLines = jLines(r.json.payment.voucherId);
+  console.log("EVIDENCE J.7 payment:", r.status, JSON.stringify({
+    netCash: r.json.payment.netCashPaise, fxGain: r.json.payment.fxGainLossPaise }));
+  ok("J.7 Payment @84.50 net cash 84500 KDM Cr 500 bill PAID",
+    r.status === 200 && r.json.payment.netCashPaise === 8450000
+    && r.json.payment.fxGainLossPaise === 50000
+    && j7PayLines.some((l) => /KDM/.test(lName(l.ledgerId)) && l.creditPaise === 50000)
+    && store.p2pBills.find((b) => b.id === j7BillId).status === "PAID");
+
+  /* T056 bank-change hold */
+  const holdVendorId = await mkVendor("hold", {});
+  r = await call("PATCH", `/api/p2p/vendors/${holdVendorId}`, { cookie: maker.cookie,
+    body: { changes: { bankAccount: "50100111112222", ifsc: "HDFC0001111", _reason: "new bank" } } });
+  const holdCrId = r.json.changeRequest.id;
+  r = await call("POST", "/api/p2p/payments", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId: holdVendorId, branchId: puneId, docType: "PAY-ONACC",
+    amountPaise: 100000, mode: "NEFT", utrNo: "UTR-HOLD-1",
+    bankLedgerName: "HDFC Bank", postingDate: "2026-12-16" } });
+  ok("T056 payment blocked while bank change pending 409",
+    r.status === 409 && /bank hold/.test(r.json.error));
+  await call("POST", `/api/p2p/change-requests/${holdCrId}/approve`,
+    { cookie: approver.cookie, body: {} });
+  r = await call("POST", "/api/p2p/payments", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId: holdVendorId, branchId: puneId, docType: "PAY-ONACC",
+    amountPaise: 100000, mode: "NEFT", utrNo: "UTR-HOLD-1",
+    bankLedgerName: "HDFC Bank", postingDate: "2026-12-16" } });
+  ok("T056 payment allowed after bank change approved", r.status === 201);
+
+  /* T057 split one PR into 2 POs + combine 2 PRs into 1 PO */
+  const mkPr = async (tag, qty) => {
+    let x = await call("POST", "/api/p2p/pr", { cookie: maker.cookie, body: {
+      companyId: "co1", idempotencyKey: "pr-" + tag,
+      items: [{ itemId: steelId, qty: String(qty), requiredBy: "2026-12-20" }] } });
+    const id = x.json.pr.id, item = x.json.pr.items[0].id;
+    await call("POST", `/api/p2p/pr/${id}/submit`, { cookie: maker.cookie, body: {} });
+    await call("POST", `/api/p2p/pr/${id}/approve`, { cookie: approver.cookie, body: {} });
+    return { id, item };
+  };
+  const splitPr = await mkPr("split", 100);
+  for (const q of [40, 60]) {
+    r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+      companyId: "co1", vendorId, branchId: puneId,
+      items: [{ prItemId: splitPr.item, itemId: steelId, qty: String(q),
+        deliveryDate: "2026-12-20", netPricePaise: 40000, gstRatePercent: "18" }] } });
+    if (r.status !== 201) break;
+  }
+  ok("T057 split PR 100 into PO 40+60", r.status === 201);
+  const combA = await mkPr("comb-a", 10), combB = await mkPr("comb-b", 15);
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId,
+    items: [{ prItemId: combA.item, itemId: steelId, qty: "10",
+        deliveryDate: "2026-12-20", netPricePaise: 40000, gstRatePercent: "18" },
+      { prItemId: combB.item, itemId: steelId, qty: "15",
+        deliveryDate: "2026-12-20", netPricePaise: 40000, gstRatePercent: "18" }] } });
+  ok("T057 combine 2 PR items into 1 PO", r.status === 201 && r.json.po.items.length === 2);
+
+  /* T060 FOC */
+  const focItem = await w1Item("FOC Sample");
+  const foc = await w1Po("foc", focItem, 10, 0, { isFoc: true, gstRatePercent: "0" });
+  const focGrn = await w1Grn("foc", foc.poItemId, 10);
+  ok("T060 FOC GRN qty 10 value 0 no voucher",
+    focGrn.status === 200 && invRow(focItem).qtyOnHand === "10"
+    && invRow(focItem).valuePaise === 0
+    && !store.p2pGrns.find((g) => g.id === focGrn.grnId).voucherId);
+
+  /* T061 closed period + future posting */
+  const t061Item = await w1Item("T061 Steel");
+  const t061 = await w1Po("t061", t061Item, 10, 40000);
+  store.periods.push({ id: "per-nov", companyId: "co1", fy: "2026-27",
+    periodStart: "2026-11-01", periodEnd: "2026-11-30", status: "Closed" });
+  r = await w1Grn("t061", t061.poItemId, 10,
+    { docDate: "2026-11-15", postingDate: "2026-11-15" });
+  ok("T061 posting into closed period blocked 409",
+    r.status === 409 && /Closed|period/.test(r.json.error));
+  store.periods = store.periods.filter((x) => x.id !== "per-nov");
+  r = await call("POST", "/api/p2p/bills", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, docType: "BILL-NPO",
+    vendorInvoiceNo: "INV-FUTURE", vendorInvoiceDate: "2026-12-10",
+    postingDate: "2027-06-01",
+    items: [{ shortText: "x", qty: "1", unitPricePaise: 10000, gstRatePercent: "0" }] } });
+  ok("T061 future posting date blocked 400", r.status === 400);
+
+  store._p2pHits && store._p2pHits.clear(); // minute rollover
+  /* T062 cross-FY duplicate invoice no + re-enter after reversal */
+  const xfyVendorId = await mkVendor("xfy", {});
+  const xfyBill = async (invDate, postDate, key) => call("POST", "/api/p2p/bills",
+    { cookie: maker.cookie, body: { companyId: "co1", vendorId: xfyVendorId,
+      branchId: puneId, docType: "BILL-NPO", vendorInvoiceNo: "INV-XFY",
+      vendorInvoiceDate: invDate, postingDate: postDate, idempotencyKey: key,
+      tdsApplicable: false,
+      items: [{ shortText: "service", qty: "1", unitPricePaise: 100000,
+        gstRatePercent: "0" }] } });
+  r = await xfyBill("2025-04-10", "2025-04-12", "bill-xfy-25");
+  const xfyId = r.json.bill.id;
+  await call("POST", `/api/p2p/bills/${xfyId}/post`, { cookie: maker.cookie, body: {} });
+  r = await xfyBill("2026-04-10", "2026-04-12", "bill-xfy-26");
+  ok("T062 same invoice no in different FY allowed", r.status === 201);
+  const xfy26Id = r.json.bill.id;
+  await call("POST", `/api/p2p/bills/${xfy26Id}/post`, { cookie: maker.cookie, body: {} });
+  await call("POST", `/api/p2p/bills/${xfy26Id}/reverse`,
+    { cookie: approver.cookie, body: { reason: "wrong" } });
+  r = await xfyBill("2026-04-10", "2026-04-15", "bill-xfy-26b");
+  ok("T062 re-enter invoice after reversal allowed", r.status === 201);
+
+  /* T064 MAP reversal zero stock */
+  const t064Item = await w1Item("T064 Steel");
+  const t064 = await w1Po("t064", t064Item, 10, 40000);
+  const t064Grn = await w1Grn("t064", t064.poItemId, 10);
+  r = await call("POST", `/api/p2p/grn/${t064Grn.grnId}/reverse`,
+    { cookie: approver.cookie, body: { reason: "wrong receipt" } });
+  ok("T064 GRN reversal stock qty/value back to zero",
+    r.status === 200 && invRow(t064Item).qtyOnHand === "0"
+    && invRow(t064Item).valuePaise === 0);
+
+  /* T069 tax-inclusive PO + bill */
+  const t069Item = await w1Item("T069 Steel");
+  const t069 = await w1Po("t069", t069Item, 10, 11800, { taxInclusive: true });
+  ok("T069 tax-inclusive PO taxable 1000 GST 180 total 1180",
+    t069.po.taxablePaise === 100000 && t069.po.cgstPaise + t069.po.sgstPaise === 18000
+    && t069.po.totalPaise === 118000);
+  const t069Grn = await w1Grn("t069", t069.poItemId, 10);
+  r = await w1Bill("t069", vendorId,
+    [{ grnItemId: t069Grn.grnItemId, qty: "10", unitPricePaise: 11800, taxInclusive: true }]);
+  ok("T069 tax-inclusive bill basic 1000 GST 180 gross 1180 variance 0",
+    r.status === 200 && r.json.bill.basicPaise === 100000
+    && r.json.bill.gstPaise === 18000 && r.json.bill.grossPaise === 118000
+    && r.json.bill.variancePaise === 0);
+
+  /* T078 final bill 100% advance recovery */
+  const t078VendorId = await mkVendor("final", { tdsApplicable: false });
+  const t078Item = await w1Item("T078 Work");
+  const t078 = await w1Po("t078", t078Item, 10, 1000000,
+    { gstRatePercent: "0", accountAssignmentCat: "PROJECT", projectId: "proj-final" }, {}, t078VendorId);
+  r = await payFlow({ companyId: "co1", vendorId: t078VendorId, branchId: puneId,
+    docType: "PAY-ADV", amountPaise: 3000000, mode: "NEFT", utrNo: "UTR-FINAL-ADV",
+    bankLedgerName: "HDFC Bank", postingDate: "2026-12-10", poId: t078.poId });
+  const t078AdvId = r.json.payment.id;
+  r = await call("POST", "/api/p2p/ses", { cookie: maker.cookie, body: {
+    companyId: "co1", docType: "SES-RA", periodFrom: "2026-12-01", periodTo: "2026-12-10",
+    docDate: "2026-12-10", postingDate: "2026-12-10", measurementRef: "MB-FINAL",
+    isFinalBill: true, idempotencyKey: "ses-final",
+    items: [{ poItemId: t078.poItemId, thisQty: "10" }] } });
+  const t078SesId = r.json.ses.id, t078SesItemId = r.json.ses.items[0].id;
+  await call("POST", `/api/p2p/ses/${t078SesId}/submit`, { cookie: maker.cookie, body: {} });
+  await call("POST", `/api/p2p/ses/${t078SesId}/certify`, { cookie: checker.cookie, body: {} });
+  await call("POST", `/api/p2p/ses/${t078SesId}/accept`, { cookie: approver.cookie, body: {} });
+  await call("POST", `/api/p2p/ses/${t078SesId}/post`, { cookie: maker.cookie, body: {} });
+  r = await w1Bill("final", t078VendorId,
+    [{ sesItemId: t078SesItemId, qty: "10", unitPricePaise: 1000000, gstRatePercent: "0" }]);
+  ok("T078 final bill recovers 100% advance 30000 net 70000 balance 0",
+    r.status === 200 && r.json.bill.advanceRecoveryPaise === 3000000
+    && r.json.bill.netPayablePaise === 7000000
+    && store.p2pPayments.find((x) => x.id === t078AdvId).advanceBalancePaise === 0);
+
+  /* T023 rate limit 429 (fresh session, invalid writes still count) */
+  const rlLogin = await login("maker@x.in");
+  let rlStatus = 0;
+  for (let i = 0; i < 125 && rlStatus !== 429; i++) {
+    const x = await call("POST", "/api/p2p/vendors",
+      { cookie: rlLogin.cookie, body: { companyId: "co1" } });
+    rlStatus = x.status;
+  }
+  ok("T023 P2P write rate limit returns 429", rlStatus === 429);
+
+  /* T087 A = L + E + retained, Dr = Cr */
+  const w1Rep = reports(store, "co1");
+  console.log("EVIDENCE T087:", JSON.stringify(w1Rep.balanceSheet),
+    "TB", w1Rep.trialBalance.totalDebitPaise, w1Rep.trialBalance.totalCreditPaise);
+  ok("T087 A = L + E + retained and Dr = Cr",
+    w1Rep.balanceSheet.assetsPaise === w1Rep.balanceSheet.liabilitiesEquityRetainedPaise
+    && w1Rep.trialBalance.totalDebitPaise === w1Rep.trialBalance.totalCreditPaise);
 
   ok("audit chain verifies incl. P2P events", verifyAuditChain(store.auditLog).ok
     && store.auditLog.some((a) => a.action === "p2p.vendor.create")

@@ -5,7 +5,7 @@
    API against PostgreSQL (DATABASE_URL) — see README "Server deployment". */
 const crypto = require("node:crypto");
 
-const ROLES = ["Maker", "Checker", "Approver", "Auditor", "Admin"];
+const ROLES = ["Maker", "Checker", "Approver", "Auditor", "Admin", "Buyer", "Store", "AP"];
 /* Policy defaults (Kiran can change): Maker create, Checker approve masters,
    Approver approve vouchers, Auditor read-only, Admin all except approve own.
    Session 8h; password >=10 upper/lower/digit/special; lockout 5 fails/15min. */
@@ -34,10 +34,21 @@ const PERMISSIONS = {
   "master:request": ["Maker", "Checker", "Admin"],
   "master:approve": ["Checker", "Admin"],
   "p2p:read": ROLES,
-  "p2p:master:create": ["Maker", "Checker", "Approver", "Admin"],
+  "p2p:master:create": ["Maker", "Checker", "Approver", "Admin", "Buyer", "AP"],
   "p2p:master:approve": ["Checker", "Approver", "Admin"],
   "p2p:config:write": ["Approver", "Admin"],
+  /* Wave 1 QA-07 role segregation (master spec section 14): Buyer raises
+     PR/PO, Store receives GRN/SES, AP books bills/notes/payments. None of
+     the three can approve documents; AP cannot create PR/PO and Store
+     cannot post bills. Generic doc:create is a legacy alias only. */
   "p2p:doc:create": ["Maker", "Checker", "Approver", "Admin"],
+  "p2p:pr:create": ["Maker", "Checker", "Approver", "Admin", "Buyer"],
+  "p2p:po:create": ["Maker", "Checker", "Approver", "Admin", "Buyer"],
+  "p2p:grn:create": ["Maker", "Checker", "Approver", "Admin", "Store"],
+  "p2p:ses:create": ["Maker", "Checker", "Approver", "Admin", "Store", "Buyer"],
+  "p2p:bill:create": ["Maker", "Checker", "Approver", "Admin", "AP"],
+  "p2p:note:create": ["Maker", "Checker", "Approver", "Admin", "AP"],
+  "p2p:payment:create": ["Maker", "Checker", "Approver", "Admin", "AP"],
   "p2p:doc:approve": ["Checker", "Approver", "Admin"],
   "audit:read": ["Auditor", "Admin"],
   "import": ["Admin"],
@@ -57,7 +68,7 @@ const GROUP_ROOT = { "Cash-in-Hand": "Assets", "Bank Accounts": "Assets",
   "Direct Expenses": "Expenses", "Indirect Expenses": "Expenses" };
 
 class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, code) { super(message); this.status = status; if (code) this.code = code; }
 }
 const uid = () => crypto.randomUUID();
 const nowISO = () => new Date().toISOString();
@@ -126,6 +137,9 @@ class Store {
     this.p2pSesMeasurements = []; this.p2pInventory = []; this.p2pInventoryLedger = [];
     this.p2pBills = []; this.p2pBillItems = []; this.p2pBillTdsBreakup = [];
     this.p2pRetentionLedger = []; this.p2pTdsSections = [];
+    this.p2pNotes = []; this.p2pNoteItems = [];
+    this.p2pPayments = []; this.p2pPaymentAllocs = [];
+    this.p2pMigrationBatches = [];
     this.p2pSchemaReady = true;
   }
   addCompany(company) {
@@ -133,22 +147,15 @@ class Store {
     this.companies.push(company); return company;
   }
   transaction(fn) {                       // one DB transaction equivalent
-    const snapshot = structuredClone({ companies: this.companies, users: this.users,
-      ledgers: this.ledgers, periods: this.periods, vouchers: this.vouchers,
-      journalLines: this.journalLines, changeRequests: this.changeRequests,
-      masters: this.masters, auditLog: this.auditLog,
-      p2pVendors: this.p2pVendors, p2pItems: this.p2pItems,
-      p2pNumbering: this.p2pNumbering, p2pTolerances: this.p2pTolerances,
-      p2pApprovalRules: this.p2pApprovalRules, p2pMasterChanges: this.p2pMasterChanges,
-      p2pBranches: this.p2pBranches, p2pBudgets: this.p2pBudgets, p2pPrs: this.p2pPrs,
-      p2pPrItems: this.p2pPrItems, p2pPos: this.p2pPos, p2pPoItems: this.p2pPoItems,
-      p2pPoVersions: this.p2pPoVersions, p2pGrns: this.p2pGrns, p2pGrnItems: this.p2pGrnItems,
-      p2pSes: this.p2pSes, p2pSesItems: this.p2pSesItems,
-      p2pSesMeasurements: this.p2pSesMeasurements, p2pInventory: this.p2pInventory,
-      p2pInventoryLedger: this.p2pInventoryLedger, p2pBills: this.p2pBills,
-      p2pBillItems: this.p2pBillItems, p2pBillTdsBreakup: this.p2pBillTdsBreakup,
-      p2pRetentionLedger: this.p2pRetentionLedger, p2pTdsSections: this.p2pTdsSections });
-    try { return fn(); } catch (e) { Object.assign(this, snapshot); throw e; }
+    /* Snapshot EVERY array collection (incl. notes/payments/migration,
+       which a hand-listed snapshot previously missed on rollback). */
+    const snapshot = {};
+    for (const [k, v] of Object.entries(this))
+      if (Array.isArray(v)) snapshot[k] = structuredClone(v);
+    const revoked = new Set(this.revokedTokens || []);
+    try { return fn(); } catch (e) {
+      Object.assign(this, snapshot); this.revokedTokens = revoked; throw e;
+    }
   }
   audit(user, action, entity, entityId, oldValue, newValue) {
     const prev = this.auditLog.length ? this.auditLog[this.auditLog.length - 1].hash : "GENESIS";

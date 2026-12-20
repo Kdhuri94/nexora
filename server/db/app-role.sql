@@ -79,3 +79,32 @@ DO $$ BEGIN
     EXECUTE 'REVOKE DELETE ON p2p_migration_batches FROM app_user';
   END IF;
 END $$;
+
+-- ===== Wave 1 QA-01/QA-09: P2P tables are SELECT/INSERT only for app_user.
+-- All updates go through SECURITY DEFINER p2p_sync_row (schema v10) with
+-- session company/user checks; posted rows are trigger-immutable.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['p2p_branches','p2p_vendors','p2p_items','p2p_numbering',
+    'p2p_tolerances','p2p_approval_rules','p2p_master_changes','p2p_budgets',
+    'pr_header','pr_item','po_header','po_item','po_versions','grn_header','grn_item',
+    'ses_header','ses_item','ses_measurements','inventory_stock_summary',
+    'inventory_ledger','p2p_tds_sections','bill_header','bill_item',
+    'bill_tds_breakup','retention_ledger','note_header','note_item',
+    'payment_header','payment_alloc','p2p_migration_batches'] LOOP
+    IF to_regclass('public.' || t) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON public.%I FROM app_user', t);
+      EXECUTE format('GRANT SELECT, INSERT ON public.%I TO app_user', t);
+      EXECUTE format('REVOKE UPDATE, DELETE ON public.%I FROM app_user', t);
+    END IF;
+  END LOOP;
+  IF to_regprocedure('public.p2p_sync_row(text,jsonb)') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON FUNCTION public.p2p_sync_row(text,jsonb) FROM PUBLIC';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION public.p2p_sync_row(text,jsonb) TO app_user';
+  END IF;
+  IF to_regprocedure('public.p2p_assert_session(uuid)') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON FUNCTION public.p2p_assert_session(uuid) FROM PUBLIC';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION public.p2p_assert_session(uuid) TO app_user';
+  END IF;
+END $$;

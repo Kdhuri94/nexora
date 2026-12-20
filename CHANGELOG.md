@@ -1,3 +1,15 @@
+## v10.5 — QA Wave 1 security/integrity/fixtures (2026-12-20)
+- Schema v10: app_user SELECT/INSERT only on P2P tables; SECURITY DEFINER
+  p2p_sync_row with session/company checks; 30 posted-immutability guard
+  triggers; ON DELETE RESTRICT FKs; partial unique UTR; T099 indexes.
+- QA-03 idempotency request-hash mismatch 409; QA-04 optimistic locking
+  (expectedVersion/If-Match) 409; QA-07 Buyer/Store/AP roles; QA-08 legacy
+  local P2P engine removed; QA-12 Legacy Migration tab wired.
+- Fixtures J.1c MAP split, J.3 returns, J.6 planned freight/RCM, J.7 FX;
+  E2E T048-T050/T056/T057/T060-T062/T064/T065/T069/T075/T078/T023/T087.
+- Tests: P2P 202, server 36, reports 69, assistant 10, log-redaction 10,
+  MCP 69, MCP HTTP 22, real-PG probe 21 — 0 failed. STOP before Wave 2.
+
 ## v10.0 — P5 Vendor Bill / 3-way match (2026-12-20)
 - Server Bills: GRN/SES-linked bill, tolerance block/release, GST ITC/RCM, TDS retro/incremental + LDC, retention, simulate, schema v7. Fixtures J.1a/J.1b/J.2 verified. Tests P2P 115/115. STOP before P6.
 

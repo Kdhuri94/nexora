@@ -315,7 +315,7 @@ async function main() {
       ["get_gst_summary", { companyId: co.id, fy: "2026-27" }, (d) => /VERIFY WITH CA/.test(d.note)],
       ["get_tds_summary", { companyId: co.id, fy: "2026-27" }, (d) => d.sections === null],
       ["get_control_reconciliation", { companyId: co.id, fy: "2026-27" }, (d) => !!d.summary],
-      ["get_p2p_summary", { companyId: co.id, fy: "2026-27" }, (d) => d.available === false && /F-29|localStorage/.test(d.reason)],
+      ["get_p2p_summary", { companyId: co.id, fy: "2026-27" }, (d) => d.available === true && !!d.funnel], // P7: server P2P, F-29 closed
     ]) {
       const r = parse(await ap.callTool({ name: tool, arguments: args }));
       ok(`Approver ${tool}`, check(r.data), JSON.stringify(r.data).slice(0, 120));

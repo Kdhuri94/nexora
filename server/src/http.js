@@ -29,9 +29,10 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
   if (!secret) throw new Error("JWT_SECRET env var is required (never hard-code secrets)");
   let corsHeaders = {};
   const flushedReqs = new WeakSet();
-  const flush = async (req) => { if (persist && ["POST","PATCH"].includes(req.method) && !flushedReqs.has(req)) { flushedReqs.add(req); await persist(); } };
+  const flush = async (req) => { if (persist && ["POST","PATCH"].includes(req.method) && !flushedReqs.has(req)) { flushedReqs.add(req); await persist({ userId: req._nexoraUser && req._nexoraUser.id }); } };
   const send = async (req, res, status, body, extra = {}) => { await flush(req); res.writeHead(status,
     { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff",
+      "X-Request-Id": String(req.headers["x-request-id"] || uid()).slice(0, 128),
       ...corsHeaders, ...extra });
     res.end(JSON.stringify(body)); };
   const readBody = (req) => new Promise((resolve, reject) => {
@@ -62,6 +63,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
     if (!user) throw new HttpError(401, "User not found or inactive");
     if (permission && !(PERMISSIONS[permission] || []).includes(user.role))
       throw new HttpError(403, `Role ${user.role} cannot ${permission}`);
+    req._nexoraUser = user;
     return user;
   }
   const companyAccess = (user, companyId) => {
@@ -76,12 +78,15 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         if (origin !== ALLOWED_ORIGIN) throw new HttpError(403, "CORS: origin not allowed");
         corsHeaders = { "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
           "Access-Control-Allow-Credentials": "true", "Vary": "Origin",
-          "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token",
+          "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token, Idempotency-Key, If-Match, X-Request-Id",
+          "Access-Control-Expose-Headers": "X-Request-Id",
           "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS" };
       }
       if (req.method === "OPTIONS") { res.writeHead(204, corsHeaders); return res.end(); }
       const url = new URL(req.url, "http://x"), path = url.pathname;
       const body = ["POST","PATCH"].includes(req.method) ? await readBody(req) : {};
+      if (body && body.expectedVersion === undefined && req.headers["if-match"])
+        body.expectedVersion = String(req.headers["if-match"]).replace(/^W\//, "").replace(/^"|"$/g, "");
       // CSRF (double-submit): SameSite=None cross-site cookie => every
       // mutating cookie-authenticated request must echo the nexora_csrf
       // cookie value in X-CSRF-Token. Bearer-only clients are exempt
@@ -315,7 +320,10 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         if (isWrite) {
           const nowMs = Date.now();
           store._p2pHits = store._p2pHits || new Map();
-          const key = (req.headers.authorization || req.headers.cookie || "anon").slice(0, 80);
+          /* Hash the full credential: a cookie prefix is identical across
+             users (JWT header), which made the limit effectively global. */
+          const key = crypto.createHash("sha256")
+            .update(req.headers.authorization || req.headers.cookie || "anon").digest("hex");
           const hits = (store._p2pHits.get(key) || []).filter((t) => nowMs - t < 60000);
           if (hits.length >= 120) throw new HttpError(429, "Rate limit: try again in a minute");
           hits.push(nowMs); store._p2pHits.set(key, hits);
@@ -385,7 +393,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           const v = store.p2pVendors.find((x) => x.id === m[1]);
           if (!v) throw new HttpError(404, "Not found");
           needCompany(v.companyId); schemaGate();
-          return send(req, res, 200, { vendor: p2pLib.approveVendor(store, user, v.companyId, v.id) });
+          return send(req, res, 200, { vendor: p2pLib.approveVendor(store, user, v.companyId, v.id, body) });
         }
         if ((m = path.match(/^\/api\/p2p\/(vendors|items)\/([^/]+)$/)) && req.method === "GET") {
           user = auth(req, "p2p:read"); schemaGate();
@@ -403,7 +411,8 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           if (!row) throw new HttpError(404, "Not found");
           needCompany(row.companyId);
           const cr = p2pLib.requestChange(store, user, row.companyId,
-            m[1] === "vendors" ? "vendor" : "item", row.id, body.changes || body);
+            m[1] === "vendors" ? "vendor" : "item", row.id,
+            { ...(body.changes || body), ...(body.expectedVersion !== undefined ? { expectedVersion: body.expectedVersion } : {}) });
           return send(req, res, 201, { changeRequest: cr });
         }
         if (path === "/api/p2p/items" && req.method === "GET") {
@@ -510,14 +519,14 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, 200, p2pLib.listPage(rows, Object.fromEntries(url.searchParams)));
         }
         if (path === "/api/p2p/pr" && req.method === "POST") {
-          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          user = auth(req, "p2p:pr:create"); const cid = needCompany(body.companyId);
           docGate();
           const out = p2pLib.createPR(store, user, cid,
             { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/pr\/([^/]+)\/(submit|approve|reject|return|cancel)$/)) && req.method === "POST") {
-          user = auth(req, m[2] === "submit" || m[2] === "cancel" ? "p2p:doc:create" : "p2p:doc:approve");
+          user = auth(req, m[2] === "submit" || m[2] === "cancel" ? "p2p:pr:create" : "p2p:doc:approve");
           docGate();
           const row = store.p2pPrs.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -540,7 +549,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, 200, p2pLib.listPage(rows, Object.fromEntries(url.searchParams)));
         }
         if (path === "/api/p2p/po" && req.method === "POST") {
-          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          user = auth(req, "p2p:po:create"); const cid = needCompany(body.companyId);
           docGate();
           const out = p2pLib.createPO(store, user, cid,
             { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
@@ -548,7 +557,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         }
         if ((m = path.match(/^\/api\/p2p\/po\/([^/]+)\/(submit|approve|reject|return|send|acknowledge|short-close|cancel)$/)) && req.method === "POST") {
           user = auth(req, ["submit", "send", "acknowledge", "cancel"].includes(m[2])
-            ? "p2p:doc:create" : "p2p:doc:approve");
+            ? "p2p:po:create" : "p2p:doc:approve");
           docGate();
           const row = store.p2pPos.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -572,7 +581,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, 200, { po: p2pLib.poView(store, row) });
         }
         if ((m = path.match(/^\/api\/p2p\/po\/([^/]+)$/)) && req.method === "PATCH") {
-          user = auth(req, "p2p:doc:create"); docGate();
+          user = auth(req, "p2p:po:create"); docGate();
           const row = store.p2pPos.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
           needCompany(row.companyId);
@@ -590,6 +599,11 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             store.p2pInventory.filter((x) => x.companyId === cid && !x.isDeleted),
             Object.fromEntries(url.searchParams)));
         }
+        if (path === "/api/p2p/inventory/issue" && req.method === "POST") {
+          user = auth(req, "p2p:grn:create");
+          const cid = needCompany(body.companyId); grnGate();
+          return send(req, res, 200, p2pLib.issueStock(store, user, cid, body));
+        }
         if (path === "/api/p2p/grn" && req.method === "GET") {
           user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
           grnGate();
@@ -600,20 +614,20 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             Object.fromEntries(url.searchParams)));
         }
         if (path === "/api/p2p/grn" && req.method === "POST") {
-          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          user = auth(req, "p2p:grn:create"); const cid = needCompany(body.companyId);
           grnGate();
           const out = p2pLib.createGRN(store, user, cid,
             { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/grn\/([^/]+)\/(post|reverse)$/)) && req.method === "POST") {
-          user = auth(req, m[2] === "reverse" ? "p2p:doc:approve" : "p2p:doc:create");
+          user = auth(req, m[2] === "reverse" ? "p2p:doc:approve" : "p2p:grn:create");
           grnGate();
           const row = store.p2pGrns.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
           needCompany(row.companyId);
           return send(req, res, 200, m[2] === "post"
-            ? p2pLib.postGRN(store, user, row.id)
+            ? p2pLib.postGRN(store, user, row.id, body)
             : p2pLib.reverseGRN(store, user, row.id, body));
         }
         if ((m = path.match(/^\/api\/p2p\/grn\/([^/]+)$/)) && req.method === "GET") {
@@ -633,14 +647,14 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             Object.fromEntries(url.searchParams)));
         }
         if (path === "/api/p2p/ses" && req.method === "POST") {
-          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          user = auth(req, "p2p:ses:create"); const cid = needCompany(body.companyId);
           grnGate();
           const out = p2pLib.createSES(store, user, cid,
             { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/ses\/([^/]+)\/(submit|certify|accept|post|reverse)$/)) && req.method === "POST") {
-          user = auth(req, ["submit", "post"].includes(m[2]) ? "p2p:doc:create" : "p2p:doc:approve");
+          user = auth(req, ["submit", "post"].includes(m[2]) ? "p2p:ses:create" : "p2p:doc:approve");
           grnGate();
           const row = store.p2pSes.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -694,7 +708,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             Object.fromEntries(url.searchParams)));
         }
         if (path === "/api/p2p/bills" && req.method === "POST") {
-          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          user = auth(req, "p2p:bill:create"); const cid = needCompany(body.companyId);
           billGate();
           const out = p2pLib.createBill(store, user, cid,
             { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
@@ -709,13 +723,13 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             { ...(row.input || {}), ...body, vendorId: row.vendorId, branchId: row.branchId }, row.id));
         }
         if ((m = path.match(/^\/api\/p2p\/bills\/([^/]+)\/(post|release|hold|unhold|reverse)$/)) && req.method === "POST") {
-          user = auth(req, ["post"].includes(m[2]) ? "p2p:doc:create" : "p2p:doc:approve");
+          user = auth(req, ["post"].includes(m[2]) ? "p2p:bill:create" : "p2p:doc:approve");
           billGate();
           const row = store.p2pBills.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
           needCompany(row.companyId);
           return send(req, res, 200, m[2] === "post"
-            ? p2pLib.postBill(store, user, row.id)
+            ? p2pLib.postBill(store, user, row.id, body)
             : p2pLib.transitionBill(store, user, row.id, m[2], body));
         }
         if ((m = path.match(/^\/api\/p2p\/bills\/([^/]+)$/)) && req.method === "GET") {
@@ -737,18 +751,18 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           if (pool && store.p2pPaySchemaReady === false)
             throw new HttpError(503, "P2P schema v8 (Notes/Payments) not migrated yet: MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove both"); };
         if (path === "/api/p2p/returns" && req.method === "POST") {
-          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          user = auth(req, "p2p:grn:create"); const cid = needCompany(body.companyId);
           payGate();
           const out = p2pLib.createReturn(store, user, cid,
             { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/returns\/([^/]+)\/post$/)) && req.method === "POST") {
-          user = auth(req, "p2p:doc:create"); payGate();
+          user = auth(req, "p2p:grn:create"); payGate();
           const row = store.p2pGrns.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
           needCompany(row.companyId);
-          return send(req, res, 200, p2pLib.postReturn(store, user, row.id));
+          return send(req, res, 200, p2pLib.postReturn(store, user, row.id, body));
         }
         if (path === "/api/p2p/notes" && req.method === "GET") {
           user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
@@ -760,14 +774,14 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             Object.fromEntries(url.searchParams)));
         }
         if (path === "/api/p2p/notes" && req.method === "POST") {
-          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          user = auth(req, "p2p:note:create"); const cid = needCompany(body.companyId);
           payGate();
           const out = p2pLib.createNote(store, user, cid,
             { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/notes\/([^/]+)\/(submit|approve|post|reverse)$/)) && req.method === "POST") {
-          user = auth(req, ["submit","post"].includes(m[2]) ? "p2p:doc:create" : "p2p:doc:approve");
+          user = auth(req, ["submit","post"].includes(m[2]) ? "p2p:note:create" : "p2p:doc:approve");
           payGate();
           const row = store.p2pNotes.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -798,14 +812,14 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
             Object.fromEntries(url.searchParams)));
         }
         if (path === "/api/p2p/payments" && req.method === "POST") {
-          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          user = auth(req, "p2p:payment:create"); const cid = needCompany(body.companyId);
           payGate();
           const out = p2pLib.createPayment(store, user, cid,
             { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
           return send(req, res, out.idempotent ? 200 : 201, out);
         }
         if ((m = path.match(/^\/api\/p2p\/payments\/([^/]+)\/(submit|check|approve|post|clear|reverse)$/)) && req.method === "POST") {
-          user = auth(req, ["submit","post","clear"].includes(m[2]) ? "p2p:doc:create" : "p2p:doc:approve");
+          user = auth(req, ["submit","post","clear"].includes(m[2]) ? "p2p:payment:create" : "p2p:doc:approve");
           payGate();
           const row = store.p2pPayments.find((x) => x.id === m[1] && !x.isDeleted);
           if (!row) throw new HttpError(404, "Not found");
@@ -917,7 +931,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
       try { await flush(req); } catch (_) { /* keep original error */ }
       /* 5xx: never echo internal error text (may carry secrets/DSNs). */
       if (!e.status || e.status >= 500) send(req, res, 500, { error: "Internal error" });
-      else send(req, res, e.status, { error: e.message, errors: e.errors || undefined });
+      else send(req, res, e.status, { error: e.message, code: e.code || undefined, errors: e.errors || undefined });
     }
   });
 }

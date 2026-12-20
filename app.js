@@ -51,7 +51,7 @@ const FINANCE_COA = [
   ["Cash in Hand", "Cash-in-Hand", "Dr", ["Cash"]],
   ["Bank Account", "Bank Accounts", "Dr", []],
   ["Trade Receivables", "Sundry Debtors", "Dr", []],
-  ["Inventory / WIP", "Current Assets", "Dr", ["Inventory - Stock in Hand"]],
+  ["Inventory - Stock in Hand", "Current Assets", "Dr", ["Inventory / WIP"]],
   ["Input CGST", "Current Assets", "Dr", []], ["Input SGST", "Current Assets", "Dr", []],
   ["Input IGST", "Current Assets", "Dr", []], ["Input GST", "Current Assets", "Dr", []],
   ["TDS Receivable", "Current Assets", "Dr", []],
@@ -77,6 +77,7 @@ const FINANCE_COA = [
   ["Salary Expense", "Indirect Expenses", "Dr", []],
   ["Rent", "Indirect Expenses", "Dr", ["Office Rent"]],
   ["Professional Fees", "Indirect Expenses", "Dr", []],
+  ["Purchase Price Variance", "Indirect Expenses", "Dr", []],
   ["Depreciation Expense", "Indirect Expenses", "Dr", []],
   ["Interest Expense", "Indirect Expenses", "Dr", []],
   ["Admin Expenses", "Indirect Expenses", "Dr", []],
@@ -85,23 +86,11 @@ const FINANCE_COA = [
 const FINANCE_TABS = [["coa", "Chart of Accounts"], ["periods", "Periods"],
   ["bank", "Bank & BRS"], ["gst", "GST"], ["tds", "TDS"],
   ["assets", "Fixed Assets"], ["accruals", "Accruals"], ["yearend", "Year-End"]];
-const P2P_LEDGERS = [
-  ["Trade Payables", "Sundry Creditors", "Cr"],
-  ["GRNI - Goods Received Not Invoiced", "Current Liabilities", "Cr"],
-  ["Inventory - Stock in Hand", "Current Assets", "Dr"],
-  ["Input CGST", "Current Assets", "Dr"],
-  ["Input SGST", "Current Assets", "Dr"],
-  ["Input IGST", "Current Assets", "Dr"],
-  ["Vendor Advance", "Loans & Advances", "Dr"],
-  ["Purchase Price Variance", "Indirect Expenses", "Dr"],
-  ["Purchases", "Direct Expenses", "Dr"],
-  ["Plant & Machinery", "Fixed Assets", "Dr"],
-  ["Professional Fees", "Indirect Expenses", "Dr"]
-];
-const P2P_COLLECTIONS = ["vendors", "items", "purchaseRequisitions", "purchaseOrders",
-  "grns", "vendorInvoices", "debitNotes", "vendorPayments", "auditTrail"];
-/* P8: old localStorage P2P forms removed — Purchase is server-only.
-   Legacy browser data moves via the Legacy Migration wizard tab. */
+/* QA-08: old local P2P engine/forms/seed removed — Purchase is server-only.
+   Pre-existing browser legacy arrays are preserved read-only (never created
+   or mutated here) solely so the Legacy Migration wizard can import them. */
+const LEGACY_P2P_KEYS = ["vendors", "items", "purchaseRequisitions", "purchaseOrders",
+  "grns", "vendorInvoices", "debitNotes", "vendorPayments"];
 const PURCHASE_TABS = [
   ["p2pDashboard", "P2P Dashboard"], ["p2pReports", "P2P Reports (17)"],
   ["p2pWorklists", "P2P Worklists"],
@@ -254,7 +243,7 @@ function sampleProjects() {
 function emptyState() {
   const companies = [defaultCompany()];
   const projects = [defaultProject(companies[0].id)];
-  return withP2PDefaults({ version: 6, moneyUnit: "paise", ledgers: defaultLedgers(), vouchers: [], companies, projects,
+  return withStateDefaults({ version: 6, moneyUnit: "paise", ledgers: defaultLedgers(), vouchers: [], companies, projects,
     users: seedUsers(companies, projects).slice(0, 1) });
 }
 
@@ -302,9 +291,7 @@ function sampleState() {
     v(0, 8, "PV-205", "Payment", "Salary Expense", "Bank Account", 48000, 0, 0, "Staff salary"),
     v(0, 10, "CV-401", "Contra", "Cash", "Bank Account", 10000, 0, 0, "Cash withdrawn for office use")
   ];
-  const st = withP2PDefaults({ version: 6, moneyUnit: "paise", ledgers, vouchers, companies, projects, users: seedUsers(companies, projects) });
-  seedP2P(st);
-  return st;
+  return withStateDefaults({ version: 6, moneyUnit: "paise", ledgers, vouchers, companies, projects, users: seedUsers(companies, projects) });
 }
 
 /* ---------- state load / migrate / save ---------- */
@@ -501,7 +488,7 @@ function sanitizeState(raw) {
       };
     });
   const base = { version: 6, moneyUnit: "paise", ledgers, vouchers, companies, projects, users };
-  return sanitizeP2P(raw, base);
+  return sanitizeExtras(raw, base);
 }
 
 function migrateLegacy() {
@@ -2428,7 +2415,6 @@ function init() {
     fillProjectSelect($("#voucherProject"), event.target.value, { emptyLabel: "No project", selected: "" }));
   $("#ledgerSearch").addEventListener("input", renderLedgers);
   $("#exportBtn").addEventListener("click", exportCsv);
-  $("#closeP2PDialog")?.addEventListener("click", () => $("#p2pDialog").close());
   $("#closeFinanceDialog")?.addEventListener("click", () => $("#financeDialog").close());
   $("#financeForm")?.addEventListener("submit", (event) => { event.preventDefault(); submitFinanceDialog(); });
   ["#reportFrom", "#reportTo"].forEach((sel) => $(sel)?.addEventListener("change", renderReports));
@@ -2438,7 +2424,6 @@ function init() {
       download(`nexora-${kind}.csv`, reportCsv(state, kind, reportOpts()), "text/csv;charset=utf-8;");
       toast("Report exported to CSV (opens in Excel).");
     }));
-  $("#p2pForm")?.addEventListener("submit", (event) => { event.preventDefault(); submitP2PDialog(); });
   $("#printBtn").addEventListener("click", () => window.print());
 
   $("#voucherType").addEventListener("change", applyTypeDefaults);
@@ -2644,36 +2629,27 @@ function init() {
 }
 
 
-/* ================= Procure-to-Pay (P2P) module =================
-   Vendors are GLOBAL masters; company/project sit on documents.
-   Only stock items post at GRN (Dr Inventory / Cr GRNI);
-   expense & fixed-asset items post at vendor invoice.
-   Posted documents are immutable: correction via debit note or reversal. */
-
-
-function withP2PDefaults(st) {
-  P2P_COLLECTIONS.forEach((key) => { if (!Array.isArray(st[key])) st[key] = []; });
+/* ================= Accounts posting engine =================
+   Shared by manual vouchers and Finance: central postJournal, period
+   lock, control-ledger guard, reversal, balance sheet / verify.
+   Purchase (P2P) itself is server-only (see renderServerP2P); the only
+   local trace is read-only legacy arrays kept for the migration wizard. */
+function withStateDefaults(st) {
+  if (!Array.isArray(st.auditTrail)) st.auditTrail = [];
   if (!st.periodLock || typeof st.periodLock !== "object") st.periodLock = { lockedUpto: "" };
-  ensureP2PLedgers(st);
   ensureFinanceDefaults(st);
   return st;
 }
-function ensureP2PLedgers(st) {
-  P2P_LEDGERS.forEach(([name, group, openingType]) => {
-    if (!st.ledgers.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
-      st.ledgers.push({ id: "ledger-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-        name, group, openingBalance: 0, openingType });
-    }
-  });
-  if (!st.ledgers.some((l) => l.name === "TDS Payable")) {
-    st.ledgers.push({ id: "ledger-tds-payable", name: "TDS Payable", group: "Duties & Taxes", openingBalance: 0, openingType: "Cr" });
-  }
-}
-function sanitizeP2P(raw, base) {
-  const st = withP2PDefaults(base);
-  P2P_COLLECTIONS.forEach((key) => {
+function sanitizeExtras(raw, base) {
+  const st = withStateDefaults(base);
+  /* Read-only: keep pre-existing legacy P2P arrays untouched for the
+     Legacy Migration wizard; never seed or mutate them. */
+  LEGACY_P2P_KEYS.forEach((key) => {
     if (Array.isArray(raw[key])) st[key] = raw[key].filter((d) => d && typeof d === "object");
   });
+  if (Array.isArray(raw.auditTrail)) {
+    st.auditTrail = raw.auditTrail.filter((d) => d && typeof d === "object");
+  }
   FINANCE_COLLECTIONS.forEach((key) => {
     if (Array.isArray(raw[key]) && raw[key].length) {
       st[key] = raw[key].filter((d) => d && typeof d === "object");
@@ -2685,11 +2661,8 @@ function sanitizeP2P(raw, base) {
   }
   return st;
 }
-function p2pLedger(st, name) {
-  ensureP2PLedgers(st);
-  return st.ledgers.find((l) => l.name.toLowerCase() === name.toLowerCase());
-}
 function audit(st, action, docType, docId, detail) {
+  if (!Array.isArray(st.auditTrail)) st.auditTrail = [];
   st.auditTrail.push({ at: new Date().toISOString(), by: "Admin", action, docType, docId, detail: detail || "" });
 }
 function nextDocNumber(st, prefix, collection) {
@@ -2811,394 +2784,9 @@ function softDeleteMaster(st, collection, id) {
   audit(st, "SoftDelete", collection, id, doc.name || doc.login || "");
   return doc;
 }
-function vendorByIdIn(st, id) { return st.vendors.find((v) => v.id === id); }
-function itemByIdIn(st, id) { return st.items.find((i) => i.id === id); }
-function docLinesTotal(lines) { return round2(lines.reduce((s, l) => s + round2(l.qty * l.rate), 0)); }
+/* Read-only lookup into preserved legacy vendors (Finance TDS summaries). */
+function vendorByIdIn(st, id) { return (st.vendors || []).find((v) => v.id === id); }
 
-function createVendor(st, data) {
-  if (!str(data.name)) throw new Error("Vendor name is required.");
-  if (data.gstin && !GSTIN_RE.test(str(data.gstin).toUpperCase())) throw new Error("Vendor GSTIN format looks invalid.");
-  if (data.pan && !PAN_RE.test(str(data.pan).toUpperCase())) throw new Error("Vendor PAN format looks invalid.");
-  const vendor = { id: data.id || uid(), code: str(data.code) || ("V" + String(st.vendors.length + 1).padStart(3, "0")),
-    name: str(data.name), gstin: str(data.gstin).toUpperCase(), pan: str(data.pan).toUpperCase(),
-    state: str(data.state), address: str(data.address), email: str(data.email), mobile: str(data.mobile),
-    paymentTermsDays: Math.max(0, Math.floor(data.paymentTermsDays == null || data.paymentTermsDays === "" ? 30 : Number(data.paymentTermsDays) || 0)),
-    tdsSection: str(data.tdsSection), tdsRate: Math.max(0, Number(data.tdsRate) || 0),
-    bankName: str(data.bankName), bankAccount: str(data.bankAccount), ifsc: str(data.ifsc).toUpperCase(),
-    status: data.status === "Inactive" ? "Inactive" : "Active" };
-  const idx = st.vendors.findIndex((v) => v.id === vendor.id);
-  if (idx >= 0) st.vendors[idx] = vendor; else st.vendors.push(vendor);
-  audit(st, idx >= 0 ? "Update" : "Create", "Vendor", vendor.id, vendor.name);
-  return vendor;
-}
-function createItem(st, data) {
-  if (!str(data.name)) throw new Error("Item name is required.");
-  const type = ["Stock", "Expense", "Fixed Asset"].includes(data.type) ? data.type : "Stock";
-  let glLedgerId = data.glLedgerId || "";
-  if (!glLedgerId || !st.ledgers.some((l) => l.id === glLedgerId)) {
-    glLedgerId = p2pLedger(st, type === "Stock" ? "Inventory - Stock in Hand"
-      : type === "Fixed Asset" ? "Plant & Machinery" : "Professional Fees").id;
-  }
-  const item = { id: data.id || uid(), code: str(data.code) || ("I" + String(st.items.length + 1).padStart(3, "0")),
-    name: str(data.name), type, hsnSac: str(data.hsnSac), uom: str(data.uom) || "Nos",
-    gstRate: Math.max(0, Number(data.gstRate) || 0), glLedgerId,
-    status: data.status === "Inactive" ? "Inactive" : "Active" };
-  const idx = st.items.findIndex((i) => i.id === item.id);
-  if (idx >= 0) st.items[idx] = item; else st.items.push(item);
-  audit(st, idx >= 0 ? "Update" : "Create", "Item", item.id, item.name);
-  return item;
-}
-function cleanLines(st, lines, withRate) {
-  const out = (lines || []).filter((l) => l && itemByIdIn(st, l.itemId) && Number(l.qty) > 0)
-    .map((l) => ({ itemId: l.itemId, qty: Number(l.qty),
-      rate: withRate ? round2(l.rate) : 0,
-      gstRate: l.gstRate == null ? (itemByIdIn(st, l.itemId).gstRate || 0) : Number(l.gstRate),
-      requiredDate: l.requiredDate || "", remarks: str(l.remarks) }));
-  if (!out.length) throw new Error("Add at least one line with an item and quantity.");
-  return out;
-}
-function createPR(st, data) {
-  const pr = { id: uid(), number: nextDocNumber(st, "PR", "purchaseRequisitions"),
-    date: data.date || todayISO(), companyId: data.companyId || st.companies[0]?.id,
-    projectId: data.projectId || "", requestedBy: str(data.requestedBy) || "Admin",
-    status: "Draft", lines: cleanLines(st, data.lines, false) };
-  st.purchaseRequisitions.push(pr);
-  audit(st, "Create", "PR", pr.id, pr.number);
-  return pr;
-}
-function approvePR(st, id, approve) {
-  const pr = st.purchaseRequisitions.find((d) => d.id === id);
-  if (!pr) throw new Error("PR not found.");
-  pr.status = approve === false ? "Rejected" : "Approved";
-  audit(st, pr.status, "PR", pr.id, pr.number);
-  return pr;
-}
-function createPO(st, data) {
-  const vendor = vendorByIdIn(st, data.vendorId);
-  if (!vendor) throw new Error("Select a vendor for the PO.");
-  const lines = cleanLines(st, data.lines, true).map((l) => ({ ...l, receivedQty: 0, invoicedQty: 0 }));
-  const taxable = docLinesTotal(lines);
-  const gst = lines.reduce((s, l) => s + roundPaise(l.qty * l.rate * l.gstRate / 100), 0);
-  const po = { id: uid(), number: nextDocNumber(st, "PO", "purchaseOrders"),
-    date: data.date || todayISO(), vendorId: vendor.id,
-    companyId: data.companyId || st.companies[0]?.id, projectId: data.projectId || "",
-    prId: data.prId || "", status: "Draft", lines, taxable, gst, total: round2(taxable + gst) };
-  st.purchaseOrders.push(po); /* commitment only: NO journal posting */
-  audit(st, "Create", "PO", po.id, po.number);
-  return po;
-}
-function approvePO(st, id) {
-  const po = st.purchaseOrders.find((d) => d.id === id);
-  if (!po) throw new Error("PO not found.");
-  if (po.status === "Draft") po.status = "Approved";
-  audit(st, "Approve", "PO", po.id, po.number);
-  return po;
-}
-function createGRN(st, data) {
-  const po = st.purchaseOrders.find((d) => d.id === data.poId);
-  if (!po) throw new Error("Select a PO for the GRN.");
-  if (!["Approved", "Partially Received"].includes(po.status)) throw new Error("PO must be approved before GRN.");
-  const date = data.date || todayISO();
-  checkPeriodLock(st, date);
-  const lines = (data.lines || []).filter((l) => l && Number(l.acceptedQty) > 0).map((l) => {
-    const poLine = po.lines.find((pl) => pl.itemId === l.itemId);
-    if (!poLine) throw new Error("GRN item is not on the PO.");
-    const accepted = Number(l.acceptedQty);
-    if (poLine.receivedQty + accepted > poLine.qty) {
-      throw new Error(`Received qty exceeds PO qty for ${itemByIdIn(st, l.itemId)?.name || "item"}.`);
-    }
-    return { itemId: l.itemId, receivedQty: Number(l.receivedQty) || accepted,
-      acceptedQty: accepted, rejectedQty: Number(l.rejectedQty) || 0, rate: poLine.rate };
-  });
-  if (!lines.length) throw new Error("Add at least one accepted GRN line.");
-  const stockValue = round2(lines.filter((l) => itemByIdIn(st, l.itemId)?.type === "Stock")
-    .reduce((s, l) => s + l.acceptedQty * l.rate, 0));
-  const grn = { id: uid(), number: nextDocNumber(st, "GRN", "grns"), date, poId: po.id,
-    vendorId: po.vendorId, companyId: po.companyId, projectId: po.projectId,
-    lines, status: "Posted", journalRef: "" };
-  if (stockValue > 0) {
-    grn.journalRef = postJournal(st, { date, number: grn.number, docType: "GRN", docId: grn.id,
-      companyId: po.companyId, projectId: po.projectId, narration: `GRN ${grn.number} against ${po.number}`,
-      lines: [
-        { ledgerId: p2pLedger(st, "Inventory - Stock in Hand").id, debit: stockValue, credit: 0 },
-        { ledgerId: p2pLedger(st, "GRNI - Goods Received Not Invoiced").id, debit: 0, credit: stockValue }
-      ] });
-  }
-  lines.forEach((l) => { po.lines.find((pl) => pl.itemId === l.itemId).receivedQty += l.acceptedQty; });
-  po.status = po.lines.every((l) => l.receivedQty >= l.qty) ? "Closed" : "Partially Received";
-  st.grns.push(grn);
-  audit(st, "Post", "GRN", grn.id, grn.number);
-  return grn;
-}
-function gstSplit(st, vendor, companyId, gstAmount) {
-  const company = st.companies.find((c) => c.id === companyId);
-  const intra = vendor.state && company && company.state &&
-    vendor.state.toLowerCase() === company.state.toLowerCase();
-  if (intra) {
-    const half = round2(gstAmount / 2);
-    return { cgst: half, sgst: round2(gstAmount - half), igst: 0 };
-  }
-  return { cgst: 0, sgst: 0, igst: round2(gstAmount) };
-}
-function inputGstLines(st, split, sign) {
-  const lines = [];
-  if (split.cgst) lines.push({ ledgerId: p2pLedger(st, "Input CGST").id, debit: sign > 0 ? split.cgst : 0, credit: sign > 0 ? 0 : split.cgst });
-  if (split.sgst) lines.push({ ledgerId: p2pLedger(st, "Input SGST").id, debit: sign > 0 ? split.sgst : 0, credit: sign > 0 ? 0 : split.sgst });
-  if (split.igst) lines.push({ ledgerId: p2pLedger(st, "Input IGST").id, debit: sign > 0 ? split.igst : 0, credit: sign > 0 ? 0 : split.igst });
-  return lines;
-}
-function createVendorInvoice(st, data) {
-  const vendor = vendorByIdIn(st, data.vendorId);
-  if (!vendor) throw new Error("Select a vendor for the invoice.");
-  const date = data.billDate || data.date || todayISO();
-  checkPeriodLock(st, date);
-  const po = data.poId ? st.purchaseOrders.find((d) => d.id === data.poId) : null;
-  if (data.poId && !po) throw new Error("PO not found.");
-  const lines = cleanLines(st, data.lines, true);
-  const companyId = data.companyId || po?.companyId || st.companies[0]?.id;
-  const projectId = data.projectId || po?.projectId || "";
-  const taxable = docLinesTotal(lines);
-  const gstAmount = lines.reduce((s, l) => s + roundPaise(l.qty * l.rate * l.gstRate / 100), 0);
-  const split = gstSplit(st, vendor, companyId, gstAmount);
-  const tdsAmount = round2(taxable * (vendor.tdsRate || 0) / 100);
-  const totalPayable = round2(taxable + gstAmount - tdsAmount);
-  const journalLines = [];
-  let matchStatus = po ? "Matched" : "No PO";
-  lines.forEach((l) => {
-    const item = itemByIdIn(st, l.itemId);
-    const amount = round2(l.qty * l.rate);
-    if (po && item.type === "Stock") {
-      const poLine = po.lines.find((pl) => pl.itemId === l.itemId);
-      if (!poLine) throw new Error(`Item ${item.name} is not on the PO.`);
-      if (poLine.invoicedQty + l.qty > poLine.receivedQty) {
-        throw new Error(`Over-billing blocked: invoiced qty exceeds GRN accepted qty for ${item.name} (3-way match).`);
-      }
-      const grniAmount = round2(l.qty * poLine.rate);
-      journalLines.push({ ledgerId: p2pLedger(st, "GRNI - Goods Received Not Invoiced").id, debit: grniAmount, credit: 0 });
-      const variance = round2(amount - grniAmount);
-      if (variance > 0) { journalLines.push({ ledgerId: p2pLedger(st, "Purchase Price Variance").id, debit: variance, credit: 0 }); matchStatus = "Variance"; }
-      if (variance < 0) { journalLines.push({ ledgerId: p2pLedger(st, "Purchase Price Variance").id, debit: 0, credit: -variance }); matchStatus = "Variance"; }
-    } else {
-      journalLines.push({ ledgerId: item.glLedgerId, debit: amount, credit: 0 });
-    }
-  });
-  journalLines.push(...inputGstLines(st, split, 1));
-  journalLines.push({ ledgerId: p2pLedger(st, "Trade Payables").id, debit: 0, credit: totalPayable });
-  if (tdsAmount) journalLines.push({ ledgerId: p2pLedger(st, "TDS Payable").id, debit: 0, credit: tdsAmount });
-  const due = new Date(date + "T00:00:00");
-  due.setDate(due.getDate() + (vendor.paymentTermsDays || 0));
-  const invoice = { id: uid(), number: nextDocNumber(st, "BILL", "vendorInvoices"),
-    vendorBillNo: str(data.vendorBillNo), billDate: date, dueDate: due.toISOString().slice(0, 10),
-    vendorId: vendor.id, poId: po?.id || "", grnId: data.grnId || "", companyId, projectId,
-    lines, taxable, cgst: split.cgst, sgst: split.sgst, igst: split.igst,
-    tdsAmount, totalPayable, paidAmount: 0, debitNoteAmount: 0,
-    status: "Unpaid", matchStatus, journalRef: "" };
-  invoice.journalRef = postJournal(st, { date, number: invoice.number, docType: "VendorInvoice",
-    docId: invoice.id, companyId, projectId,
-    narration: `Vendor bill ${invoice.vendorBillNo || invoice.number} - ${vendor.name}`, lines: journalLines });
-  if (po) lines.forEach((l) => {
-    const poLine = po.lines.find((pl) => pl.itemId === l.itemId);
-    if (poLine) poLine.invoicedQty += l.qty;
-  });
-  st.vendorInvoices.push(invoice);
-  audit(st, "Post", "VendorInvoice", invoice.id, invoice.number);
-  return invoice;
-}
-function invoiceOutstanding(inv) {
-  return round2(inv.totalPayable - (inv.paidAmount || 0) - (inv.debitNoteAmount || 0));
-}
-function refreshInvoiceStatus(inv) {
-  const out = invoiceOutstanding(inv);
-  inv.status = out <= 0 ? "Paid" : (inv.paidAmount > 0 || inv.debitNoteAmount > 0) ? "Partially Paid" : "Unpaid";
-}
-function createDebitNote(st, data) {
-  const invoice = st.vendorInvoices.find((d) => d.id === data.invoiceId);
-  if (!invoice) throw new Error("Select an invoice for the debit note.");
-  if (invoice.status === "Reversed") throw new Error("Invoice is reversed.");
-  const date = data.date || todayISO();
-  checkPeriodLock(st, date);
-  const lines = cleanLines(st, data.lines, true);
-  const taxable = docLinesTotal(lines);
-  const gstAmount = lines.reduce((s, l) => s + roundPaise(l.qty * l.rate * l.gstRate / 100), 0);
-  const vendor = vendorByIdIn(st, invoice.vendorId);
-  const split = gstSplit(st, vendor, invoice.companyId, gstAmount);
-  const total = round2(taxable + gstAmount);
-  if (total > invoiceOutstanding(invoice)  && invoiceOutstanding(invoice) <= 0) {
-    throw new Error("Debit note exceeds invoice outstanding.");
-  }
-  const journalLines = [{ ledgerId: p2pLedger(st, "Trade Payables").id, debit: total, credit: 0 }];
-  lines.forEach((l) => {
-    const item = itemByIdIn(st, l.itemId);
-    journalLines.push({ ledgerId: item.glLedgerId, debit: 0, credit: round2(l.qty * l.rate) });
-  });
-  journalLines.push(...inputGstLines(st, split, -1));
-  const dn = { id: uid(), number: nextDocNumber(st, "DN", "debitNotes"), date,
-    vendorId: invoice.vendorId, invoiceId: invoice.id, companyId: invoice.companyId,
-    projectId: invoice.projectId, lines, taxable, gstReversal: gstAmount, total,
-    reason: str(data.reason) || "Purchase return", status: "Posted", journalRef: "" };
-  dn.journalRef = postJournal(st, { date, number: dn.number, docType: "DebitNote", docId: dn.id,
-    companyId: dn.companyId, projectId: dn.projectId, narration: `Debit note ${dn.number} - ${dn.reason}`,
-    lines: journalLines });
-  invoice.debitNoteAmount = round2((invoice.debitNoteAmount || 0) + total);
-  refreshInvoiceStatus(invoice);
-  st.debitNotes.push(dn);
-  audit(st, "Post", "DebitNote", dn.id, dn.number);
-  return dn;
-}
-function vendorAdvanceBalance(st, vendorId) {
-  let balance = 0;
-  st.vendorPayments.filter((p) => p.vendorId === vendorId && p.status !== "Reversed").forEach((p) => {
-    if (p.type === "Advance") balance += p.amount;
-    balance += (p.excessToAdvance || 0) - (p.advanceAdjusted || 0);
-  });
-  return round2(balance);
-}
-function createVendorPayment(st, data) {
-  const vendor = vendorByIdIn(st, data.vendorId);
-  if (!vendor) throw new Error("Select a vendor for the payment.");
-  const date = data.date || todayISO();
-  checkPeriodLock(st, date);
-  const amount = round2(data.amount);
-  const advanceAdjusted = round2(data.advanceAdjusted);
-  const type = data.type === "Advance" ? "Advance" : "Payment";
-  if (type === "Advance" && amount <= 0) throw new Error("Enter an advance amount greater than zero.");
-  if (type === "Payment" && amount + advanceAdjusted <= 0) throw new Error("Enter a payment amount.");
-  if (!data.bankLedgerId || !st.ledgers.some((l) => l.id === data.bankLedgerId)) {
-    throw new Error("Select a bank/cash ledger.");
-  }
-  if (advanceAdjusted > vendorAdvanceBalance(st, vendor.id) ) {
-    throw new Error("Advance adjustment exceeds available vendor advance.");
-  }
-  const allocations = (data.allocations || []).filter((a) => a && round2(a.amount) > 0)
-    .map((a) => ({ invoiceId: a.invoiceId, amount: round2(a.amount) }));
-  const allocatedTotal = round2(allocations.reduce((s, a) => s + a.amount, 0));
-  if (type === "Payment") {
-    if (allocatedTotal > round2(amount + advanceAdjusted) ) {
-      throw new Error("Allocations exceed payment amount (over-allocation blocked).");
-    }
-    allocations.forEach((a) => {
-      const inv = st.vendorInvoices.find((d) => d.id === a.invoiceId);
-      if (!inv || inv.vendorId !== vendor.id) throw new Error("Allocation invoice does not belong to this vendor.");
-      if (a.amount > invoiceOutstanding(inv) ) {
-        throw new Error(`Allocation exceeds outstanding of ${inv.number}.`);
-      }
-    });
-  }
-  const excessToAdvance = type === "Payment" ? round2(amount + advanceAdjusted - allocatedTotal) : 0;
-  const journalLines = [];
-  if (type === "Advance") {
-    journalLines.push({ ledgerId: p2pLedger(st, "Vendor Advance").id, debit: amount, credit: 0 });
-    journalLines.push({ ledgerId: data.bankLedgerId, debit: 0, credit: amount });
-  } else {
-    if (allocatedTotal) journalLines.push({ ledgerId: p2pLedger(st, "Trade Payables").id, debit: allocatedTotal, credit: 0 });
-    if (excessToAdvance > 0) journalLines.push({ ledgerId: p2pLedger(st, "Vendor Advance").id, debit: excessToAdvance, credit: 0 });
-    if (amount) journalLines.push({ ledgerId: data.bankLedgerId, debit: 0, credit: amount });
-    if (advanceAdjusted) journalLines.push({ ledgerId: p2pLedger(st, "Vendor Advance").id, debit: 0, credit: advanceAdjusted });
-  }
-  const payment = { id: uid(), number: nextDocNumber(st, "PAY", "vendorPayments"), date,
-    vendorId: vendor.id, type, bankLedgerId: data.bankLedgerId, amount, advanceAdjusted,
-    allocations, excessToAdvance, companyId: data.companyId || st.companies[0]?.id,
-    projectId: data.projectId || "", status: "Posted", journalRef: "" };
-  payment.journalRef = postJournal(st, { date, number: payment.number, docType: "VendorPayment",
-    docId: payment.id, companyId: payment.companyId, projectId: payment.projectId,
-    narration: `${type} ${payment.number} - ${vendor.name}`, lines: journalLines });
-  allocations.forEach((a) => {
-    const inv = st.vendorInvoices.find((d) => d.id === a.invoiceId);
-    inv.paidAmount = round2((inv.paidAmount || 0) + a.amount);
-    refreshInvoiceStatus(inv);
-  });
-  st.vendorPayments.push(payment);
-  audit(st, "Post", "VendorPayment", payment.id, payment.number);
-  return payment;
-}
-function reverseP2PDocument(st, docType, id, date) {
-  const collections = { GRN: "grns", VendorInvoice: "vendorInvoices", DebitNote: "debitNotes", VendorPayment: "vendorPayments" };
-  const doc = (st[collections[docType]] || []).find((d) => d.id === id);
-  if (!doc) throw new Error("Document not found.");
-  if (doc.status === "Reversed") throw new Error("Document already reversed.");
-  const reversalDate = date || todayISO();
-  checkPeriodLock(st, reversalDate);
-  if (docType === "VendorInvoice" && (doc.paidAmount > 0 || doc.debitNoteAmount > 0)) {
-    throw new Error("Invoice has payments/debit notes; reverse those first.");
-  }
-  if (docType === "GRN") {
-    const po = st.purchaseOrders.find((d) => d.id === doc.poId);
-    if (po && doc.lines.some((l) => (po.lines.find((pl) => pl.itemId === l.itemId)?.invoicedQty || 0) > 0)) {
-      throw new Error("GRN is already invoiced; reverse the invoice first.");
-    }
-  }
-  const original = st.vouchers.find((v) => v.id === doc.journalRef);
-  if (original && Array.isArray(original.lines)) {
-    postJournal(st, { date: reversalDate, number: nextDocNumber(st, "REV", "vouchers"), docType: docType + "Reversal",
-      docId: doc.id, companyId: doc.companyId, projectId: doc.projectId,
-      narration: `Reversal of ${doc.number}`,
-      lines: original.lines.map((l) => ({ ledgerId: l.ledgerId, debit: l.credit, credit: l.debit })) });
-  }
-  if (docType === "GRN") {
-    const po = st.purchaseOrders.find((d) => d.id === doc.poId);
-    if (po) {
-      doc.lines.forEach((l) => { po.lines.find((pl) => pl.itemId === l.itemId).receivedQty -= l.acceptedQty; });
-      po.status = po.lines.some((l) => l.receivedQty > 0) ? "Partially Received" : "Approved";
-    }
-  }
-  if (docType === "VendorInvoice" && doc.poId) {
-    const po = st.purchaseOrders.find((d) => d.id === doc.poId);
-    if (po) doc.lines.forEach((l) => {
-      const pl = po.lines.find((x) => x.itemId === l.itemId);
-      if (pl) pl.invoicedQty -= l.qty;
-    });
-  }
-  if (docType === "DebitNote") {
-    const inv = st.vendorInvoices.find((d) => d.id === doc.invoiceId);
-    if (inv) { inv.debitNoteAmount = round2(inv.debitNoteAmount - doc.total); refreshInvoiceStatus(inv); }
-  }
-  if (docType === "VendorPayment") {
-    doc.allocations.forEach((a) => {
-      const inv = st.vendorInvoices.find((d) => d.id === a.invoiceId);
-      if (inv) { inv.paidAmount = round2(inv.paidAmount - a.amount); refreshInvoiceStatus(inv); }
-    });
-  }
-  doc.status = "Reversed";
-  audit(st, "Reverse", docType, doc.id, doc.number);
-  return doc;
-}
-function vendorAgeing(st, asOf) {
-  const today = new Date((asOf || todayISO()) + "T00:00:00");
-  const rows = {};
-  st.vendorInvoices.filter((inv) => inv.status !== "Reversed" && invoiceOutstanding(inv) > 0).forEach((inv) => {
-    const vendor = vendorByIdIn(st, inv.vendorId);
-    const key = inv.vendorId;
-    if (!rows[key]) rows[key] = { vendorId: key, vendor: vendor?.name || "?", current: 0, d31: 0, d61: 0, d90: 0, total: 0 };
-    const age = Math.floor((today - new Date(inv.dueDate + "T00:00:00")) / 86400000);
-    const out = invoiceOutstanding(inv);
-    if (age <= 30) rows[key].current += out;
-    else if (age <= 60) rows[key].d31 += out;
-    else if (age <= 90) rows[key].d61 += out;
-    else rows[key].d90 += out;
-    rows[key].total += out;
-  });
-  return Object.values(rows).map((r) => ({ ...r, current: round2(r.current), d31: round2(r.d31),
-    d61: round2(r.d61), d90: round2(r.d90), total: round2(r.total) }));
-}
-function vendorLedger(st, vendorId) {
-  const events = [];
-  st.vendorInvoices.filter((i) => i.vendorId === vendorId && i.status !== "Reversed")
-    .forEach((i) => events.push({ date: i.billDate, doc: i.number, type: "Invoice", debit: 0, credit: i.totalPayable }));
-  st.debitNotes.filter((d) => d.vendorId === vendorId && d.status !== "Reversed")
-    .forEach((d) => events.push({ date: d.date, doc: d.number, type: "Debit Note", debit: d.total, credit: 0 }));
-  st.vendorPayments.filter((p) => p.vendorId === vendorId && p.status !== "Reversed").forEach((p) => {
-    if (p.type === "Advance") events.push({ date: p.date, doc: p.number, type: "Advance", debit: p.amount, credit: 0 });
-    else {
-      const allocated = round2(p.allocations.reduce((s, a) => s + a.amount, 0));
-      if (allocated) events.push({ date: p.date, doc: p.number, type: "Payment", debit: allocated, credit: 0 });
-      if (p.excessToAdvance) events.push({ date: p.date, doc: p.number, type: "Advance (excess)", debit: p.excessToAdvance, credit: 0 });
-    }
-  });
-  events.sort((a, b) => a.date.localeCompare(b.date) || a.doc.localeCompare(b.doc));
-  let balance = 0;
-  events.forEach((e) => { balance = round2(balance + e.credit - e.debit); e.balance = balance; });
-  return events;
-}
 function balanceSheet(st, vouchers, includeOpening) {
   const list = vouchers || st.vouchers;
   const balances = new Map(st.ledgers.map((l) => [l.id, 0]));
@@ -3245,39 +2833,6 @@ function verifyBooks(st) {
   const bs = balanceSheet(st, st.vouchers, true);
   return { journalErrors, balanceSheet: bs };
 }
-function seedP2P(st) {
-  try {
-    const v1 = createVendor(st, { code: "V001", name: "Sharma Steel Traders", gstin: "27AAKCS1234F1Z5",
-      pan: "AAKCS1234F", state: "Maharashtra", city: "Mumbai", paymentTermsDays: 30, tdsSection: "", tdsRate: 0 });
-    const v2 = createVendor(st, { code: "V002", name: "CloudServe IT Solutions", gstin: "29AAKCC5678F1Z5",
-      pan: "AAKCC5678F", state: "Karnataka", paymentTermsDays: 15, tdsSection: "194J", tdsRate: 10 });
-    const steel = createItem(st, { code: "STK-001", name: "Steel Rod 12mm", type: "Stock", hsnSac: "7214", uom: "Kg", gstRate: 18 });
-    const cement = createItem(st, { code: "STK-002", name: "Cement Bag 50kg", type: "Stock", hsnSac: "2523", uom: "Bag", gstRate: 28 });
-    const support = createItem(st, { code: "SVC-001", name: "IT Support Service", type: "Expense", hsnSac: "9983", uom: "Month", gstRate: 18 });
-    createItem(st, { code: "AST-001", name: "Laptop", type: "Fixed Asset", hsnSac: "8471", uom: "Nos", gstRate: 18 });
-    const pr = createPR(st, { date: dateMonthsAgo(1, 2), companyId: "company-srel", projectId: "project-evio",
-      requestedBy: "Site Engineer", lines: [{ itemId: steel.id, qty: 100 }, { itemId: cement.id, qty: 50 }] });
-    approvePR(st, pr.id, true);
-    const po = createPO(st, { date: dateMonthsAgo(1, 3), vendorId: v1.id, companyId: "company-srel",
-      projectId: "project-evio", prId: pr.id,
-      lines: [{ itemId: steel.id, qty: 100, rate: toPaise(500) }, { itemId: cement.id, qty: 50, rate: toPaise(350) }] });
-    approvePO(st, po.id);
-    createGRN(st, { date: dateMonthsAgo(1, 6), poId: po.id,
-      lines: [{ itemId: steel.id, acceptedQty: 100 }, { itemId: cement.id, acceptedQty: 50 }] });
-    const inv = createVendorInvoice(st, { vendorId: v1.id, poId: po.id, vendorBillNo: "SST/2026/101",
-      billDate: dateMonthsAgo(1, 8), companyId: "company-srel", projectId: "project-evio",
-      lines: [{ itemId: steel.id, qty: 100, rate: toPaise(500) }, { itemId: cement.id, qty: 50, rate: toPaise(350) }] });
-    const bank = st.ledgers.find((l) => l.name === "Bank Account");
-    createVendorPayment(st, { vendorId: v1.id, type: "Payment", date: dateMonthsAgo(0, 5),
-      bankLedgerId: bank.id, amount: toPaise(40000), companyId: "company-srel", projectId: "project-evio",
-      allocations: [{ invoiceId: inv.id, amount: toPaise(40000) }] });
-    createVendorInvoice(st, { vendorId: v2.id, vendorBillNo: "CS-778", billDate: dateMonthsAgo(0, 4),
-      companyId: "company-llp", projectId: "project-erp",
-      lines: [{ itemId: support.id, qty: 1, rate: toPaise(20000) }] });
-  } catch (err) { /* seed must never break sample data */ }
-}
-
-
 /* ================= Finance & Accounting module =================
    Central GL: COA (5 roots), FY/periods, bank reconciliation, GST/TDS,
    fixed assets & depreciation, accruals, year-end closing, and reports
@@ -4066,7 +3621,7 @@ function showJournal(journalRef) {
     `${ledgerById(e.ledgerId)?.name || "?"}  ${e.debit ? "Dr " + money(e.debit) : "Cr " + money(e.credit)}`).join("\n");
   alert(`${v.number} · ${fmtDate(v.date)}\n${v.narration}\n\n${lines}`);
 }
-function p2pTable(headers, rows, emptyText) {
+function dataTable(headers, rows, emptyText) {
   const wrap = el("div", "table-wrap");
   const table = document.createElement("table");
   const thead = document.createElement("thead");
@@ -4115,150 +3670,18 @@ function renderPurchase() {
   const titleWrap = el("div");
   titleWrap.append(el("h2", "", title), el("p", "muted", "Procure-to-Pay · postings flow into Trial Balance, P&L and Balance Sheet"));
   head.append(titleWrap);
-  const actions = el("div", "actions");
-  const newLabels = { vendors: "＋ New vendor", items: "＋ New item", prs: "＋ New PR", pos: "＋ New PO",
-    grns: "＋ New GRN", invoices: "＋ New invoice", debitNotes: "＋ Debit note", payments: "＋ Payment / Advance" };
-  if (newLabels[purchaseTab]) {
-    const btn = el("button", "primary", newLabels[purchaseTab]);
-    btn.type = "button";
-    btn.addEventListener("click", () => openP2PDialog(purchaseTab, null));
-    actions.append(btn);
-  }
-  head.append(actions);
   bodyNode.append(head);
-  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "serverNotes", "serverPayments", "p2pDashboard", "p2pReports", "p2pWorklists", "p2pConfig"].includes(purchaseTab)) {
+  /* QA-12: every Purchase tab is server-rendered, Legacy Migration included. */
+  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "serverNotes", "serverPayments", "p2pDashboard", "p2pReports", "p2pWorklists", "legacyMigration", "p2pConfig"].includes(purchaseTab)) {
     renderServerP2P(purchaseTab, bodyNode); return;
   }
-  const vendorName = (id) => vendorByIdIn(state, id)?.name || "—";
-  const cp = (d) => `${companyById(d.companyId)?.name || "—"} / ${projectById(d.projectId)?.name || "No project"}`;
-  if (purchaseTab === "vendors") {
-    bodyNode.append(p2pTable(
-      [{ label: "VENDOR" }, { label: "GSTIN / PAN" }, { label: "STATE" }, { label: "TERMS" }, { label: "TDS" }, { label: "OUTSTANDING", right: true }, { label: "" }],
-      state.vendors.filter((v) => !v.deleted).map((v) => {
-        const out = round2(state.vendorInvoices.filter((i) => i.vendorId === v.id && i.status !== "Reversed")
-          .reduce((s, i) => s + invoiceOutstanding(i), 0));
-        return [`${v.code} · ${v.name}`, `${v.gstin || "—"} / ${v.pan || "—"}`, v.state || "—",
-          `${v.paymentTermsDays} days`, v.tdsRate ? `${v.tdsSection} ${v.tdsRate}%` : "—",
-          { text: money(out), right: true },
-          actionCell([smallBtn("Edit", () => openP2PDialog("vendors", v)),
-            smallBtn("Ledger", () => showVendorLedger(v)),
-            smallBtn("Delete", () => { if (confirm(`Delete vendor "${v.name}"? (soft delete)`)) { softDeleteMaster(state, "vendors", v.id); save(); render(); } }, "danger")])];
-      }), "No vendors yet."));
-  } else if (purchaseTab === "items") {
-    bodyNode.append(p2pTable(
-      [{ label: "ITEM" }, { label: "TYPE" }, { label: "HSN/SAC" }, { label: "UOM" }, { label: "GST" }, { label: "GL ACCOUNT" }, { label: "" }],
-      state.items.filter((i) => !i.deleted).map((i) => [`${i.code} · ${i.name}`, i.type, i.hsnSac || "—", i.uom, `${i.gstRate}%`,
-        ledgerById(i.glLedgerId)?.name || "—",
-        actionCell([smallBtn("Edit", () => openP2PDialog("items", i)),
-          smallBtn("Delete", () => { if (confirm(`Delete item "${i.name}"? (soft delete)`)) { softDeleteMaster(state, "items", i.id); save(); render(); } }, "danger")])]), "No items yet."));
-  } else if (purchaseTab === "prs") {
-    bodyNode.append(p2pTable(
-      [{ label: "PR" }, { label: "DATE" }, { label: "COMPANY / PROJECT" }, { label: "LINES" }, { label: "STATUS" }, { label: "" }],
-      state.purchaseRequisitions.map((d) => [d.number, fmtDate(d.date), cp(d),
-        d.lines.map((l) => `${itemByIdIn(state, l.itemId)?.name} × ${l.qty}`).join(", "), d.status,
-        actionCell([d.status === "Draft" ? smallBtn("Approve", () => { approvePR(state, d.id, true); save(); render(); }) : null,
-          d.status === "Draft" ? smallBtn("Reject", () => { approvePR(state, d.id, false); save(); render(); }, "danger") : null,
-          d.status === "Approved" ? smallBtn("Create PO", () => openP2PDialog("pos", null, { prId: d.id })) : null])]),
-      "No requisitions yet."));
-  } else if (purchaseTab === "pos") {
-    bodyNode.append(p2pTable(
-      [{ label: "PO" }, { label: "DATE" }, { label: "VENDOR" }, { label: "COMPANY / PROJECT" }, { label: "TOTAL", right: true }, { label: "STATUS" }, { label: "" }],
-      state.purchaseOrders.map((d) => [d.number, fmtDate(d.date), vendorName(d.vendorId), cp(d),
-        { text: money(d.total), right: true }, d.status,
-        actionCell([d.status === "Draft" ? smallBtn("Approve", () => { approvePO(state, d.id); save(); render(); }) : null,
-          ["Approved", "Partially Received"].includes(d.status) ? smallBtn("GRN", () => openP2PDialog("grns", null, { poId: d.id })) : null,
-          ["Approved", "Partially Received", "Closed"].includes(d.status) ? smallBtn("Invoice", () => openP2PDialog("invoices", null, { poId: d.id })) : null])]),
-      "No purchase orders yet. PO is commitment only — no accounting entry."));
-  } else if (purchaseTab === "grns") {
-    bodyNode.append(p2pTable(
-      [{ label: "GRN" }, { label: "DATE" }, { label: "PO" }, { label: "VENDOR" }, { label: "LINES" }, { label: "STATUS" }, { label: "" }],
-      state.grns.map((d) => [d.number, fmtDate(d.date),
-        state.purchaseOrders.find((p) => p.id === d.poId)?.number || "—", vendorName(d.vendorId),
-        d.lines.map((l) => `${itemByIdIn(state, l.itemId)?.name} × ${l.acceptedQty}`).join(", "), d.status,
-        actionCell([d.journalRef ? journalButton(d.journalRef) : null,
-          d.status !== "Reversed" ? smallBtn("Reverse", () => reverseUi("GRN", d.id), "danger") : null])]),
-      "No GRNs yet."));
-  } else if (purchaseTab === "invoices") {
-    bodyNode.append(p2pTable(
-      [{ label: "INVOICE" }, { label: "BILL DATE / DUE" }, { label: "VENDOR" }, { label: "MATCH" },
-       { label: "TAXABLE", right: true }, { label: "GST", right: true }, { label: "TDS", right: true },
-       { label: "PAYABLE", right: true }, { label: "OUTSTANDING", right: true }, { label: "STATUS" }, { label: "" }],
-      state.vendorInvoices.map((d) => [`${d.number}${d.vendorBillNo ? " · " + d.vendorBillNo : ""}`,
-        `${fmtDate(d.billDate)} / ${fmtDate(d.dueDate)}`, vendorName(d.vendorId), d.matchStatus,
-        { text: money(d.taxable), right: true },
-        { text: money(round2(d.cgst + d.sgst + d.igst)), right: true },
-        { text: money(d.tdsAmount), right: true },
-        { text: money(d.totalPayable), right: true },
-        { text: money(invoiceOutstanding(d)), right: true }, d.status,
-        actionCell([journalButton(d.journalRef),
-          invoiceOutstanding(d) > 0 && d.status !== "Reversed" ? smallBtn("Pay", () => openP2PDialog("payments", null, { vendorId: d.vendorId, invoiceId: d.id })) : null,
-          d.status !== "Reversed" ? smallBtn("Debit note", () => openP2PDialog("debitNotes", null, { invoiceId: d.id })) : null,
-          d.status !== "Reversed" ? smallBtn("Reverse", () => reverseUi("VendorInvoice", d.id), "danger") : null])]),
-      "No vendor invoices yet."));
-  } else if (purchaseTab === "debitNotes") {
-    bodyNode.append(p2pTable(
-      [{ label: "DEBIT NOTE" }, { label: "DATE" }, { label: "VENDOR" }, { label: "INVOICE" }, { label: "TOTAL", right: true }, { label: "STATUS" }, { label: "" }],
-      state.debitNotes.map((d) => [d.number, fmtDate(d.date), vendorName(d.vendorId),
-        state.vendorInvoices.find((i) => i.id === d.invoiceId)?.number || "—",
-        { text: money(d.total), right: true }, d.status,
-        actionCell([journalButton(d.journalRef),
-          d.status !== "Reversed" ? smallBtn("Reverse", () => reverseUi("DebitNote", d.id), "danger") : null])]),
-      "No debit notes yet."));
-  } else if (purchaseTab === "payments") {
-    bodyNode.append(p2pTable(
-      [{ label: "PAYMENT" }, { label: "DATE" }, { label: "VENDOR" }, { label: "TYPE" }, { label: "BANK/CASH" }, { label: "AMOUNT", right: true }, { label: "STATUS" }, { label: "" }],
-      state.vendorPayments.map((d) => [d.number, fmtDate(d.date), vendorName(d.vendorId), d.type,
-        ledgerById(d.bankLedgerId)?.name || "—", { text: money(round2(d.amount + (d.advanceAdjusted || 0))), right: true }, d.status,
-        actionCell([journalButton(d.journalRef),
-          d.status !== "Reversed" ? smallBtn("Reverse", () => reverseUi("VendorPayment", d.id), "danger") : null])]),
-      "No vendor payments yet."));
-  } else if (purchaseTab === "outstanding") {
-    const ageing = vendorAgeing(state);
-    bodyNode.append(p2pTable(
-      [{ label: "VENDOR" }, { label: "0–30", right: true }, { label: "31–60", right: true },
-       { label: "61–90", right: true }, { label: "90+", right: true }, { label: "TOTAL", right: true }, { label: "ADVANCE", right: true }],
-      ageing.map((r) => [r.vendor, { text: money(r.current), right: true }, { text: money(r.d31), right: true },
-        { text: money(r.d61), right: true }, { text: money(r.d90), right: true },
-        { text: money(r.total), right: true }, { text: money(vendorAdvanceBalance(state, r.vendorId)), right: true }]),
-      "No outstanding vendor invoices."));
-    const lockWrap = el("div", "p2p-lock");
-    const lockLabel = el("label", "", "Period lock — block postings dated on/before ");
-    const lockInput = document.createElement("input");
-    lockInput.type = "date"; lockInput.id = "periodLockInput"; lockInput.value = state.periodLock.lockedUpto || "";
-    const lockBtn = el("button", "secondary", "Save lock");
-    lockBtn.type = "button";
-    lockBtn.addEventListener("click", () => {
-      state.periodLock.lockedUpto = lockInput.value;
-      audit(state, "PeriodLock", "Settings", "", lockInput.value || "cleared");
-      save(); toast(lockInput.value ? `Period locked up to ${lockInput.value}.` : "Period lock cleared.");
-    });
-    lockWrap.append(lockLabel, lockInput, lockBtn);
-    bodyNode.append(lockWrap);
-    const auditHead = el("h3", "report-sub", "Audit trail (latest 10)");
-    bodyNode.append(auditHead);
-    bodyNode.append(p2pTable([{ label: "WHEN" }, { label: "BY" }, { label: "ACTION" }, { label: "DOCUMENT" }, { label: "DETAIL" }],
-      [...state.auditTrail].slice(-10).reverse().map((a) =>
-        [String(a.at).slice(0, 16).replace("T", " "), a.by, a.action, a.docType, a.detail]),
-      "No audit entries yet."));
-  }
+  purchaseTab = "p2pDashboard";
+  renderServerP2P(purchaseTab, bodyNode);
 }
-function reverseUi(docType, id) {
-  if (!confirm("Reverse this posted document? A reversal journal will be created.")) return;
-  try { reverseP2PDocument(state, docType, id); save(); render(); toast("Document reversed."); }
-  catch (err) { toast(err.message); }
-}
-function showVendorLedger(vendor) {
-  const events = vendorLedger(state, vendor.id);
-  const text = events.map((e) =>
-    `${fmtDate(e.date)}  ${e.doc}  ${e.type}  ${e.debit ? "Dr " + money(e.debit) : "Cr " + money(e.credit)}  Bal ${money(e.balance)}`).join("\n");
-  alert(`Vendor ledger — ${vendor.name}\n\n${text || "No transactions."}\n\nAdvance balance: ${money(vendorAdvanceBalance(state, vendor.id))}`);
-}
-
-/* Generic P2P dialog: header fields + optional lines editor */
-let p2pDialogContext = null;
+/* Generic dialog field builder (Finance dialog). */
 function fieldHtml(container, key, label, type, options, value, prefix) {
   const wrap = el("div", "master-field");
-  const lab = el("label", "", label); lab.htmlFor = (prefix || "p2p") + "-" + key;
+  const lab = el("label", "", label); lab.htmlFor = (prefix || "field") + "-" + key;
   wrap.append(lab);
   let input;
   if (type === "select") {
@@ -4271,213 +3694,12 @@ function fieldHtml(container, key, label, type, options, value, prefix) {
     input.value = value == null ? "" : value;
     if (type === "number") { input.min = "0"; input.step = "any"; }
   }
-  input.id = (prefix || "p2p") + "-" + key;
+  input.id = (prefix || "field") + "-" + key;
   wrap.append(input);
   container.append(wrap);
   return input;
 }
-function linesEditor(container, initialLines, mode) {
-  const wrap = el("div", "p2p-lines span-2");
-  wrap.append(el("h3", "report-sub", mode === "grn" ? "Received lines (accepted qty)" : "Lines"));
-  const rowsNode = el("div", "p2p-line-rows");
-  wrap.append(rowsNode);
-  const addRow = (line) => {
-    const row = el("div", "p2p-line-row");
-    const itemSel = document.createElement("select");
-    itemSel.className = "p2p-line-item";
-    state.items.filter((i) => i.status !== "Inactive").forEach((i) => {
-      const o = el("option", "", `${i.name} (${i.type}, GST ${i.gstRate}%)`); o.value = i.id; itemSel.append(o);
-    });
-    if (line?.itemId) itemSel.value = line.itemId;
-    const qty = document.createElement("input");
-    qty.type = "number"; qty.min = "0"; qty.step = "any"; qty.className = "p2p-line-qty";
-    qty.placeholder = mode === "grn" ? "Accepted qty" : "Qty";
-    qty.value = line ? (mode === "grn" ? (line.acceptedQty ?? line.qty ?? "") : (line.qty ?? "")) : "";
-    row.append(itemSel, qty);
-    if (mode !== "grn" && mode !== "pr") {
-      const rate = document.createElement("input");
-      rate.type = "number"; rate.min = "0"; rate.step = "any"; rate.className = "p2p-line-rate";
-      rate.placeholder = "Rate ₹"; rate.value = line?.rate != null ? fromPaise(line.rate) : "";
-      row.append(rate);
-    }
-    const remove = el("button", "icon-btn danger", "×");
-    remove.type = "button";
-    remove.addEventListener("click", () => row.remove());
-    row.append(remove);
-    rowsNode.append(row);
-  };
-  (initialLines && initialLines.length ? initialLines : [null]).forEach(addRow);
-  const addBtn = el("button", "secondary", "＋ Add line");
-  addBtn.type = "button";
-  addBtn.addEventListener("click", () => addRow(null));
-  wrap.append(addBtn);
-  container.append(wrap);
-  return () => [...rowsNode.querySelectorAll(".p2p-line-row")].map((row) => ({
-    itemId: row.querySelector(".p2p-line-item").value,
-    qty: Number(row.querySelector(".p2p-line-qty").value) || 0,
-    acceptedQty: Number(row.querySelector(".p2p-line-qty").value) || 0,
-    rate: toPaise(row.querySelector(".p2p-line-rate")?.value)
-  })).filter((l) => l.itemId && l.qty > 0);
-}
-function openP2PDialog(tab, existing, preset) {
-  preset = preset || {};
-  const fields = $("#p2pFields");
-  fields.innerHTML = "";
-  $("#p2pError").textContent = "";
-  const titles = { vendors: "Vendor", items: "Item", prs: "Purchase Requisition", pos: "Purchase Order",
-    grns: "Goods Receipt Note", invoices: "Vendor Invoice", debitNotes: "Debit Note", payments: "Vendor Payment" };
-  $("#p2pDialogTitle").textContent = (existing ? "Edit " : "New ") + titles[tab];
-  $("#p2pSubmit").textContent = "Save";
-  let readLines = null;
-  const companyOptions = state.companies.map((c) => ({ value: c.id, label: c.name }));
-  const projectOptions = [{ value: "", label: "No project" },
-    ...state.projects.map((p) => ({ value: p.id, label: p.name }))];
-  const vendorOptions = state.vendors.filter((v) => v.status !== "Inactive")
-    .map((v) => ({ value: v.id, label: v.name }));
-  if (tab === "vendors") {
-    const v = existing || {};
-    fieldHtml(fields, "name", "Vendor Name *", "text", null, v.name);
-    fieldHtml(fields, "code", "Code", "text", null, v.code);
-    fieldHtml(fields, "gstin", "GSTIN", "text", null, v.gstin);
-    fieldHtml(fields, "pan", "PAN", "text", null, v.pan);
-    fieldHtml(fields, "state", "State", "text", null, v.state);
-    fieldHtml(fields, "paymentTermsDays", "Payment Terms (days)", "number", null, v.paymentTermsDays ?? 30);
-    fieldHtml(fields, "tdsSection", "TDS Section", "text", null, v.tdsSection);
-    fieldHtml(fields, "tdsRate", "TDS Rate %", "number", null, v.tdsRate ?? 0);
-    fieldHtml(fields, "email", "Email", "email", null, v.email);
-    fieldHtml(fields, "mobile", "Mobile", "text", null, v.mobile);
-    fieldHtml(fields, "bankName", "Bank Name", "text", null, v.bankName);
-    fieldHtml(fields, "bankAccount", "Bank Account", "text", null, v.bankAccount);
-    fieldHtml(fields, "ifsc", "IFSC", "text", null, v.ifsc);
-    fieldHtml(fields, "address", "Address", "text", null, v.address);
-  } else if (tab === "items") {
-    const i = existing || {};
-    fieldHtml(fields, "name", "Item Name *", "text", null, i.name);
-    fieldHtml(fields, "code", "Code", "text", null, i.code);
-    fieldHtml(fields, "type", "Type", "select", opts(["Stock", "Expense", "Fixed Asset"]), i.type || "Stock");
-    fieldHtml(fields, "hsnSac", "HSN/SAC", "text", null, i.hsnSac);
-    fieldHtml(fields, "uom", "UOM", "text", null, i.uom || "Nos");
-    fieldHtml(fields, "gstRate", "GST Rate %", "number", null, i.gstRate ?? 18);
-    fieldHtml(fields, "glLedgerId", "GL Account", "select",
-      [{ value: "", label: "Auto by type" },
-       ...[...state.ledgers].sort((a, b) => a.name.localeCompare(b.name))
-         .map((l) => ({ value: l.id, label: `${l.name} (${l.group})` }))], i.glLedgerId || "");
-  } else if (tab === "prs") {
-    fieldHtml(fields, "date", "Date", "date", null, todayISO());
-    fieldHtml(fields, "companyId", "Company", "select", companyOptions, state.companies[0]?.id);
-    fieldHtml(fields, "projectId", "Project", "select", projectOptions, "");
-    fieldHtml(fields, "requestedBy", "Requested By", "text", null, "Admin");
-    readLines = linesEditor(fields, null, "pr");
-  } else if (tab === "pos") {
-    const pr = preset.prId ? state.purchaseRequisitions.find((d) => d.id === preset.prId) : null;
-    fieldHtml(fields, "date", "Date", "date", null, todayISO());
-    fieldHtml(fields, "vendorId", "Vendor", "select", vendorOptions, "");
-    fieldHtml(fields, "companyId", "Company", "select", companyOptions, pr?.companyId || state.companies[0]?.id);
-    fieldHtml(fields, "projectId", "Project", "select", projectOptions, pr?.projectId || "");
-    readLines = linesEditor(fields, pr ? pr.lines : null, "po");
-  } else if (tab === "grns") {
-    const poOptions = state.purchaseOrders.filter((p) => ["Approved", "Partially Received"].includes(p.status))
-      .map((p) => ({ value: p.id, label: `${p.number} · ${vendorByIdIn(state, p.vendorId)?.name || ""}` }));
-    const poSel = fieldHtml(fields, "poId", "Purchase Order", "select", poOptions, preset.poId || "");
-    fieldHtml(fields, "date", "GRN Date", "date", null, todayISO());
-    const po = state.purchaseOrders.find((p) => p.id === (preset.poId || poSel.value));
-    readLines = linesEditor(fields, po ? po.lines.map((l) => ({ itemId: l.itemId, acceptedQty: Math.max(0, l.qty - l.receivedQty) })) : null, "grn");
-    poSel.addEventListener("change", () => openP2PDialog("grns", null, { poId: poSel.value }));
-  } else if (tab === "invoices") {
-    const po = preset.poId ? state.purchaseOrders.find((p) => p.id === preset.poId) : null;
-    fieldHtml(fields, "vendorId", "Vendor", "select", vendorOptions, po?.vendorId || "");
-    fieldHtml(fields, "poId", "PO (optional, for 3-way match)", "select",
-      [{ value: "", label: "No PO (direct invoice)" },
-       ...state.purchaseOrders.map((p) => ({ value: p.id, label: `${p.number} · ${vendorByIdIn(state, p.vendorId)?.name || ""}` }))],
-      preset.poId || "");
-    fieldHtml(fields, "vendorBillNo", "Vendor Bill No.", "text", null, "");
-    fieldHtml(fields, "billDate", "Bill Date", "date", null, todayISO());
-    fieldHtml(fields, "companyId", "Company", "select", companyOptions, po?.companyId || state.companies[0]?.id);
-    fieldHtml(fields, "projectId", "Project", "select", projectOptions, po?.projectId || "");
-    readLines = linesEditor(fields, po ? po.lines.map((l) => ({ itemId: l.itemId, qty: Math.max(0, l.receivedQty - l.invoicedQty), rate: l.rate })) : null, "invoice");
-  } else if (tab === "debitNotes") {
-    const invOptions = state.vendorInvoices.filter((i) => i.status !== "Reversed")
-      .map((i) => ({ value: i.id, label: `${i.number} · ${vendorByIdIn(state, i.vendorId)?.name || ""} · ${money(invoiceOutstanding(i))}` }));
-    const invSel = fieldHtml(fields, "invoiceId", "Invoice", "select", invOptions, preset.invoiceId || "");
-    fieldHtml(fields, "date", "Date", "date", null, todayISO());
-    fieldHtml(fields, "reason", "Reason", "text", null, "Purchase return");
-    const inv = state.vendorInvoices.find((i) => i.id === (preset.invoiceId || invSel.value));
-    readLines = linesEditor(fields, inv ? inv.lines : null, "invoice");
-    invSel.addEventListener("change", () => openP2PDialog("debitNotes", null, { invoiceId: invSel.value }));
-  } else if (tab === "payments") {
-    fieldHtml(fields, "vendorId", "Vendor", "select", vendorOptions, preset.vendorId || "");
-    fieldHtml(fields, "type", "Type", "select", opts(["Payment", "Advance"]), "Payment");
-    fieldHtml(fields, "date", "Date", "date", null, todayISO());
-    fieldHtml(fields, "bankLedgerId", "Bank/Cash Ledger", "select",
-      state.ledgers.filter((l) => CASH_BANK_GROUPS.has(l.group))
-        .map((l) => ({ value: l.id, label: l.name })),
-      state.ledgers.find((l) => l.name === "Bank Account")?.id);
-    fieldHtml(fields, "amount", "Amount (₹)", "number", null, "");
-    fieldHtml(fields, "advanceAdjusted", "Adjust from Advance (₹)", "number", null, 0);
-    fieldHtml(fields, "invoiceId", "Allocate to Invoice (optional)", "select",
-      [{ value: "", label: "No allocation (excess goes to advance)" },
-       ...state.vendorInvoices.filter((i) => i.status !== "Reversed" && invoiceOutstanding(i) > 0)
-         .map((i) => ({ value: i.id, label: `${i.number} · ${vendorByIdIn(state, i.vendorId)?.name || ""} · ${money(invoiceOutstanding(i))}` }))],
-      preset.invoiceId || "");
-    fieldHtml(fields, "companyId", "Company", "select", companyOptions, state.companies[0]?.id);
-    fieldHtml(fields, "projectId", "Project", "select", projectOptions, "");
-  }
-  p2pDialogContext = { tab, existingId: existing?.id || null, preset, readLines };
-  $("#p2pDialog").showModal();
-}
-function p2pVal(key) { return $("#p2p-" + key)?.value ?? ""; }
-function submitP2PDialog() {
-  const ctx = p2pDialogContext;
-  if (!ctx) return;
-  const lines = ctx.readLines ? ctx.readLines() : [];
-  try {
-    if (ctx.tab === "vendors") {
-      createVendor(state, { id: ctx.existingId, name: p2pVal("name"), code: p2pVal("code"),
-        gstin: p2pVal("gstin"), pan: p2pVal("pan"), state: p2pVal("state"),
-        paymentTermsDays: p2pVal("paymentTermsDays"), tdsSection: p2pVal("tdsSection"),
-        tdsRate: p2pVal("tdsRate"), email: p2pVal("email"), mobile: p2pVal("mobile"),
-        bankName: p2pVal("bankName"), bankAccount: p2pVal("bankAccount"), ifsc: p2pVal("ifsc"),
-        address: p2pVal("address") });
-    } else if (ctx.tab === "items") {
-      createItem(state, { id: ctx.existingId, name: p2pVal("name"), code: p2pVal("code"),
-        type: p2pVal("type"), hsnSac: p2pVal("hsnSac"), uom: p2pVal("uom"),
-        gstRate: p2pVal("gstRate"), glLedgerId: p2pVal("glLedgerId") });
-    } else if (ctx.tab === "prs") {
-      createPR(state, { date: p2pVal("date"), companyId: p2pVal("companyId"),
-        projectId: p2pVal("projectId"), requestedBy: p2pVal("requestedBy"), lines });
-    } else if (ctx.tab === "pos") {
-      createPO(state, { date: p2pVal("date"), vendorId: p2pVal("vendorId"),
-        companyId: p2pVal("companyId"), projectId: p2pVal("projectId"),
-        prId: ctx.preset.prId || "", lines });
-    } else if (ctx.tab === "grns") {
-      createGRN(state, { poId: p2pVal("poId"), date: p2pVal("date"), lines });
-    } else if (ctx.tab === "invoices") {
-      createVendorInvoice(state, { vendorId: p2pVal("vendorId"), poId: p2pVal("poId"),
-        vendorBillNo: p2pVal("vendorBillNo"), billDate: p2pVal("billDate"),
-        companyId: p2pVal("companyId"), projectId: p2pVal("projectId"), lines });
-    } else if (ctx.tab === "debitNotes") {
-      createDebitNote(state, { invoiceId: p2pVal("invoiceId"), date: p2pVal("date"),
-        reason: p2pVal("reason"), lines });
-    } else if (ctx.tab === "payments") {
-      const amount = toPaise(p2pVal("amount"));
-      const advanceAdjusted = toPaise(p2pVal("advanceAdjusted"));
-      const invoiceId = p2pVal("invoiceId");
-      const allocations = invoiceId
-        ? [{ invoiceId, amount: Math.min(amount + advanceAdjusted,
-            invoiceOutstanding(state.vendorInvoices.find((i) => i.id === invoiceId)) || 0) }] : [];
-      createVendorPayment(state, { vendorId: p2pVal("vendorId"), type: p2pVal("type"),
-        date: p2pVal("date"), bankLedgerId: p2pVal("bankLedgerId"), amount, advanceAdjusted,
-        allocations, companyId: p2pVal("companyId"), projectId: p2pVal("projectId") });
-    }
-    save(); render();
-    $("#p2pDialog").close();
-    toast("Saved.");
-  } catch (err) {
-    $("#p2pError").textContent = err.message;
-  }
-}
-
-/* ---- P2 server masters (PostgreSQL via API; local tabs stay until P8) ---- */
+/* ---- Server P2P (PostgreSQL via API; Purchase is server-only) ---- */
 function spField(parent, id, label, type = "text", value = "", options = null) {
   const wrap = el("label", "", label);
   let input;
@@ -4547,7 +3769,7 @@ async function renderServerP2P(tab, bodyNode) {
 
   if (tab === "serverBranches") {
     status.textContent = branches.length + " branches/plants";
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "CODE" }, { label: "BRANCH" }, { label: "STATE" }, { label: "GSTIN" }, { label: "DEFAULT" }, { label: "ACTIVE" }],
       branches.map((b) => [b.code, b.name, (b.state || "—") + " (" + (b.stateCode || "—") + ")",
         b.gstin || "—", b.isDefault ? "Yes" : "—", b.active === false ? "No" : "Yes"]),
@@ -4582,7 +3804,7 @@ async function renderServerP2P(tab, bodyNode) {
       : typeof v === "object" ? JSON.stringify(v) : String(v);
     const genericTable = (rows, empty) => {
       const cols = [...new Set((rows || []).flatMap((r) => Object.keys(r)))].slice(0, 9);
-      return p2pTable(cols.map((c) => ({ label: c.replace(/([A-Z])/g, " $1").toUpperCase(),
+      return dataTable(cols.map((c) => ({ label: c.replace(/([A-Z])/g, " $1").toUpperCase(),
           right: /Paise$|Percent$|Days$|Qty$/.test(c) })),
         (rows || []).map((r) => cols.map((c) => fmtVal(c, r[c]))), empty);
     };
@@ -4714,7 +3936,7 @@ async function renderServerP2P(tab, bodyNode) {
     status.textContent = docs.length + (isPr ? " server PRs" : " server POs") +
       " · open PR items: " + ((openR.data.rows || []).length);
     if (isPr) {
-      bodyNode.append(p2pTable(
+      bodyNode.append(dataTable(
         [{ label: "PR" }, { label: "BRANCH" }, { label: "ITEMS" }, { label: "ESTIMATE" }, { label: "STATUS" }, { label: "" }],
         docs.map((d) => [d.number || d.tmpNumber, branchName(d.branchId),
           d.items.map((i) => i.shortText + " " + i.qty + " " + i.uom + " (open " + i.openQty + ")").join("; "),
@@ -4746,7 +3968,7 @@ async function renderServerP2P(tab, bodyNode) {
       });
       form.append(btn); bodyNode.append(form);
     } else {
-      bodyNode.append(p2pTable(
+      bodyNode.append(dataTable(
         [{ label: "PO" }, { label: "VENDOR" }, { label: "BRANCH" }, { label: "TAXABLE" }, { label: "GST" }, { label: "TOTAL" }, { label: "STATUS" }, { label: "" }],
         docs.map((d) => [(d.number || d.tmpNumber) + " v" + d.versionNo,
           (d.vendorCode || "") + " " + (d.vendorName || ""), branchName(d.branchId),
@@ -4806,7 +4028,7 @@ async function renderServerP2P(tab, bodyNode) {
     status.textContent = docs.length + (isGrn ? " server GRNs" : " server SES/RA") +
       " · open PO items: " + ((openR.data.rows || []).length);
     if (isGrn) {
-      bodyNode.append(p2pTable(
+      bodyNode.append(dataTable(
         [{ label: "GRN" }, { label: "PO" }, { label: "CHALLAN" }, { label: "ITEMS (acc/rej)" }, { label: "VALUE" }, { label: "STATUS" }, { label: "" }],
         docs.map((d) => [d.number || d.tmpNumber, d.poNumber || "—", d.challanNo,
           d.items.map((i) => i.shortText + " " + i.acceptedQty + "/" + i.rejectedQty + " " + i.uom).join("; "),
@@ -4816,7 +4038,7 @@ async function renderServerP2P(tab, bodyNode) {
         "No server GRNs yet. Create below from an open PO item, then Post (GL: Dr Inventory/WIP, Cr GRNI)."));
       const inv = invR.data.rows || [];
       bodyNode.append(el("h3", "", "Inventory (MAP)"));
-      bodyNode.append(p2pTable(
+      bodyNode.append(dataTable(
         [{ label: "ITEM" }, { label: "BRANCH" }, { label: "LOCATION" }, { label: "QTY" }, { label: "VALUE" }, { label: "MAP/UNIT" }],
         inv.map((i) => [i.shortText || i.itemKey, branchName(i.branchId), i.storageLocation,
           i.qtyOnHand + " " + i.uom, money(i.valuePaise), money(i.mapPaisePerUnit)]),
@@ -4843,7 +4065,7 @@ async function renderServerP2P(tab, bodyNode) {
       });
       form.append(btn); bodyNode.append(form);
     } else {
-      bodyNode.append(p2pTable(
+      bodyNode.append(dataTable(
         [{ label: "SES" }, { label: "PO" }, { label: "TYPE/RA" }, { label: "PERIOD" }, { label: "ITEMS (this/cum)" }, { label: "VALUE" }, { label: "STATUS" }, { label: "" }],
         docs.map((d) => [d.number || d.tmpNumber, d.poNumber || "—",
           d.docType + (d.raSeq ? " RA-" + d.raSeq : ""), d.periodFrom + " → " + d.periodTo,
@@ -4897,7 +4119,7 @@ async function renderServerP2P(tab, bodyNode) {
     };
     status.textContent = docs.length + " server bills · open GRN/SES items: " + open.length +
       " · blocked bills need Approver release (not poster)";
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "BILL" }, { label: "VENDOR / INV" }, { label: "BASIC" }, { label: "GST (ITC ok/blocked)" },
        { label: "TDS" }, { label: "RETENTION" }, { label: "NET PAYABLE" }, { label: "DUE" }, { label: "STATUS" }, { label: "" }],
       docs.map((d) => [d.number || d.tmpNumber, (d.vendorName || "") + " · " + d.vendorInvoiceNo,
@@ -4979,7 +4201,7 @@ async function renderServerP2P(tab, bodyNode) {
       renderPurchase();
     };
     status.textContent = docs.length + " server notes (DN/CN/SUB) · Draft → Submitted → Approved (Approver, not creator) → Posted";
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "NOTE" }, { label: "TYPE" }, { label: "VENDOR" }, { label: "BASIC" }, { label: "GST REV" },
        { label: "TOTAL" }, { label: "REASON" }, { label: "STATUS" }, { label: "" }],
       docs.map((d) => [d.number || d.tmpNumber, d.docType, d.vendorName || "",
@@ -5040,7 +4262,7 @@ async function renderServerP2P(tab, bodyNode) {
     };
     status.textContent = docs.length + " server payments · 3-step Maker → Checker → Approver · open bills: "
       + openBills.length + " · open advances: " + advances.length;
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "PAYMENT" }, { label: "TYPE" }, { label: "VENDOR" }, { label: "AMOUNT" }, { label: "TDS" },
        { label: "NET CASH" }, { label: "ADV BALANCE" }, { label: "UTR" }, { label: "STATUS" }, { label: "" }],
       docs.map((d) => [d.number || d.tmpNumber, d.docType, d.vendorName || "",
@@ -5116,15 +4338,15 @@ async function renderServerP2P(tab, bodyNode) {
     status.textContent = "Plants: " + ((data.plants || []).join(", ") || "MAIN") + " · Numbering " + data.numbering.length +
       " · Tolerances " + data.tolerances.length + " · Approval rules " + data.approvalRules.length;
     bodyNode.append(el("h3", "", "Numbering (per company / branch / doc type / FY)"));
-    bodyNode.append(p2pTable([{ label: "BRANCH" }, { label: "DOC" }, { label: "FY" }, { label: "PREFIX" }, { label: "NEXT" }],
+    bodyNode.append(dataTable([{ label: "BRANCH" }, { label: "DOC" }, { label: "FY" }, { label: "PREFIX" }, { label: "NEXT" }],
       data.numbering.map((n) => [branchName(n.branchId), n.docType, n.fy || "—", n.prefix, String(n.nextNumber)]),
       "No numbering yet — seed defaults (Approver/Admin)."));
     bodyNode.append(el("h3", "", "Tolerances (editable master, not hard-coded)"));
-    bodyNode.append(p2pTable([{ label: "KEY" }, { label: "%" }, { label: "AMOUNT (paise)" }, { label: "DAYS" }],
+    bodyNode.append(dataTable([{ label: "KEY" }, { label: "%" }, { label: "AMOUNT (paise)" }, { label: "DAYS" }],
       data.tolerances.map((t) => [t.toleranceKey, t.percent ?? "—",
         t.amountPaise ?? "—", t.days ?? "—"]), "No tolerances yet."));
     bodyNode.append(el("h3", "", "Approval rules"));
-    bodyNode.append(p2pTable([{ label: "DOC" }, { label: "LEVEL" }, { label: "APPROVER" }],
+    bodyNode.append(dataTable([{ label: "DOC" }, { label: "LEVEL" }, { label: "APPROVER" }],
       data.approvalRules.map((a) => [a.docType, String(a.level), a.approverRole]),
       "No approval rules yet."));
     const form = el("div", "form-row");
@@ -5151,7 +4373,7 @@ async function renderServerP2P(tab, bodyNode) {
   if (!res.ok) return showErr(data, res);
   status.textContent = data.total + (isVendor ? " server vendors" : " server items") + " · plants: " + ((data.plants || []).join(", ") || "MAIN");
   if (isVendor) {
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "VENDOR" }, { label: "BRANCH" }, { label: "GSTIN / PAN" }, { label: "MSME" }, { label: "BANK" }, { label: "APPROVAL" }, { label: "" }],
       data.rows.map((v) => [`${v.code} · ${v.name}`, branchName(v.branchId, v.plant), `${v.gstin || "—"} / ${v.pan || "—"}`,
         v.msme ? v.msmeType : "—", v.bankAccountMasked || "—", v.approvalStatus,
@@ -5194,7 +4416,7 @@ async function renderServerP2P(tab, bodyNode) {
     });
     form.append(btn); bodyNode.append(form);
   } else {
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "ITEM" }, { label: "BRANCH" }, { label: "TYPE" }, { label: "HSN/SAC" }, { label: "UOM" }, { label: "GST %" }, { label: "ITC" }],
       data.rows.map((i) => [`${i.code} · ${i.name}`, branchName(i.branchId, i.plant), i.type, i.hsnSac, i.baseUom,
         String(i.gstRatePercent), i.itcEligibility]),
@@ -5323,7 +4545,7 @@ function renderFinance() {
         });
     };
     walk("", 0);
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "ACCOUNT" }, { label: "TYPE" }, { label: "GROUP / ROOT" }, { label: "BALANCE", right: true }, { label: "STATUS" }],
       rows, "No chart of accounts yet."));
   } else if (financeTab === "periods") {
@@ -5333,13 +4555,13 @@ function renderFinance() {
         ? `✓ Opening balances agree: Dr ${money(check.debit)} = Cr ${money(check.credit)}. FY can go live.`
         : `Opening balances do not agree: Dr ${money(check.debit)} vs Cr ${money(check.credit)} (difference ${money(Math.abs(check.diff))}). Fix ledger openings before go-live.`);
     bodyNode.append(note);
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "FINANCIAL YEAR" }, { label: "COMPANY" }, { label: "FROM" }, { label: "TO" }, { label: "STATUS" }],
       state.financialYears.map((fy) => [fy.label, companyById(fy.companyId)?.name || "—",
         fmtDate(fy.startDate), fmtDate(fy.endDate), fy.status]),
       "No financial years yet."));
     bodyNode.append(el("h3", "report-sub", "Accounting periods"));
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "PERIOD" }, { label: "COMPANY" }, { label: "FROM" }, { label: "TO" }, { label: "STATUS" }, { label: "" }],
       [...state.accountingPeriods].sort((a, b) => a.startDate.localeCompare(b.startDate)).map((pr) => [
         pr.label, companyById(pr.companyId)?.name || "—", fmtDate(pr.startDate), fmtDate(pr.endDate), pr.status,
@@ -5348,8 +4570,25 @@ function renderFinance() {
             try { setPeriodStatus(state, pr.id, s); save(); render(); } catch (err) { toast(err.message); }
           })))]),
       "No accounting periods yet."));
+    /* Period lock (moved from the removed local P2P outstanding tab):
+       blocks manual/Finance postings dated on/before the lock date. */
+    const lockWrap = el("div", "p2p-lock");
+    const lockLabel = el("label", "", "Period lock — block postings dated on/before ");
+    const lockInput = document.createElement("input");
+    lockInput.type = "date"; lockInput.id = "periodLockInput";
+    lockInput.value = (state.periodLock && state.periodLock.lockedUpto) || "";
+    const lockBtn = el("button", "secondary", "Save lock");
+    lockBtn.type = "button";
+    lockBtn.addEventListener("click", () => {
+      if (!state.periodLock || typeof state.periodLock !== "object") state.periodLock = { lockedUpto: "" };
+      state.periodLock.lockedUpto = lockInput.value;
+      audit(state, "PeriodLock", "Settings", "", lockInput.value || "cleared");
+      save(); toast(lockInput.value ? `Period locked up to ${lockInput.value}.` : "Period lock cleared.");
+    });
+    lockWrap.append(lockLabel, lockInput, lockBtn);
+    bodyNode.append(lockWrap);
   } else if (financeTab === "bank") {
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "BANK ACCOUNT" }, { label: "BANK" }, { label: "ACCOUNT NO" }, { label: "LEDGER" }, { label: "" }],
       state.bankAccounts.map((b) => [b.name, b.bankName || "—", b.accountNo || "—",
         ledgerById(b.ledgerId)?.name || "—",
@@ -5375,7 +4614,7 @@ function renderFinance() {
       bodyNode.append(dl);
       const lines = state.bankStatements.filter((l) => l.bankAccountId === b.id);
       if (lines.length) {
-        bodyNode.append(p2pTable(
+        bodyNode.append(dataTable(
           [{ label: "DATE" }, { label: "DESCRIPTION" }, { label: "AMOUNT", right: true }, { label: "STATUS" }, { label: "" }],
           lines.map((l) => [fmtDate(l.date), l.description, { text: money(l.amount), right: true }, l.status,
             actionCell([l.status === "Matched"
@@ -5429,7 +4668,7 @@ function renderFinance() {
       "Set-off posts Dr Output GST / Cr Input GST component-wise (CGST/SGST/IGST/legacy). GST figures summarise entered data; Nexora does not file returns."));
   } else if (financeTab === "tds") {
     const tds = tdsFinanceSummary(state, {});
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "SECTION" }, { label: "ENTRIES", right: true }, { label: "TAXABLE", right: true }, { label: "TDS", right: true }],
       tds.sections.map((s) => [s.section, { text: String(s.count), right: true },
         { text: money(s.taxable), right: true }, { text: money(s.tds), right: true }]),
@@ -5458,7 +4697,7 @@ function renderFinance() {
     bodyNode.append(row);
     if (state.taxChallans.length) {
       bodyNode.append(el("h3", "report-sub", "Tax challans / set-offs"));
-      bodyNode.append(p2pTable(
+      bodyNode.append(dataTable(
         [{ label: "DATE" }, { label: "TYPE" }, { label: "CHALLAN NO" }, { label: "SECTION" }, { label: "AMOUNT", right: true }, { label: "" }],
         state.taxChallans.map((c) => [fmtDate(c.date), c.type, c.challanNo || "—", c.section || "—",
           { text: money(c.amount), right: true },
@@ -5466,7 +4705,7 @@ function renderFinance() {
         "No challans yet."));
     }
   } else if (financeTab === "assets") {
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "ASSET" }, { label: "CATEGORY" }, { label: "PURCHASED" }, { label: "METHOD" },
        { label: "COST", right: true }, { label: "ACCUM. DEP.", right: true }, { label: "NBV", right: true }, { label: "STATUS" }],
       state.fixedAssets.map((a) => [`${a.code} · ${a.name}`, a.category, fmtDate(a.purchaseDate),
@@ -5487,7 +4726,7 @@ function renderFinance() {
     const due = dueAccruals(state);
     if (due.length) bodyNode.append(el("p", "balance-note warn",
       `${due.length} accrual(s) due for auto-reversal on/before today.`));
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "NUMBER" }, { label: "TYPE" }, { label: "DATE" }, { label: "NARRATION" },
        { label: "AMOUNT", right: true }, { label: "REVERSAL DATE" }, { label: "STATUS" }, { label: "" }],
       state.accruals.map((a) => [a.number, a.type, fmtDate(a.date), a.narration,
@@ -5499,14 +4738,14 @@ function renderFinance() {
           }) : null])]),
       "No accruals yet."));
   } else if (financeTab === "yearend") {
-    bodyNode.append(p2pTable(
+    bodyNode.append(dataTable(
       [{ label: "FINANCIAL YEAR" }, { label: "COMPANY" }, { label: "STATUS" }, { label: "" }],
       state.financialYears.map((fy) => [fy.label, companyById(fy.companyId)?.name || "—", fy.status,
         actionCell([fy.status === "Open" ? smallBtn("Close FY", () => openFinanceDialog("yearEnd", fy)) : null])]),
       "No financial years yet."));
     if (state.yearEndClosings.length) {
       bodyNode.append(el("h3", "report-sub", "Closings"));
-      bodyNode.append(p2pTable(
+      bodyNode.append(dataTable(
         [{ label: "DATE" }, { label: "COMPANY" }, { label: "PROFIT / (LOSS)", right: true }, { label: "OPENING BALANCES CARRIED" }, { label: "" }],
         state.yearEndClosings.map((c) => [fmtDate(c.date), companyById(c.companyId)?.name || "—",
           { text: money(c.profit), right: true },
@@ -5671,11 +4910,7 @@ init();
 /* Exposed for automated tests (read-only helpers + state snapshot). */
 window.Nexora = {
   get state() { return state; },
-  setState(next) { state = withP2PDefaults(next); },
-  p2p: { createVendor, createItem, createPR, approvePR, createPO, approvePO, createGRN,
-    createVendorInvoice, createDebitNote, createVendorPayment, reverseP2PDocument,
-    vendorAgeing, vendorLedger, vendorAdvanceBalance, invoiceOutstanding,
-    balanceSheet, verifyBooks, ensureP2PLedgers },
+  setState(next) { state = withStateDefaults(next); },
   finance: { postJournal, createFinancialYear, setPeriodStatus, openingBalanceCheck,
     createAccountGroup, createBankAccount, importBankStatement, parseBankCsv,
     autoMatchBank, manualMatchBank, brsSummary, gstFinanceSummary, gstSetOff,
@@ -5684,9 +4919,10 @@ window.Nexora = {
     createAccrual, reverseAccrual, dueAccruals, closeFinancialYear, financeRole,
     trialBalanceRows, profitLossData, balanceSheetAsOf, cashFlowData, dayBookRows,
     groupSummaryRows, ledgerStatement, reportCsv, entriesFor, rootOfLedger,
-    ensureFinanceDefaults },
+    ensureFinanceDefaults, balanceSheet, verifyBooks },
   d3: { loadD3, d3LocalExecutive, d3LocalController, d3LocalApprovals, D3_KINDS },
   sanitizeState, validateImport, reverseVoucher, validateManualVoucher, softDeleteMaster,
+  balanceSheet, verifyBooks, checkPeriodLock,
   toPaise, fromPaise, roundPaise, money, isControlLedger, sampleState, emptyState, vouchersFor, taxSummary,
   ledgerBalances, voucherEntries, validateCompany, validateProject,
   validateUser, passwordPolicyError, hashPassword

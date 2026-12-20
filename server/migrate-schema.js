@@ -19,9 +19,11 @@ async function main() {
     await persistLib.ensureAppRole(pool, process.env.APP_DB_PASSWORD);
     const r = await pool.query(
       "SELECT count(*)::int AS triggers FROM pg_trigger WHERE tgname LIKE 'trg_%_immutable'");
+    const g = await pool.query(
+      "SELECT count(*)::int AS triggers FROM pg_trigger WHERE tgname LIKE 'trg_p2p_%_guard'");
     const v = await pool.query("SELECT max(version) AS v FROM schema_migrations");
-    console.log(`Migration applied: schema_migrations v${v.rows[0].v}, immutability triggers ${r.rows[0].triggers} (expect 3)`);
-    if (r.rows[0].triggers !== 3 || v.rows[0].v !== persistLib.EXPECTED_SCHEMA_VERSION)
+    console.log(`Migration applied: schema_migrations v${v.rows[0].v}, immutability triggers ${r.rows[0].triggers} (expect 3), p2p guard triggers ${g.rows[0].triggers} (expect >=29)`);
+    if (r.rows[0].triggers !== 3 || g.rows[0].triggers < 29 || v.rows[0].v !== persistLib.EXPECTED_SCHEMA_VERSION)
       process.exit(1);
   } finally { await pool.end(); }
 }

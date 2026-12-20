@@ -70,7 +70,7 @@ function encryptBank(secret, account) {
 const maskAccount = (account) => account ? "****" + String(account).slice(-4) : null;
 function publicVendor(v) {
   if (!v) return v;
-  const { bankAccountEncrypted, idempotencyKey, ...rest } = v;
+  const { bankAccountEncrypted, idempotencyKey, requestHash: _requestHash, ...rest } = v;
   return { ...rest, bankAccountMasked: v.bankAccountMasked || null,
     bankAccountOnFile: !!bankAccountEncrypted };
 }
@@ -80,6 +80,50 @@ const redactChanges = (changes) => {
   delete out.bankAccountEncrypted;
   return out;
 };
+
+
+/* Wave 1 QA-03/QA-04: canonical request hash for idempotency and
+   optimistic-lock version checks. The hash excludes the key itself and
+   expectedVersion; sensitive values contribute only through the hash. */
+function canonicalValue(v) {
+  if (Array.isArray(v)) return v.map(canonicalValue);
+  if (v && typeof v === "object") {
+    const out = {};
+    for (const k of Object.keys(v).sort()) {
+      if (["idempotencyKey", "expectedVersion", "ifMatch"].includes(k)) continue;
+      if (v[k] !== undefined) out[k] = canonicalValue(v[k]);
+    }
+    return out;
+  }
+  return v;
+}
+function requestHash(data) {
+  return crypto.createHash("sha256")
+    .update(JSON.stringify(canonicalValue(data || {}))).digest("hex");
+}
+function checkIdempotent(rows, companyId, data) {
+  if (!data || !data.idempotencyKey) return null;
+  const dup = rows.find((x) => x.companyId === companyId
+    && x.idempotencyKey === data.idempotencyKey && !x.isDeleted);
+  if (!dup) return null;
+  const hash = requestHash(data);
+  if (dup.requestHash && dup.requestHash !== hash)
+    throw new HttpError(409,
+      "Idempotency-Key was already used with a different payload",
+      "P2P_IDEMPOTENCY_MISMATCH");
+  if (!dup.requestHash) dup.requestHash = hash; // pre-Wave-1 row backfill
+  return dup;
+}
+function assertVersion(row, data) {
+  if (!data) return;
+  const raw = data.expectedVersion !== undefined ? data.expectedVersion : data.ifMatch;
+  if (raw === undefined || raw === null || raw === "") return;
+  const expected = Number(String(raw).replace(/^W\//, "").replace(/^"|"$/g, ""));
+  if (!Number.isInteger(expected) || expected !== (row.version || 1))
+    throw new HttpError(409,
+      `Stale version: expected ${raw}, current ${row.version || 1}; reload and retry`,
+      "P2P_CONFLICT_VERSION");
+}
 
 function ensureP2P(store) {
   store.p2pBranches = store.p2pBranches || [];
@@ -143,18 +187,15 @@ function validateBranchInput(store, companyId, data, existing = null) {
 function createBranch(store, actor, companyId, data) {
   ensureP2P(store);
   return store.transaction(() => {
-    if (data.idempotencyKey) {
-      const dup = store.p2pBranches.find((x) => x.companyId === companyId
-        && x.idempotencyKey === data.idempotencyKey);
-      if (dup) return { branch: dup, idempotent: true };
-    }
+    const dupBranch = checkIdempotent(store.p2pBranches, companyId, data);
+    if (dupBranch) return { branch: dupBranch, idempotent: true };
     const fields = validateBranchInput(store, companyId, data);
     if (fields.isDefault)
       store.p2pBranches.forEach((x) => { if (x.companyId === companyId) x.isDefault = false; });
     if (!store.p2pBranches.some((x) => x.companyId === companyId && !x.isDeleted))
       fields.isDefault = true;
     const branch = { id: uid(), companyId, ...fields, createdBy: actor.id,
-      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
     store.p2pBranches.push(branch);
     store.audit(actor, "p2p.branch.create", "p2p_branch", branch.id, null,
@@ -168,6 +209,7 @@ function updateBranch(store, actor, companyId, branchId, data) {
     const row = store.p2pBranches.find((x) => x.id === branchId
       && x.companyId === companyId && !x.isDeleted);
     if (!row) throw new HttpError(404, "Not found");
+    assertVersion(row, data);
     const fields = validateBranchInput(store, companyId, { ...data, code: row.code }, row);
     if (fields.isDefault)
       store.p2pBranches.forEach((x) => { if (x.companyId === companyId && x.id !== row.id) x.isDefault = false; });
@@ -287,14 +329,21 @@ function validateVendorInput(store, companyId, data, existing = null) {
   const errors = [];
   const name = str(v.name, 200);
   if (!name) errors.push("name is required (V01)");
+  const country = upper(v.country, 2) || "IN";
+  const foreign = country !== "IN";
   const state = str(v.state, 80), stateCode = str(v.stateCode, 2);
-  if (!state) errors.push("state is required (V01)");
-  if (!/^\d{2}$/.test(stateCode)) errors.push("stateCode must be 2 digits (V01)");
+  if (!foreign && !state) errors.push("state is required (V01)");
+  if (!foreign && !/^\d{2}$/.test(stateCode)) errors.push("stateCode must be 2 digits (V01)");
+  if (foreign && stateCode && !/^\d{2}$/.test(stateCode)) errors.push("stateCode must be 2 digits when supplied");
   if (!str(v.address, 500)) errors.push("address is required (V01)");
-  const pin = str(v.pin, 6);
-  if (!PIN_RE.test(pin)) errors.push("pin must be a valid Indian PIN (V01)");
+  const pin = str(v.pin, 20);
+  if (!foreign && !PIN_RE.test(pin)) errors.push("pin must be a valid Indian PIN (V01)");
+  if (foreign && pin && pin.length > 20) errors.push("postal code too long");
   const regType = oneOf(v.gstRegistrationType,
-    ["regular", "composition", "unregistered", "sez", "import"], "gstRegistrationType", "regular");
+    ["regular", "composition", "unregistered", "sez", "import"], "gstRegistrationType",
+    foreign ? "import" : "regular");
+  if (foreign && !["import", "unregistered", "sez"].includes(regType))
+    errors.push("foreign vendor gstRegistrationType must be import/unregistered/sez (T075)");
   const gstin = upper(v.gstin, 15), pan = upper(v.pan, 10);
   if (regType === "unregistered" && gstin)
     errors.push("unregistered vendor must not have GSTIN; RCM logic applies (V03)");
@@ -307,15 +356,20 @@ function validateVendorInput(store, companyId, data, existing = null) {
     }
   }
   const tdsApplicable = bool(v.tdsApplicable);
-  if (pan && !PAN_RE.test(pan)) errors.push("pan format invalid (V04)");
-  if (tdsApplicable && !pan && !bool(v.panMissing))
+  if (!foreign && pan && !PAN_RE.test(pan)) errors.push("pan format invalid (V04)");
+  if (foreign && pan && pan.length > 20) errors.push("foreign tax id too long");
+  if (!foreign && tdsApplicable && !pan && !bool(v.panMissing))
     errors.push("pan is required when TDS applicable, or set panMissing (V04)");
-  const ifsc = upper(v.ifsc, 11);
-  if (ifsc && !IFSC_RE.test(ifsc)) errors.push("ifsc format invalid (V05)");
-  const bankAccount = str(v.bankAccount, 18).replace(/\s/g, "");
-  if (bankAccount && !/^\d{9,18}$/.test(bankAccount))
+  const ifsc = upper(v.ifsc, 34);
+  if (!foreign && ifsc && !IFSC_RE.test(ifsc)) errors.push("ifsc format invalid (V05)");
+  if (foreign && ifsc && !/^[A-Z0-9-]{4,34}$/.test(ifsc))
+    errors.push("foreign bank code (SWIFT/IBAN bank code) format invalid");
+  const bankAccount = str(v.bankAccount, 34).replace(/\s/g, "");
+  if (!foreign && bankAccount && !/^\d{9,18}$/.test(bankAccount))
     errors.push("bankAccount must be 9-18 digits (V05)");
-  const msme = bool(v.msme);
+  if (foreign && bankAccount && !/^[A-Z0-9-]{4,34}$/i.test(bankAccount))
+    errors.push("foreign bank account/IBAN format invalid");
+  const msme = foreign ? false : bool(v.msme);
   const udyam = upper(v.udyamNumber, 30);
   if (msme) {
     if (!UDYAM_RE.test(udyam)) errors.push("udyamNumber format invalid (V08)");
@@ -324,8 +378,9 @@ function validateVendorInput(store, companyId, data, existing = null) {
   }
   const email = str(v.email, 200);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("email invalid");
-  const phone = str(v.phone, 15).replace(/[\s-]/g, "");
-  if (phone && !/^(\+91)?[6-9]\d{9}$/.test(phone)) errors.push("phone must be Indian mobile");
+  const phone = str(v.phone, 20).replace(/[\s-]/g, "");
+  if (!foreign && phone && !/^(\+91)?[6-9]\d{9}$/.test(phone)) errors.push("phone must be Indian mobile");
+  if (foreign && phone && !/^\+?\d{7,15}$/.test(phone)) errors.push("phone format invalid");
   const certFrom = dateOrNull(v.lowerDeductionValidFrom, "lowerDeductionValidFrom");
   const certTo = dateOrNull(v.lowerDeductionValidTo, "lowerDeductionValidTo");
   if (certFrom && certTo && certTo < certFrom)
@@ -346,8 +401,8 @@ function validateVendorInput(store, companyId, data, existing = null) {
     vendorGroup: str(v.vendorGroup, 80) || "DOMESTIC",
     status: oneOf(v.status, ["Active", "Blocked", "Inactive"], "status", "Active"),
     postingBlock: bool(v.postingBlock), purchasingBlock: bool(v.purchasingBlock),
-    address: str(v.address, 500), city: str(v.city, 100) || null, state, stateCode, pin,
-    country: upper(v.country, 2) || "IN", phone: phone || null, email: email || null,
+    address: str(v.address, 500), city: str(v.city, 100) || null, state: state || null,
+    stateCode: stateCode || null, pin: pin || null, country, phone: phone || null, email: email || null,
     contactPerson: str(v.contactPerson, 200) || null,
     pan: pan || null, gstin: gstin || null, gstRegistrationType: regType,
     msme, udyamNumber: udyam || null, msmeType: msme ? str(v.msmeType) : null,
@@ -361,7 +416,7 @@ function validateVendorInput(store, companyId, data, existing = null) {
     paymentTermsDays: (() => { const n = Number(v.paymentTermsDays ?? 30);
       if (!Number.isInteger(n) || n < 0 || n > 365) throw new HttpError(400, "paymentTermsDays 0-365");
       return n; })(),
-    paymentMethod: oneOf(v.paymentMethod, ["NEFT", "RTGS", "UPI", "CHEQUE", "CASH"], "paymentMethod", "NEFT"),
+    paymentMethod: oneOf(v.paymentMethod, ["NEFT", "RTGS", "UPI", "CHEQUE", "CASH", "SWIFT", "WIRE"], "paymentMethod", foreign ? "SWIFT" : "NEFT"),
     currency: upper(v.currency, 3) || "INR",
     creditLimitPaise: intPaise(v.creditLimitPaise, "creditLimitPaise"),
     bankName: str(v.bankName, 200) || null, beneficiaryName: str(v.beneficiaryName, 200) || null,
@@ -371,6 +426,9 @@ function validateVendorInput(store, companyId, data, existing = null) {
     incoterms: str(v.incoterms, 50) || null,
     grBasedIv: v.grBasedIv === undefined ? true : bool(v.grBasedIv),
     purchasingGroup: str(v.purchasingGroup, 80) || null,
+    bankChangeHold: bool(v.bankChangeHold),
+    bankChangeHoldReason: str(v.bankChangeHoldReason, 500) || null,
+    bankChangeHoldSince: v.bankChangeHoldSince || null,
     approvedVendor: bool(v.approvedVendor),
     evaluationScore: decimal(v.evaluationScore, "evaluationScore", { max: 100 }),
     branchId: resolveBranch(store, companyId, v.branchId || v.branchCode || v.plant).id,
@@ -380,11 +438,8 @@ function validateVendorInput(store, companyId, data, existing = null) {
 function createVendor(store, actor, companyId, data, secret) {
   ensureP2P(store);
   return store.transaction(() => {
-    if (data.idempotencyKey) {
-      const dup = store.p2pVendors.find((x) => x.companyId === companyId
-        && x.idempotencyKey === data.idempotencyKey);
-      if (dup) return { vendor: publicVendor(dup), warnings: [], idempotent: true };
-    }
+    const dupVendor = checkIdempotent(store.p2pVendors, companyId, data);
+    if (dupVendor) return { vendor: publicVendor(dupVendor), warnings: [], idempotent: true };
     const { fields, warnings } = validateVendorInput(store, companyId, data);
     for (const ledgerId of [fields.reconciliationLedgerId, fields.advanceLedgerId])
       if (ledgerId && !store.ledgers.some((l) => l.id === ledgerId && l.companyId === companyId))
@@ -393,13 +448,13 @@ function createVendor(store, actor, companyId, data, secret) {
       || allocateNumber(store, companyId, "VENDOR").formatted;
     if (store.p2pVendors.some((x) => x.companyId === companyId && x.code === code && !x.isDeleted))
       throw new HttpError(409, `Vendor code ${code} already exists`);
-    const bankAccount = str(data.bankAccount, 18).replace(/\s/g, "");
+    const bankAccount = str(data.bankAccount, 34).replace(/\s/g, "");
     const vendor = { id: uid(), companyId, code, ...fields,
       bankAccountEncrypted: encryptBank(secret, bankAccount),
       bankAccountMasked: maskAccount(bankAccount),
       bankAccountLast4: bankAccount ? bankAccount.slice(-4) : null,
       approvalStatus: "PendingApproval", createdBy: actor.id, approvedBy: null,
-      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
     store.p2pVendors.push(vendor);
     store.audit(actor, "p2p.vendor.create", "p2p_vendor", vendor.id, null,
@@ -466,18 +521,15 @@ function validateItemInput(store, companyId, data, existing = null) {
 function createItem(store, actor, companyId, data) {
   ensureP2P(store);
   return store.transaction(() => {
-    if (data.idempotencyKey) {
-      const dup = store.p2pItems.find((x) => x.companyId === companyId
-        && x.idempotencyKey === data.idempotencyKey);
-      if (dup) return { item: dup, idempotent: true };
-    }
+    const dupItem = checkIdempotent(store.p2pItems, companyId, data);
+    if (dupItem) return { item: dupItem, idempotent: true };
     const fields = validateItemInput(store, companyId, data);
     const code = str(data.code, 30).toUpperCase().replace(/\s/g, "")
       || allocateNumber(store, companyId, "ITEM").formatted;
     if (store.p2pItems.some((x) => x.companyId === companyId && x.code === code && !x.isDeleted))
       throw new HttpError(409, `Item code ${code} already exists`);
     const item = { id: uid(), companyId, code, ...fields, createdBy: actor.id,
-      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
     store.p2pItems.push(item);
     store.audit(actor, "p2p.item.create", "p2p_item", item.id, null,
@@ -493,6 +545,7 @@ function requestChange(store, actor, companyId, entity, entityId, changes) {
   const coll = entity === "vendor" ? store.p2pVendors : store.p2pItems;
   const row = coll.find((x) => x.id === entityId && x.companyId === companyId && !x.isDeleted);
   if (!row) throw new HttpError(404, "Not found");
+  assertVersion(row, changes || {});
   if (!changes || typeof changes !== "object" || !Object.keys(changes).length)
     throw new HttpError(400, "changes required");
   const bankChange = entity === "vendor" && ["bankAccount", "ifsc", "bankName", "beneficiaryName"]
@@ -502,6 +555,12 @@ function requestChange(store, actor, companyId, entity, entityId, changes) {
     reason: str(changes._reason, 500) || null,
     createdAt: nowISO(), decidedAt: null, version: 1 };
   store.p2pMasterChanges.push(cr);
+  if (bankChange) {
+    row.bankChangeHold = true;
+    row.bankChangeHoldReason = "Vendor bank change pending approval (T056)";
+    row.bankChangeHoldSince = nowISO();
+    row.version = (row.version || 1) + 1; row.updatedAt = nowISO();
+  }
   store.audit(actor, "p2p.master.change.request", "p2p_" + entity, entityId, null,
     { changeRequestId: cr.id, bankChange, changes: redactChanges(changes) });
   return { ...cr, changes: redactChanges(changes) };
@@ -523,7 +582,7 @@ function decideChange(store, actor, changeId, approve, secret) {
     if (!row) throw new HttpError(404, "Not found");
     const old = cr.entity === "vendor" ? publicVendor(row) : { ...row };
     if (approve) {
-      const { _reason, code, id, companyId, ...changes } = cr.changes;
+      const { _reason, code, id, companyId, expectedVersion, ifMatch, ...changes } = cr.changes;
       if (cr.entity === "vendor") {
         const { fields } = validateVendorInput(store, cr.companyId, changes, row);
         Object.assign(row, fields);
@@ -536,6 +595,10 @@ function decideChange(store, actor, changeId, approve, secret) {
       } else Object.assign(row, validateItemInput(store, cr.companyId, changes, row));
       row.version = (row.version || 1) + 1; row.updatedAt = nowISO();
     }
+    if (cr.bankChange && cr.entity === "vendor") {
+      row.bankChangeHold = false; row.bankChangeHoldReason = null;
+      row.bankChangeHoldSince = null;
+    }
     cr.status = approve ? "Approved" : "Rejected";
     cr.decidedBy = actor.id; cr.decidedAt = nowISO();
     store.audit(actor, approve ? "p2p.master.change.approve" : "p2p.master.change.reject",
@@ -545,10 +608,11 @@ function decideChange(store, actor, changeId, approve, secret) {
       master: cr.entity === "vendor" ? publicVendor(row) : row };
   });
 }
-function approveVendor(store, actor, companyId, vendorId) {
+function approveVendor(store, actor, companyId, vendorId, data = {}) {
   ensureP2P(store);
   const v = store.p2pVendors.find((x) => x.id === vendorId && x.companyId === companyId && !x.isDeleted);
   if (!v) throw new HttpError(404, "Not found");
+  assertVersion(v, data);
   if (v.createdBy === actor.id)
     throw new HttpError(403, "Maker-checker: creator cannot approve own vendor");
   if (v.approvalStatus !== "PendingApproval") throw new HttpError(409, "Vendor is not pending approval");
@@ -659,6 +723,19 @@ const fmtQty = (milli) => {
   return b ? `${a}.${String(b).padStart(3, "0").replace(/0+$/, "")}` : String(a);
 };
 const roundHalfUpDiv = (num, den) => Math.floor((num * 2 + den) / (den * 2));
+/* FX: amounts in documents are foreign minor units (cents) when currency
+   != INR; exchangeRate = INR per 1 foreign unit. INR paise = minor x rate
+   (100 minor = 1 unit; rate INR = rate*100 paise; per minor = rate paise). */
+function fxRate(data, currency) {
+  const cur = upper(currency || (data && data.currency), 3) || "INR";
+  const raw = data && (data.exchangeRate ?? data.fxRate);
+  if (cur === "INR") return { currency: cur, exchangeRate: "1", rateScaled: 10000 };
+  const rate = decimal(raw, "exchangeRate", { max: 100000 });
+  if (rate === null || Number(rate) <= 0)
+    throw new HttpError(400, `exchangeRate (INR per ${cur}) is required for foreign currency`);
+  return { currency: cur, exchangeRate: rate, rateScaled: Math.round(Number(rate) * 10000) };
+}
+const fxToInrPaise = (minor, rateScaled) => roundHalfUpDiv(minor * rateScaled, 10000);
 function approvalChain(store, companyId, docType, amountPaise, branchId) {
   const rules = store.p2pApprovalRules.filter((r) => r.companyId === companyId
     && r.docType === docType && r.active !== false
@@ -779,10 +856,8 @@ function validatePrItems(store, companyId, items, header) {
 function createPR(store, actor, companyId, data) {
   ensureP2P(store);
   return store.transaction(() => {
-    if (data.idempotencyKey) {
-      const dup = store.p2pPrs.find((x) => x.companyId === companyId && x.idempotencyKey === data.idempotencyKey);
-      if (dup) return { pr: prView(store, dup), idempotent: true };
-    }
+    const dupPr = checkIdempotent(store.p2pPrs, companyId, data);
+    if (dupPr) return { pr: prView(store, dupPr), idempotent: true };
     const branch = resolveBranch(store, companyId, data.branchId || data.branchCode);
     const header = { date: dateOrNull(data.date, "date") || nowISO().slice(0, 10),
       projectId: str(data.projectId, 80) || null, costCentre: str(data.costCentre, 80) || null };
@@ -797,7 +872,7 @@ function createPR(store, actor, companyId, data) {
       headerText: str(data.headerText, 500) || null, status: "DRAFT",
       totalEstimatedPaise: total, createdBy: actor.id, submittedBy: null,
       approvedBy: null, approvalLevel: 0, rejectReason: null,
-      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
     store.p2pPrs.push(pr);
     items.forEach((it, idx) => store.p2pPrItems.push({ id: uid(), companyId, prId: pr.id,
@@ -808,8 +883,9 @@ function createPR(store, actor, companyId, data) {
     return { pr: prView(store, pr) };
   });
 }
+const publicDoc=(row)=>{ const {requestHash,input,...rest}=row; return rest; };
 function prView(store, pr) {
-  return { ...pr, items: prItemsOf(store, pr.id).map((i) => ({ ...i,
+  return { ...publicDoc(pr), items: prItemsOf(store, pr.id).map((i) => ({ ...i,
     orderedQty: fmtQty(reservedMilli(store, i.id)),
     openQty: fmtQty(Math.max(0, qtyMilli(i.qty) - reservedMilli(store, i.id))) })) };
 }
@@ -831,6 +907,7 @@ function transitionPR(store, actor, prId, action, data = {}) {
   return store.transaction(() => {
     const pr = store.p2pPrs.find((x) => x.id === prId && !x.isDeleted);
     if (!pr) throw new HttpError(404, "Not found");
+    assertVersion(pr, data);
     const old = pr.status;
     if (action === "submit") {
       if (!["DRAFT", "RETURNED"].includes(pr.status)) throw new HttpError(409, `Cannot submit PR in ${pr.status}`);
@@ -882,7 +959,7 @@ function openPrItems(store, companyId, q = {}) {
   return rows;
 }
 /* ---- PO pricing ---- */
-function pricePo(store, companyId, branch, vendor, rawItems, headerDiscountPaise) {
+function pricePo(store, companyId, branch, vendor, rawItems, headerDiscountPaise, fx = { currency: "INR", exchangeRate: "1", rateScaled: 10000 }) {
   if (!Array.isArray(rawItems) || !rawItems.length) throw new HttpError(400, "PO needs at least 1 item");
   const posState = branch.stateCode || null;
   const intra = vendor.stateCode && posState && vendor.stateCode === posState
@@ -903,19 +980,32 @@ function pricePo(store, companyId, branch, vendor, rawItems, headerDiscountPaise
     if (!Number.isInteger(priceUnit) || priceUnit < 1) throw new HttpError(400, "priceUnit must be integer >= 1");
     const deliveryDate = dateOrNull(raw.deliveryDate, "deliveryDate");
     if (!deliveryDate) throw new HttpError(400, `items[${idx}].deliveryDate is required`);
-    const gross = isFoc ? 0 : roundHalfUpDiv(qtyMilli(qty) * netPricePaise, 1000 * priceUnit);
-    const discountPercent = decimal(raw.discountPercent ?? "0", "discountPercent", { max: 100 });
-    const discount = roundHalfUpDiv(gross * Math.round(Number(discountPercent) * 10000), 1000000);
-    const freightPaise = intPaise(raw.freightPaise, "freightPaise") || 0;
     const gstRatePercent = noGst ? "0"
       : (decimal(raw.gstRatePercent, "gstRatePercent", { max: 100 })
         ?? (item ? String(item.gstRatePercent) : null));
     if (gstRatePercent === null) throw new HttpError(400, `items[${idx}].gstRatePercent required (no item master rate)`);
-    return { raw, item, shortText, qty, netPricePaise, priceUnit, isFoc, deliveryDate,
+    const taxInclusive = bool(raw.taxInclusive ?? raw.priceIncludesTax);
+    /* Foreign minor units -> INR paise at PO rate (J.7 GRN valuation). */
+    const grossForeign = isFoc ? 0 : roundHalfUpDiv(qtyMilli(qty) * netPricePaise, 1000 * priceUnit);
+    const gross = fxToInrPaise(grossForeign, fx.rateScaled);
+    const discountPercent = decimal(raw.discountPercent ?? "0", "discountPercent", { max: 100 });
+    const discount = roundHalfUpDiv(gross * Math.round(Number(discountPercent) * 10000), 1000000);
+    const freightPaise = fxToInrPaise(intPaise(raw.freightPaise, "freightPaise") || 0, fx.rateScaled);
+    const plannedFreightPaise = fxToInrPaise(
+      intPaise(raw.plannedFreightPaise, "plannedFreightPaise") || 0, fx.rateScaled);
+    let netPaise = gross - discount;
+    if (taxInclusive && Number(gstRatePercent) > 0) {
+      /* T069: back-calculate taxable value from tax-inclusive price. */
+      const rateScaled = Math.round(Number(gstRatePercent) * 10000);
+      netPaise = roundHalfUpDiv(netPaise * 1000000, 1000000 + rateScaled);
+    }
+    return { raw, item, shortText, qty, netPricePaise, foreignNetPricePaise: netPricePaise,
+      priceUnit, isFoc, deliveryDate, taxInclusive,
       grossPaise: gross, discountPercent, discountPaise: discount, freightPaise,
-      netPaise: gross - discount, gstRatePercent };
+      plannedFreightPaise, netPaise, gstRatePercent };
   });
   /* Header discount pro-rata on net item value, largest remainder. */
+  headerDiscountPaise = fxToInrPaise(headerDiscountPaise || 0, fx.rateScaled);
   const totalNet = lines.reduce((s, l) => s + l.netPaise, 0);
   if (headerDiscountPaise > totalNet) throw new HttpError(400, "headerDiscountPaise exceeds item net value");
   let allocated = 0;
@@ -933,7 +1023,7 @@ function pricePo(store, companyId, branch, vendor, rawItems, headerDiscountPaise
   const shareByIdx = Object.fromEntries(shares.map((s) => [s.i, s.share]));
   return lines.map((l, idx) => {
     const headerShare = shareByIdx[idx] || 0;
-    const taxablePaise = l.netPaise - headerShare + l.freightPaise;
+    const taxablePaise = l.netPaise - headerShare + l.freightPaise + l.plannedFreightPaise;
     const gstPaise = roundHalfUpDiv(taxablePaise * Math.round(Number(l.gstRatePercent) * 10000), 1000000);
     const cgstPaise = intra ? Math.ceil(gstPaise / 2) : 0;
     const sgstPaise = intra ? gstPaise - cgstPaise : 0;
@@ -980,7 +1070,9 @@ function buildPoItems(store, companyId, po, priced) {
       shortText: l.shortText, qty: l.qty, uom: upper(raw.uom, 10) || (l.item && l.item.purchaseUom) || "NOS",
       deliveryDate: l.deliveryDate, netPricePaise: l.netPricePaise, priceUnit: l.priceUnit,
       isFoc: l.isFoc, discountPercent: l.discountPercent, discountPaise: l.discountPaise,
-      freightPaise: l.freightPaise, headerDiscountSharePaise: l.headerDiscountSharePaise,
+      freightPaise: l.freightPaise, plannedFreightPaise: l.plannedFreightPaise || 0,
+      taxInclusive: !!l.taxInclusive, foreignNetPricePaise: l.foreignNetPricePaise,
+      headerDiscountSharePaise: l.headerDiscountSharePaise,
       taxablePaise: l.taxablePaise, gstRatePercent: l.gstRatePercent,
       cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise,
       totalPaise: l.totalPaise, hsnSac: str(raw.hsnSac, 10) || (l.item && l.item.hsnSac) || null,
@@ -997,17 +1089,27 @@ function buildPoItems(store, companyId, po, priced) {
   });
 }
 function poTotals(priced) {
-  const sum = (k) => priced.reduce((s, l) => s + l[k], 0);
+  const sum = (k) => priced.reduce((s, l) => s + (l[k] || 0), 0);
   return { taxablePaise: sum("taxablePaise"), cgstPaise: sum("cgstPaise"),
-    sgstPaise: sum("sgstPaise"), igstPaise: sum("igstPaise"), totalPaise: sum("totalPaise") };
+    sgstPaise: sum("sgstPaise"), igstPaise: sum("igstPaise"), totalPaise: sum("totalPaise"),
+    freightPaise: sum("freightPaise"), plannedFreightPaise: sum("plannedFreightPaise") };
+}
+function poDownstream(store, po) {
+  const itemIds = new Set(poItemsOf(store, po.id).map((i) => i.id));
+  const grns = store.p2pGrns.filter((g) => g.poId === po.id && !g.isDeleted && g.status !== "REVERSED");
+  const ses = store.p2pSes.filter((x) => x.poId === po.id && !x.isDeleted && x.status !== "REVERSED");
+  const bills = store.p2pBills.filter((b) => !b.isDeleted && b.status !== "REVERSED"
+    && store.p2pBillItems.some((bi) => bi.billId === b.id && !bi.isDeleted && itemIds.has(bi.poItemId)));
+  const advances = store.p2pPayments.filter((pay) => !pay.isDeleted && pay.status !== "REVERSED"
+    && pay.docType === "PAY-ADV" && pay.poId === po.id);
+  return { grns, ses, bills, advances,
+    any: grns.length + ses.length + bills.length + advances.length > 0 };
 }
 function createPO(store, actor, companyId, data) {
   ensureP2P(store);
   return store.transaction(() => {
-    if (data.idempotencyKey) {
-      const dup = store.p2pPos.find((x) => x.companyId === companyId && x.idempotencyKey === data.idempotencyKey);
-      if (dup) return { po: poView(store, dup), idempotent: true };
-    }
+    const dupPo = checkIdempotent(store.p2pPos, companyId, data);
+    if (dupPo) return { po: poView(store, dupPo), idempotent: true };
     const branch = resolveBranch(store, companyId, data.branchId || data.branchCode);
     const vendor = store.p2pVendors.find((x) => x.id === data.vendorId
       && x.companyId === companyId && !x.isDeleted);
@@ -1016,14 +1118,15 @@ function createPO(store, actor, companyId, data) {
     if (vendor.status !== "Active" || vendor.purchasingBlock)
       throw new HttpError(409, "Vendor is blocked for purchasing (V09/P01)");
     const headerDiscountPaise = intPaise(data.headerDiscountPaise, "headerDiscountPaise") || 0;
-    const priced = pricePo(store, companyId, branch, vendor, data.items, headerDiscountPaise);
+    const fx = fxRate(data, data.currency || vendor.currency);
+    const priced = pricePo(store, companyId, branch, vendor, data.items, headerDiscountPaise, fx);
     validatePoLinks(store, companyId, priced, null);
     const totals = poTotals(priced);
     const po = { id: uid(), companyId, branchId: branch.id, vendorId: vendor.id,
       docType: oneOf(data.docType, ["PO-STD", "PO-SVC", "PO-AST", "PO-PRJ", "PO-BLK", "PO-REL", "PO-VAR"], "docType", "PO-STD"),
       number: null, tmpNumber: "TMP-PO-" + uid().slice(0, 8).toUpperCase(),
       date: dateOrNull(data.date, "date") || nowISO().slice(0, 10),
-      currency: upper(data.currency, 3) || vendor.currency || "INR",
+      currency: fx.currency, exchangeRate: fx.exchangeRate,
       paymentTermsDays: data.paymentTermsDays === undefined ? vendor.paymentTermsDays
         : Number(data.paymentTermsDays),
       incoterms: str(data.incoterms, 50) || vendor.incoterms || null,
@@ -1031,10 +1134,11 @@ function createPO(store, actor, companyId, data) {
       placeOfSupplyStateCode: priced[0].placeOfSupplyStateCode,
       posRuleUsed: priced[0].posRuleUsed,
       projectId: str(data.projectId, 80) || null, costCentre: str(data.costCentre, 80) || null,
-      headerText: str(data.headerText, 500) || null, headerDiscountPaise,
+      headerText: str(data.headerText, 500) || null,
+      headerDiscountPaise: fxToInrPaise(headerDiscountPaise, fx.rateScaled),
       ...totals, status: "DRAFT", versionNo: 1, createdBy: actor.id, submittedBy: null,
       approvedBy: null, approvalLevel: 0, rejectReason: null, shortCloseReason: null,
-      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
     if (!Number.isInteger(po.paymentTermsDays) || po.paymentTermsDays < 0)
       throw new HttpError(400, "paymentTermsDays invalid (P10)");
@@ -1049,7 +1153,7 @@ function createPO(store, actor, companyId, data) {
 }
 function poView(store, po) {
   const vendor = store.p2pVendors.find((x) => x.id === po.vendorId);
-  return { ...po, vendorCode: vendor && vendor.code, vendorName: vendor && vendor.name,
+  return { ...publicDoc(po), vendorCode: vendor && vendor.code, vendorName: vendor && vendor.name,
     items: poItemsOf(store, po.id) };
 }
 function updatePO(store, actor, poId, data) {
@@ -1057,6 +1161,7 @@ function updatePO(store, actor, poId, data) {
   return store.transaction(() => {
     const po = store.p2pPos.find((x) => x.id === poId && !x.isDeleted);
     if (!po) throw new HttpError(404, "Not found");
+    assertVersion(po, data);
     if (!["DRAFT", "RETURNED", "APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status))
       throw new HttpError(409, `Cannot edit PO in ${po.status}`);
     const wasApproved = ["APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status);
@@ -1064,14 +1169,73 @@ function updatePO(store, actor, poId, data) {
     const vendor = store.p2pVendors.find((x) => x.id === (data.vendorId || po.vendorId)
       && x.companyId === po.companyId && !x.isDeleted);
     if (!vendor) throw new HttpError(400, "vendorId unknown for this company");
-    if (wasApproved && vendor.id !== po.vendorId
-      && poItemsOf(store, po.id).some((i) => Number(i.receivedQty) > 0 || Number(i.invoicedQty) > 0))
-      throw new HttpError(409, "Vendor cannot change after GRN/Bill (P13)");
-    const rawItems = data.items || poItemsOf(store, po.id).map((i) => ({ ...i }));
+    const downstream = poDownstream(store, po);
+    /* T049: vendor/branch/currency cannot change once any downstream
+       GRN/SES/Bill/Advance exists (drafts included). */
+    if (vendor.id !== po.vendorId && downstream.any)
+      throw new HttpError(409, "Vendor cannot change after GRN/SES/Bill/Advance exists (T049)");
+    if (branch.id !== po.branchId && downstream.any)
+      throw new HttpError(409, "Branch cannot change after GRN/SES/Bill/Advance exists (T049)");
+    const fx = fxRate({ currency: data.currency || po.currency,
+      exchangeRate: data.exchangeRate ?? po.exchangeRate }, data.currency || po.currency);
+    if ((fx.currency !== (po.currency || "INR") || fx.exchangeRate !== String(po.exchangeRate || "1"))
+        && downstream.any)
+      throw new HttpError(409, "Currency/exchange rate cannot change after downstream documents (T049)");
+    const existing = poItemsOf(store, po.id);
+    const rawItems = data.items || existing.map((i) => ({ ...i, id: i.id,
+      netPricePaise: i.foreignNetPricePaise ?? i.netPricePaise,
+      freightPaise: i.freightPaise, plannedFreightPaise: i.plannedFreightPaise || 0 }));
     const headerDiscountPaise = data.headerDiscountPaise === undefined
-      ? po.headerDiscountPaise : intPaise(data.headerDiscountPaise, "headerDiscountPaise") || 0;
-    const priced = pricePo(store, po.companyId, branch, vendor, rawItems, headerDiscountPaise);
+      ? Math.round((po.headerDiscountPaise || 0) * 10000 / fx.rateScaled)
+      : intPaise(data.headerDiscountPaise, "headerDiscountPaise") || 0;
+    const priced = pricePo(store, po.companyId, branch, vendor, rawItems, headerDiscountPaise, fx);
     validatePoLinks(store, po.companyId, priced, po.id);
+    /* Match priced lines to existing items (id, then prItemId+itemId, then
+       itemNo) so identity + received/invoiced qty survive a revision. */
+    const used = new Set();
+    const matchFor = (l, idx) => {
+      const raw = l.raw || {};
+      let hit = existing.find((i) => !used.has(i.id)
+        && (raw.id === i.id || raw.poItemId === i.id));
+      if (!hit && raw.prItemId) hit = existing.find((i) => !used.has(i.id)
+        && i.prItemId === raw.prItemId
+        && (!raw.itemId || i.itemId === raw.itemId));
+      if (!hit) hit = existing.find((i) => !used.has(i.id) && i.itemNo === idx + 1
+        && (!raw.itemId || i.itemId === raw.itemId));
+      if (hit) used.add(hit.id);
+      return hit || null;
+    };
+    const matches = priced.map((l, idx) => matchFor(l, idx));
+    priced.forEach((l, idx) => {
+      const old = matches[idx];
+      if (!old) return;
+      const received = qtyMilliAllowZero(old.receivedQty);
+      const invoiced = qtyMilliAllowZero(old.invoicedQty);
+      const floor = Math.max(received, invoiced);
+      /* T050: qty cannot go below GREATEST(received, invoiced). */
+      if (qtyMilli(l.qty) < floor)
+        throw new HttpError(422,
+          `PO qty ${l.qty} is below received/invoiced qty ${fmtQty(floor)} (T050)`);
+      /* Billed price is immutable on the PO: use DN/CN/SUB note. */
+      if (invoiced > 0 && (l.foreignNetPricePaise !== (old.foreignNetPricePaise ?? old.netPricePaise)
+          || l.priceUnit !== old.priceUnit
+          || String(l.discountPercent) !== String(old.discountPercent)
+          || l.freightPaise !== (old.freightPaise || 0)
+          || (l.plannedFreightPaise || 0) !== (old.plannedFreightPaise || 0)
+          || String(l.gstRatePercent) !== String(old.gstRatePercent)
+          || !!l.taxInclusive !== !!old.taxInclusive))
+        throw new HttpError(409,
+          "PO price cannot change after billing; use DN/CN/SUB note (QA-04)");
+      if (received > 0 && ((l.item ? l.item.id : null) !== (old.itemId || null)
+          || (l.prItem ? l.prItem.id : null) !== (old.prItemId || null)))
+        throw new HttpError(409, "PO item/PR link cannot change after GRN/SES (T049)");
+    });
+    for (const old of existing) {
+      if (used.has(old.id)) continue;
+      if (qtyMilliAllowZero(old.receivedQty) > 0 || qtyMilliAllowZero(old.invoicedQty) > 0)
+        throw new HttpError(409,
+          "PO item with received/invoiced qty cannot be removed (T050)");
+    }
     if (wasApproved) {
       store.p2pPoVersions.push({ id: uid(), companyId: po.companyId, poId: po.id,
         versionNo: po.versionNo, reason: str(data.changeReason, 500) || "Revision",
@@ -1080,15 +1244,32 @@ function updatePO(store, actor, poId, data) {
       po.versionNo += 1; po.status = "REVISION_PENDING"; po.approvalLevel = 0;
     }
     po.branchId = branch.id; po.shipToBranchId = branch.id; po.vendorId = vendor.id;
-    po.headerDiscountPaise = headerDiscountPaise;
+    po.currency = fx.currency; po.exchangeRate = fx.exchangeRate;
+    po.headerDiscountPaise = fxToInrPaise(headerDiscountPaise, fx.rateScaled);
     po.placeOfSupplyStateCode = priced[0].placeOfSupplyStateCode;
     po.posRuleUsed = priced[0].posRuleUsed;
     Object.assign(po, poTotals(priced));
     if (data.headerText !== undefined) po.headerText = str(data.headerText, 500) || null;
     if (data.projectId !== undefined) po.projectId = str(data.projectId, 80) || null;
     if (data.costCentre !== undefined) po.costCentre = str(data.costCentre, 80) || null;
-    store.p2pPoItems.forEach((i) => { if (i.poId === po.id) i.isDeleted = true; });
+    /* Update matched items in place; soft-delete removed (no downstream);
+       insert genuinely new lines. */
+    const beforeCount = store.p2pPoItems.length;
     buildPoItems(store, po.companyId, po, priced);
+    const built = store.p2pPoItems.slice(beforeCount);
+    priced.forEach((l, idx) => {
+      const old = matches[idx], fresh = built[idx];
+      if (!old) return;
+      const keep = { id: old.id, receivedQty: old.receivedQty,
+        invoicedQty: old.invoicedQty, status: old.status,
+        releasePrQty: old.releasePrQty, createdAt: old.createdAt,
+        version: (old.version || 1) + 1 };
+      Object.assign(old, fresh, keep, { isDeleted: false, updatedAt: nowISO() });
+      fresh.isDeleted = true; // the duplicate built row never becomes visible
+    });
+    for (const old of existing) if (!used.has(old.id)) {
+      old.isDeleted = true; old.version = (old.version || 1) + 1; old.updatedAt = nowISO();
+    }
     for (const l of priced) if (l.pr) refreshPrStatus(store, l.pr);
     po.version = (po.version || 1) + 1; po.updatedAt = nowISO();
     store.audit(actor, "p2p.po.update", "p2p_po", po.id, null,
@@ -1101,6 +1282,7 @@ function transitionPO(store, actor, poId, action, data = {}) {
   return store.transaction(() => {
     const po = store.p2pPos.find((x) => x.id === poId && !x.isDeleted);
     if (!po) throw new HttpError(404, "Not found");
+    assertVersion(po, data);
     const old = po.status;
     let warnings = [];
     if (action === "submit") {
@@ -1156,10 +1338,6 @@ function transitionPO(store, actor, poId, action, data = {}) {
       if (poItemsOf(store, po.id).some((i) => Number(i.receivedQty) > 0 || Number(i.invoicedQty) > 0))
         throw new HttpError(409, "PO has received/invoiced quantity; short-close open part instead");
       po.status = "CANCELLED"; po.rejectReason = str(data.reason, 500) || null;
-      for (const b of (store.p2pBills||[]).filter((x)=>x.companyId===companyId && !x.isDeleted
-        && (store.p2pBillItems||[]).some((bi)=>bi.billId===x.id && poItemsOf(store,po.id).some((pi)=>pi.id===bi.poItemId)))) {
-      nodes.push({type:"BILL",id:b.id,number:b.number||b.tmpNumber,status:b.status,totalPaise:b.grossPaise});
-      edges.push({from:"PO:"+po.id,to:"BILL:"+b.id}); }
     for (const it of poItemsOf(store, po.id)) if (it.prItemId) {
         const prItem = store.p2pPrItems.find((x) => x.id === it.prItemId);
         const pr = prItem && store.p2pPrs.find((x) => x.id === prItem.prId);
@@ -1312,6 +1490,10 @@ function debitLedgerFor(store, companyId, poItem) {
 }
 const grniLedger = (store, companyId) =>
   ensureLedger(store,companyId,"GRNI - Goods Received Not Invoiced","Current Liabilities","Liabilities");
+const freightClearingLedger = (store, companyId) =>
+  ensureLedger(store,companyId,"Freight Clearing (FR1)","Current Liabilities","Liabilities");
+const plannedFreightShare = (poItem, milli) => poItem.isFoc ? 0
+  : roundHalfUpDiv((poItem.plannedFreightPaise||0) * milli, qtyMilli(poItem.qty));
 const lineValuePaise = (poItem, milli) =>
   poItem.isFoc ? 0 : roundHalfUpDiv((poItem.taxablePaise||0) * milli, qtyMilli(poItem.qty));
 function poAndItem(store, companyId, poItemId) {
@@ -1370,16 +1552,15 @@ const grnItemsOf = (store,id)=>store.p2pGrnItems.filter((i)=>i.grnId===id && !i.
 const sesItemsOf = (store,id)=>store.p2pSesItems.filter((i)=>i.sesId===id && !i.isDeleted)
   .sort((a,b)=>a.itemNo-b.itemNo);
 function grnView(store,g){ const po=store.p2pPos.find((x)=>x.id===g.poId);
-  return { ...g, poNumber: po && po.number, items: grnItemsOf(store,g.id) }; }
+  return { ...publicDoc(g), poNumber: po && po.number, items: grnItemsOf(store,g.id) }; }
 function sesView(store,s){ const po=store.p2pPos.find((x)=>x.id===s.poId);
-  return { ...s, poNumber: po && po.number, items: sesItemsOf(store,s.id),
+  return { ...publicDoc(s), poNumber: po && po.number, items: sesItemsOf(store,s.id),
     measurements: store.p2pSesMeasurements.filter((m)=>m.sesId===s.id && !m.isDeleted) }; }
 function createGRN(store, actor, companyId, data) {
   ensureP2P(store);
   return store.transaction(()=>{
-    if (data.idempotencyKey) { const dup=store.p2pGrns.find((x)=>x.companyId===companyId
-      && x.idempotencyKey===data.idempotencyKey);
-      if (dup) return { grn: grnView(store,dup), idempotent:true }; }
+    const dupGrn=checkIdempotent(store.p2pGrns,companyId,data);
+    if (dupGrn) return { grn: grnView(store,dupGrn), idempotent:true };
     if (!Array.isArray(data.items) || !data.items.length)
       throw new HttpError(400,"GRN needs at least 1 item");
     const challanNo = str(data.challanNo,100);
@@ -1404,7 +1585,8 @@ function createGRN(store, actor, companyId, data) {
       checkOverDelivery(actor,it,cumulative,bool(raw.overDeliveryOverrideApproved),
         raw.overrideReason);
       return {raw,po,it,received,accepted,rejected,
-        valuePaise: lineValuePaise(it,accepted)};
+        valuePaise: lineValuePaise(it,accepted),
+        plannedFreightPaise: plannedFreightShare(it,accepted)};
     });
     const firstPo = lines[0].po;
     if (lines.some((l)=>l.po.id!==firstPo.id))
@@ -1424,7 +1606,7 @@ function createGRN(store, actor, companyId, data) {
       headerText: str(data.headerText,500)||null, status:"DRAFT",
       totalValuePaise: lines.reduce((s,l)=>s+l.valuePaise,0), voucherId:null,
       reversalOfId:null, reversedById:null, createdBy:actor.id, postedBy:null,
-      idempotencyKey: str(data.idempotencyKey,100)||null,
+      idempotencyKey: str(data.idempotencyKey,100)||null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
     store.p2pGrns.push(grn);
     lines.forEach((l,idx)=>store.p2pGrnItems.push({ id:uid(), companyId, grnId:grn.id,
@@ -1436,7 +1618,7 @@ function createGRN(store, actor, companyId, data) {
       batchNo:str(l.raw.batchNo,80)||null, serialNo:str(l.raw.serialNo,80)||null,
       stockType: oneOf(l.raw.stockType,["UNRESTRICTED","QUALITY_INSPECTION","BLOCKED"],"stockType","UNRESTRICTED"),
       unitCostPaise: l.accepted?roundHalfUpDiv(l.valuePaise*1000,l.accepted):0,
-      valuePaise:l.valuePaise, invoicedQty:"0",
+      valuePaise:l.valuePaise, plannedFreightPaise:l.plannedFreightPaise||0, invoicedQty:"0",
       overDeliveryOverrideApproved: bool(l.raw.overDeliveryOverrideApproved),
       overrideReason: str(l.raw.overrideReason,500)||null,
       remarks:str(l.raw.remarks,500)||null,
@@ -1446,11 +1628,12 @@ function createGRN(store, actor, companyId, data) {
     return { grn: grnView(store,grn), warnings };
   });
 }
-function postGRN(store, actor, grnId) {
+function postGRN(store, actor, grnId, data = {}) {
   ensureP2P(store);
   return store.transaction(()=>{
     const grn=store.p2pGrns.find((x)=>x.id===grnId && !x.isDeleted);
     if (!grn) throw new HttpError(404,"Not found");
+    assertVersion(grn, data);
     if (grn.status!=="DRAFT") throw new HttpError(409,`Cannot post GRN in ${grn.status}`);
     const items=grnItemsOf(store,grn.id);
     // re-validate cumulative (another GRN may have posted meanwhile)
@@ -1468,8 +1651,15 @@ function postGRN(store, actor, grnId) {
     if (grn.totalValuePaise>0) {
       const lines=[...drByLedger.entries()].map(([ledgerId,amt])=>
         ({ledgerId,debitPaise:amt,creditPaise:0}));
-      lines.push({ledgerId:grniLedger(store,grn.companyId).id,debitPaise:0,
-        creditPaise:grn.totalValuePaise});
+      /* J.6: inventory includes planned freight; GRNI clears material
+         only, planned freight credits FR1 until BILL-FRT arrives. */
+      const plannedTotal=items.reduce((sum,gi)=>sum+(gi.plannedFreightPaise||0),0);
+      if (grn.totalValuePaise-plannedTotal>0)
+        lines.push({ledgerId:grniLedger(store,grn.companyId).id,debitPaise:0,
+          creditPaise:grn.totalValuePaise-plannedTotal});
+      if (plannedTotal>0)
+        lines.push({ledgerId:freightClearingLedger(store,grn.companyId).id,debitPaise:0,
+          creditPaise:plannedTotal});
       voucher=postJournal(store,actor,{companyId:grn.companyId,date:grn.postingDate,
         series:"GRN",type:"Goods Receipt",source:"p2p",
         narration:`GRN ${grn.number} challan ${grn.challanNo}`,lines,
@@ -1499,6 +1689,7 @@ function reverseGRN(store, actor, grnId, data={}) {
   return store.transaction(()=>{
     const grn=store.p2pGrns.find((x)=>x.id===grnId && !x.isDeleted);
     if (!grn) throw new HttpError(404,"Not found");
+    assertVersion(grn, data);
     if (grn.status!=="POSTED") throw new HttpError(409,`Cannot reverse GRN in ${grn.status}`);
     const items=grnItemsOf(store,grn.id);
     if (items.some((i)=>qtyMilliAllowZero(i.invoicedQty)>0))
@@ -1508,7 +1699,7 @@ function reverseGRN(store, actor, grnId, data={}) {
       tmpNumber:"TMP-GRN-"+uid().slice(0,8).toUpperCase(), status:"POSTED",
       reversalOfId:grn.id, reversedById:null, voucherId:null,
       headerText:str(data.reason,500)||"Reversal of "+grn.number,
-      idempotencyKey:null, createdBy:actor.id, postedBy:actor.id,
+      idempotencyKey:null, requestHash:null, createdBy:actor.id, postedBy:actor.id,
       version:1, createdAt:nowISO(), updatedAt:nowISO() };
     store.p2pGrns.push(rev);
     for (const gi of items) store.p2pGrnItems.push({ ...gi, id:uid(), grnId:rev.id,
@@ -1534,13 +1725,53 @@ function reverseGRN(store, actor, grnId, data={}) {
     return { grn: grnView(store,grn), reversal: grnView(store,rev), voucher };
   });
 }
+/* Stock issue/consumption at MAP (needed for J.1c issued qty): Dr
+   consumption ledger Cr Inventory, stock qty/value out at MAP. */
+function issueStock(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const branch=resolveBranch(store,companyId,data.branchId||data.branchCode);
+    const itemKey=str(data.itemKey,120)||(data.itemId?String(data.itemId):null);
+    if (!itemKey) throw new HttpError(400,"itemId or itemKey is required");
+    const loc=str(data.storageLocation,80)||"MAIN";
+    const inv=store.p2pInventory.find((x)=>x.companyId===companyId&&x.branchId===branch.id
+      &&x.storageLocation===loc&&x.itemKey===itemKey&&!x.isDeleted);
+    if (!inv) throw new HttpError(404,"No stock row for item/location");
+    const qty=qtyMilli(data.qty,"qty");
+    const onHand=qtyMilliAllowZero(inv.qtyOnHand);
+    if (qty>onHand) throw new HttpError(422,
+      `Issue qty ${fmtQty(qty)} exceeds stock on hand ${inv.qtyOnHand} (T065)`);
+    const postingDate=dateOrNull(data.postingDate,"postingDate")||nowISO().slice(0,10);
+    if (postingDate>nowISO().slice(0,10)) throw new HttpError(400,"postingDate cannot be in future");
+    const valuePaise=onHand?roundHalfUpDiv(inv.valuePaise*qty,onHand):0;
+    let voucher=null;
+    if (valuePaise>0) {
+      const consumption=ensureLedger(store,companyId,
+        str(data.glLedgerName,120)||"Material Consumption","Direct Expenses","Expenses",false);
+      const stockLed=ensureLedger(store,companyId,"Inventory - Stock in Hand",
+        "Current Assets","Assets");
+      voucher=postJournal(store,actor,{companyId,date:postingDate,series:"GI",
+        type:"Goods Issue",source:"p2p",
+        narration:`Stock issue ${inv.shortText} qty ${fmtQty(qty)}`,
+        lines:[{ledgerId:consumption.id,debitPaise:valuePaise,creditPaise:0},
+               {ledgerId:stockLed.id,debitPaise:0,creditPaise:valuePaise}],
+        idempotencyKey:data.idempotencyKey?"gi:"+data.idempotencyKey:null});
+    }
+    inventoryMove(store,actor,{companyId,branchId:branch.id,storageLocation:loc,
+      itemId:inv.itemId,itemKey,shortText:inv.shortText,uom:inv.uom,
+      qtyMilliDelta:-qty,valuePaiseDelta:-valuePaise,docType:"GI",
+      docId:voucher?voucher.id:null,date:postingDate});
+    store.audit(actor,"p2p.inventory.issue","p2p_inventory",inv.id,null,
+      {qty:fmtQty(qty),valuePaise,voucherId:voucher&&voucher.id});
+    return { inventory:inv, issuedQty:fmtQty(qty), valuePaise, voucher };
+  });
+}
 /* ---- SES / RA ---- */
 function createSES(store, actor, companyId, data) {
   ensureP2P(store);
   return store.transaction(()=>{
-    if (data.idempotencyKey) { const dup=store.p2pSes.find((x)=>x.companyId===companyId
-      && x.idempotencyKey===data.idempotencyKey);
-      if (dup) return { ses: sesView(store,dup), idempotent:true }; }
+    const dupSes=checkIdempotent(store.p2pSes,companyId,data);
+    if (dupSes) return { ses: sesView(store,dupSes), idempotent:true };
     if (!Array.isArray(data.items) || !data.items.length)
       throw new HttpError(400,"SES needs at least 1 item");
     const docType=oneOf(data.docType,["SES-STD","SES-RA"],"docType","SES-STD");
@@ -1566,7 +1797,8 @@ function createSES(store, actor, companyId, data) {
           measuredBy:str(mm.measuredBy,200)||null, checkedBy:str(mm.checkedBy,200)||null,
           date:dateOrNull(mm.date,"measurement date")||periodTo };
       });
-      return {raw,po,it,thisQty,prev,mb,valuePaise:lineValuePaise(it,thisQty)};
+      return {raw,po,it,thisQty,prev,mb,valuePaise:lineValuePaise(it,thisQty),
+        plannedFreightPaise:plannedFreightShare(it,thisQty)};
     });
     const firstPo=lines[0].po;
     if (lines.some((l)=>l.po.id!==firstPo.id))
@@ -1585,7 +1817,7 @@ function createSES(store, actor, companyId, data) {
       reversalOfId:null, reversedById:null, createdBy:actor.id,
       submittedBy:null, certifiedBy:null, acceptedBy:null, postedBy:null,
       remarks:str(data.remarks,500)||null,
-      idempotencyKey:str(data.idempotencyKey,100)||null,
+      idempotencyKey:str(data.idempotencyKey,100)||null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
     if (ses.postingDate>nowISO().slice(0,10)) throw new HttpError(400,"postingDate cannot be in future");
     store.p2pSes.push(ses);
@@ -1596,6 +1828,7 @@ function createSES(store, actor, companyId, data) {
         upToDateQty:fmtQty(l.prev+l.thisQty),
         balanceQty:fmtQty(Math.max(0,qtyMilli(l.it.qty)-l.prev-l.thisQty)),
         ratePaise:l.it.netPricePaise, valuePaise:l.valuePaise,
+        plannedFreightPaise:l.plannedFreightPaise||0,
         completionPercent: decimal(l.raw.completionPercent,"completionPercent",{max:100}),
         fimIssuedQty: fmtQty(qtyMilliAllowZero(l.raw.fimIssuedQty)),
         fimReturnedQty: fmtQty(qtyMilliAllowZero(l.raw.fimReturnedQty)),
@@ -1617,6 +1850,7 @@ function transitionSES(store, actor, sesId, action, data={}) {
   return store.transaction(()=>{
     const ses=store.p2pSes.find((x)=>x.id===sesId && !x.isDeleted);
     if (!ses) throw new HttpError(404,"Not found");
+    assertVersion(ses, data);
     const old=ses.status; let voucher=null;
     if (action==="submit") {
       if (ses.status!=="DRAFT") throw new HttpError(409,`Cannot submit SES in ${ses.status}`);
@@ -1642,7 +1876,13 @@ function transitionSES(store, actor, sesId, action, data={}) {
         drByLedger.set(led.id,(drByLedger.get(led.id)||0)+si.valuePaise); }
       if (ses.totalValuePaise>0) {
         const lines=[...drByLedger.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:amt,creditPaise:0}));
-        lines.push({ledgerId:grniLedger(store,ses.companyId).id,debitPaise:0,creditPaise:ses.totalValuePaise});
+        const plannedTotal=items.reduce((sum,si)=>sum+(si.plannedFreightPaise||0),0);
+        if (ses.totalValuePaise-plannedTotal>0)
+          lines.push({ledgerId:grniLedger(store,ses.companyId).id,debitPaise:0,
+            creditPaise:ses.totalValuePaise-plannedTotal});
+        if (plannedTotal>0)
+          lines.push({ledgerId:freightClearingLedger(store,ses.companyId).id,debitPaise:0,
+            creditPaise:plannedTotal});
         voucher=postJournal(store,actor,{companyId:ses.companyId,date:ses.postingDate,
           series:"SES",type:"Service Entry",source:"p2p",
           narration:`${ses.docType} ${ses.number}${ses.raSeq?" RA-"+ses.raSeq:""}`,lines,
@@ -1662,7 +1902,7 @@ function transitionSES(store, actor, sesId, action, data={}) {
         number:allocateNumber(store,ses.companyId,"SES",ses.postingDate,ses.branchId).formatted,
         tmpNumber:"TMP-SES-"+uid().slice(0,8).toUpperCase(), status:"POSTED",
         reversalOfId:ses.id, reversedById:null, voucherId:null,
-        remarks:str(data.reason,500)||"Reversal of "+ses.number, idempotencyKey:null,
+        remarks:str(data.reason,500)||"Reversal of "+ses.number, idempotencyKey:null, requestHash:null,
         createdBy:actor.id, postedBy:actor.id, version:1, createdAt:nowISO(), updatedAt:nowISO() };
       store.p2pSes.push(rev);
       for (const si of items) store.p2pSesItems.push({ ...si, id:uid(), sesId:rev.id,
@@ -1713,7 +1953,7 @@ function fimReconciliation(store, companyId, poId) {
 const billItemsOf = (store,id)=>store.p2pBillItems.filter((i)=>i.billId===id && !i.isDeleted)
   .sort((a,b)=>a.itemNo-b.itemNo);
 function billView(store,b){ const vendor=store.p2pVendors.find((x)=>x.id===b.vendorId);
-  return { ...b, vendorCode:vendor&&vendor.code, vendorName:vendor&&vendor.name,
+  return { ...publicDoc(b), vendorCode:vendor&&vendor.code, vendorName:vendor&&vendor.name,
     items:billItemsOf(store,b.id),
     tdsBreakup:store.p2pBillTdsBreakup.filter((x)=>x.billId===b.id && !x.isDeleted),
     openPaise:["POSTED","RELEASED","PARTIALLY_PAID"].includes(b.status) && !b.paymentHold
@@ -1830,6 +2070,26 @@ function computeTds(store,{companyId,vendor,section,data,postingDate,basicPaise,
     taxableBasePaise:taxableBase, priorBasePaise:priorBase, thresholdPaise,
     thresholdMode:mode, ratePercent:String(ratePercent), breakup, warnings };
 }
+/* J.1c MAP split: price variance on qty still on hand capitalises to
+   inventory (BSX); variance on issued/consumed qty goes to PRD. */
+function varianceSplit(store,companyId,branchId,lines){
+  let bsx=0;
+  for (const l of lines) {
+    l.bsxVariancePaise=0;
+    if (!l.grnItem||!l.poItem||(l.poItem.accountAssignmentCat||"STOCK")!=="STOCK"
+        ||!l.priceVariancePaise) continue;
+    const itemKey=l.grnItem.itemId||("TXT:"+String(l.grnItem.shortText).toUpperCase());
+    const inv=store.p2pInventory.find((x)=>x.companyId===companyId
+      &&x.branchId===branchId&&x.storageLocation===(l.grnItem.storageLocation||"MAIN")
+      &&x.itemKey===itemKey&&!x.isDeleted);
+    if (!inv) continue;
+    const onHand=Math.min(qtyMilliAllowZero(inv.qtyOnHand),l.qtyMilli);
+    if (onHand<=0) continue;
+    l.bsxVariancePaise=roundHalfUpDiv(l.priceVariancePaise*onHand,l.qtyMilli);
+    bsx+=l.bsxVariancePaise;
+  }
+  return bsx;
+}
 function computeBill(store,companyId,data,excludeBillId=null){
   ensureP2P(store);
   const vendor=store.p2pVendors.find((x)=>x.id===data.vendorId && x.companyId===companyId && !x.isDeleted);
@@ -1838,7 +2098,9 @@ function computeBill(store,companyId,data,excludeBillId=null){
   if (vendor.status!=="Active"||vendor.postingBlock)
     throw new HttpError(409,"Vendor is blocked for posting (V09)");
   const branch=resolveBranch(store,companyId,data.branchId||data.branchCode);
+  const fx=fxRate(data,data.currency||vendor.currency);
   const docType=oneOf(data.docType,["BILL-PO","BILL-NPO","BILL-RCM","BILL-FRT"],"docType","BILL-PO");
+  const isFreightBill=docType==="BILL-FRT";
   const isRcm=docType==="BILL-RCM"||bool(data.isRcm);
   const vendorInvoiceNo=str(data.vendorInvoiceNo,100);
   if (!vendorInvoiceNo) throw new HttpError(400,"vendorInvoiceNo is required (B01)");
@@ -1897,10 +2159,10 @@ function computeBill(store,companyId,data,excludeBillId=null){
       if (!poItem) throw new HttpError(400,`items[${idx}].poItemId unknown for this company`);
       const po=store.p2pPos.find((x)=>x.id===poItem.poId);
       if (!po||po.vendorId!==vendor.id) throw new HttpError(400,"PO vendor does not match bill vendor");
-      if (poItem.grBasedIv!==false && docType!=="BILL-NPO")
+      if (poItem.grBasedIv!==false && docType!=="BILL-NPO" && !isFreightBill)
         throw new HttpError(422,"PO item is GR-based IV; bill must reference GRN/SES item (B03)");
-      openMilli=qtyMilli(poItem.qty)-qtyMilliAllowZero(poItem.invoicedQty);
-    } else if (docType!=="BILL-NPO"&&docType!=="BILL-RCM")
+      openMilli=isFreightBill?null:qtyMilli(poItem.qty)-qtyMilliAllowZero(poItem.invoicedQty);
+    } else if (docType!=="BILL-NPO"&&docType!=="BILL-RCM"&&!isFreightBill)
       throw new HttpError(400,`items[${idx}] needs grnItemId/sesItemId/poItemId reference (B03); use BILL-NPO for no-PO`);
     if (poItem&&poItem.itemId) item=store.p2pItems.find((x)=>x.id===poItem.itemId);
     if (raw.itemId) item=store.p2pItems.find((x)=>x.id===raw.itemId && x.companyId===companyId && !x.isDeleted)
@@ -1912,34 +2174,64 @@ function computeBill(store,companyId,data,excludeBillId=null){
     if (openMilli!==null&&qtyMilliVal>openMilli)
       throw new HttpError(422,`Invoice qty ${fmtQty(qtyMilliVal)} exceeds open qty ${fmtQty(openMilli)} (B03)`);
     const unitPricePaise=intPaise(raw.unitPricePaise,"unitPricePaise")
-      ?? (poItem?poItem.netPricePaise:null);
+      ?? (poItem?(fx.currency!=="INR"
+          ? (poItem.foreignNetPricePaise??poItem.netPricePaise) : poItem.netPricePaise):null);
     if (unitPricePaise===null) throw new HttpError(400,`items[${idx}].unitPricePaise is required`);
     const priceUnit=Number(raw.priceUnit||(poItem&&poItem.priceUnit)||1);
-    const basicPaise=roundHalfUpDiv(qtyMilliVal*unitPricePaise,1000*priceUnit);
-    if (grnItem) poSharePaise=roundHalfUpDiv(grnItem.valuePaise*qtyMilliVal,qtyMilliAllowZero(grnItem.acceptedQty));
-    else if (sesItem) poSharePaise=roundHalfUpDiv(sesItem.valuePaise*qtyMilliVal,qtyMilliAllowZero(sesItem.thisQty));
-    else if (poItem) poSharePaise=lineValuePaise(poItem,qtyMilliVal);
+    const gstRatePercent=noGst?"0":(decimal(raw.gstRatePercent,"gstRatePercent",{max:100})
+      ??(poItem?String(poItem.gstRatePercent):item?String(item.gstRatePercent):null));
+    if (gstRatePercent===null) throw new HttpError(400,`items[${idx}].gstRatePercent required`);
+    const taxInclusive=bool(raw.taxInclusive??raw.priceIncludesTax);
+    /* Foreign minor units -> INR paise at bill rate (J.7). T069
+       tax-inclusive: back-calculate taxable value, GST = gross-basic. */
+    const grossForeignPaise=roundHalfUpDiv(qtyMilliVal*unitPricePaise,1000*priceUnit);
+    let foreignBasicPaise=grossForeignPaise;
+    if (taxInclusive&&Number(gstRatePercent)>0) {
+      const rateScaled=Math.round(Number(gstRatePercent)*10000);
+      foreignBasicPaise=roundHalfUpDiv(grossForeignPaise*1000000,1000000+rateScaled);
+    }
+    const basicPaise=fxToInrPaise(foreignBasicPaise,fx.rateScaled);
+    const gstPaise=taxInclusive
+      ? fxToInrPaise(grossForeignPaise,fx.rateScaled)-basicPaise
+      : pctOfPaise(basicPaise,gstRatePercent);
+    /* PO/GRNI share excludes planned freight (FR1, J.6). */
+    let plannedFreightPaise=0;
+    if (grnItem) { poSharePaise=roundHalfUpDiv(grnItem.valuePaise*qtyMilliVal,qtyMilliAllowZero(grnItem.acceptedQty));
+      plannedFreightPaise=roundHalfUpDiv((grnItem.plannedFreightPaise||0)*qtyMilliVal,qtyMilliAllowZero(grnItem.acceptedQty));
+      poSharePaise-=plannedFreightPaise; }
+    else if (sesItem) { poSharePaise=roundHalfUpDiv(sesItem.valuePaise*qtyMilliVal,qtyMilliAllowZero(sesItem.thisQty));
+      plannedFreightPaise=roundHalfUpDiv((sesItem.plannedFreightPaise||0)*qtyMilliVal,qtyMilliAllowZero(sesItem.thisQty));
+      poSharePaise-=plannedFreightPaise; }
+    else if (poItem&&!isFreightBill) { poSharePaise=lineValuePaise(poItem,qtyMilliVal);
+      plannedFreightPaise=plannedFreightShare(poItem,qtyMilliVal);
+      poSharePaise-=plannedFreightPaise; }
     else poSharePaise=0;
-    const variancePaise=(grnItem||sesItem||poItem)?basicPaise-poSharePaise:0;
-    if ((grnItem||sesItem||poItem)&&priceTol) {
+    const freightClearingPaise=isFreightBill?basicPaise:0;
+    const variancePaise=(grnItem||sesItem||poItem)&&!isFreightBill?basicPaise-poSharePaise:0;
+    /* J.7: split variance into price (at PO rate) vs exchange (KDM). */
+    let priceVariancePaise=variancePaise, fxVariancePaise=0;
+    if (fx.currency!=="INR"&&poItem&&!isFreightBill) {
+      const poFx=fxRate({currency:fx.currency,
+        exchangeRate:(store.p2pPos.find((x)=>x.id===poItem.poId)||{}).exchangeRate},fx.currency);
+      const expectedAtPoRate=fxToInrPaise(foreignBasicPaise,poFx.rateScaled);
+      fxVariancePaise=basicPaise-expectedAtPoRate;
+      priceVariancePaise=expectedAtPoRate-poSharePaise;
+    }
+    if ((grnItem||sesItem||poItem)&&!isFreightBill&&priceTol) {
       const byPct=priceTol.percent!==null&&priceTol.percent!==undefined?pctOfPaise(poSharePaise,priceTol.percent):null;
       const byAmt=priceTol.amountPaise!==null&&priceTol.amountPaise!==undefined?priceTol.amountPaise:null;
       const allowed=byPct!==null&&byAmt!==null?Math.min(byPct,byAmt):byPct!==null?byPct:byAmt;
-      if (allowed!==null&&Math.abs(variancePaise)>allowed&&!blockReasons.includes("PRICE"))
+      if (allowed!==null&&Math.abs(priceVariancePaise)>allowed&&!blockReasons.includes("PRICE"))
         blockReasons.push("PRICE");
     }
     const amtTol=toleranceFor(store,companyId,(grnItem||sesItem||poItem)?"ITEM_AMT_REF":"ITEM_AMT_NOREF",branch.id);
     if (amtTol&&amtTol.amountPaise&&basicPaise>amtTol.amountPaise&&!blockReasons.includes("AMOUNT"))
       blockReasons.push("AMOUNT");
     const dateTol=toleranceFor(store,companyId,"DATE_VAR",branch.id);
-    if (poItem&&dateTol&&dateTol.days!==null&&dateTol.days!==undefined&&poItem.deliveryDate) {
-      const diff=Math.round((Date.parse(vendorInvoiceDate)-Date.parse(poItem.deliveryDate))/86400000); // only late invoice vs delivery date blocks; RA/early bills are normal
+    if (poItem&&dateTol&&dateTol.days!==null&&dateTol.days!==undefined&&poItem.deliveryDate&&!isFreightBill) {
+      const diff=Math.round((Date.parse(vendorInvoiceDate)-Date.parse(poItem.deliveryDate))/86400000);
       if (diff>dateTol.days&&!blockReasons.includes("DATE")) blockReasons.push("DATE");
     }
-    const gstRatePercent=noGst?"0":(decimal(raw.gstRatePercent,"gstRatePercent",{max:100})
-      ??(poItem?String(poItem.gstRatePercent):item?String(item.gstRatePercent):null));
-    if (gstRatePercent===null) throw new HttpError(400,`items[${idx}].gstRatePercent required`);
-    const gstPaise=pctOfPaise(basicPaise,gstRatePercent);
     const cgstPaise=intra?Math.ceil(gstPaise/2):0, sgstPaise=intra?gstPaise-cgstPaise:0;
     const igstPaise=intra?0:gstPaise;
     const itcEligibility=oneOf(raw.itcEligibility,["eligible","blocked_17_5","partial"],
@@ -1953,6 +2245,9 @@ function computeBill(store,companyId,data,excludeBillId=null){
     const eligibleGstPaise=eligibleCgstPaise+eligibleSgstPaise+eligibleIgstPaise;
     return { raw,poItem,grnItem,sesItem,item,shortText,qty:fmtQty(qtyMilliVal),qtyMilli:qtyMilliVal,
       uom:upper(raw.uom,10)||(poItem&&poItem.uom)||"NOS",unitPricePaise,priceUnit,basicPaise,
+      foreignBasicPaise,taxInclusive,plannedFreightPaise,freightClearingPaise,
+      priceVariancePaise,fxVariancePaise,isFreight:isFreightBill,
+      poId:poItem?poItem.poId:null,
       poValuePaise:poSharePaise,variancePaise,gstRatePercent,cgstPaise,sgstPaise,igstPaise,gstPaise,
       itcEligibility,itcPercent,eligibleCgstPaise,eligibleSgstPaise,eligibleIgstPaise,
       eligibleGstPaise,blockedGstPaise:gstPaise-eligibleGstPaise,
@@ -1964,14 +2259,42 @@ function computeBill(store,companyId,data,excludeBillId=null){
       projectId:str(raw.projectId,80)||(poItem&&poItem.projectId)||null,
       itemText:str(raw.itemText,1000)||null };
   });
-  const sum=(k)=>lines.reduce((s,l)=>s+l[k],0);
+  if (isFreightBill) for (const l of lines) {
+    if (!l.poItem) continue;
+    const planned=l.poItem.plannedFreightPaise||0;
+    const prior=store.p2pBillItems.filter((bi)=>bi.poItemId===l.poItem.id&&!bi.isDeleted
+      &&bi.isFreight&&bi.billId!==excludeBillId
+      &&["POSTED","POSTED_BLOCKED","RELEASED","PARTIALLY_PAID","PAID"].includes(
+        (store.p2pBills.find((b)=>b.id===bi.billId)||{}).status))
+      .reduce((sum,bi)=>sum+(bi.freightClearingPaise||0),0);
+    if (planned>0&&prior+l.freightClearingPaise>planned)
+      throw new HttpError(422,
+        `Freight bill exceeds planned freight FR1 balance ${planned-prior} paise (J.6)`);
+    if (!planned) warnings.push("Freight bill with no planned freight on PO item; FR1 will go debit-balance");
+  }
+  const sum=(k)=>lines.reduce((s,l)=>s+(l[k]||0),0);
   const basicPaise=sum("basicPaise"),gstPaise=sum("gstPaise");
   const grossPaise=basicPaise+(isRcm?0:gstPaise);
   const retentionPercent=decimal(data.retentionPercent,"retentionPercent",{max:100});
   const retentionPaise=intPaise(data.retentionPaise,"retentionPaise")
     ??(retentionPercent!==null?pctOfPaise(basicPaise,retentionPercent):0);
   const securityDepositPaise=intPaise(data.securityDepositPaise,"securityDepositPaise")||0;
-  const advanceRecoveryPaise=intPaise(data.advanceRecoveryPaise,"advanceRecoveryPaise")||0;
+  let advanceRecoveryPaise=intPaise(data.advanceRecoveryPaise,"advanceRecoveryPaise")||0;
+  const isFinalBill=bool(data.isFinalBill)||lines.some((l)=>l.sesItem
+    &&(store.p2pSes.find((x)=>x.id===l.sesItem.sesId)||{}).isFinalBill);
+  if (isFinalBill) {
+    /* T078: final bill recovers 100% of open advance for vendor/PO. */
+    const poIds=new Set(lines.map((l)=>l.poId).filter(Boolean));
+    const openAdvance=store.p2pPayments.filter((pay)=>pay.companyId===companyId
+      &&pay.vendorId===vendor.id&&pay.docType==="PAY-ADV"&&!pay.isDeleted
+      &&["POSTED","CLEARED"].includes(pay.status)&&(pay.advanceBalancePaise||0)>0
+      &&(!pay.poId||poIds.has(pay.poId)))
+      .reduce((sum,pay)=>sum+pay.advanceBalancePaise,0);
+    if (openAdvance>0&&advanceRecoveryPaise!==openAdvance) {
+      warnings.push(`Final bill: advance recovery set to 100% open advance ${openAdvance} paise (T078)`);
+      advanceRecoveryPaise=openAdvance;
+    }
+  }
   const fimRecoveryPaise=intPaise(data.fimRecoveryPaise,"fimRecoveryPaise")||0;
   const otherRecoveriesPaise=(intPaise(data.otherRecoveriesPaise,"otherRecoveriesPaise")||0)
     +(intPaise(data.penaltyPaise,"penaltyPaise")||0);
@@ -1999,7 +2322,12 @@ function computeBill(store,companyId,data,excludeBillId=null){
     if (msmeDueDate<dueDate) { warnings.push(`MSME due date capped at ${cap} days from acceptance: ${msmeDueDate} (VERIFY WITH CA)`);
       dueDate=msmeDueDate; }
   }
+  const bsxVariancePaise=varianceSplit(store,companyId,branch.id,lines);
   const totals={ basicPaise,poValuePaise:sum("poValuePaise"),variancePaise:sum("variancePaise"),
+    priceVariancePaise:sum("priceVariancePaise"),fxVariancePaise:sum("fxVariancePaise"),
+    bsxVariancePaise,prdVariancePaise:sum("priceVariancePaise")-bsxVariancePaise,
+    freightClearingPaise:sum("freightClearingPaise"),
+    plannedFreightPaise:sum("plannedFreightPaise"),
     cgstPaise:sum("cgstPaise"),sgstPaise:sum("sgstPaise"),igstPaise:sum("igstPaise"),gstPaise,
     eligibleGstPaise:sum("eligibleGstPaise"),blockedGstPaise:sum("blockedGstPaise"),
     grossPaise,retentionPaise,securityDepositPaise,advanceRecoveryPaise,fimRecoveryPaise,
@@ -2008,9 +2336,14 @@ function computeBill(store,companyId,data,excludeBillId=null){
   const journalPreview=[];
   const jp=(glKey,dr,cr)=>{ if(dr||cr) journalPreview.push({glKey,drPaise:dr,crPaise:cr}); };
   jp("WRX (GRNI)",totals.poValuePaise,0);
+  jp("FR1 (Freight Clearing)",totals.freightClearingPaise,0);
   if (!lines.some((l)=>l.grnItem||l.sesItem||l.poItem)) jp("Expense/Asset (NPO)",basicPaise,0);
-  if (totals.variancePaise>0) jp("PRD (Price Difference)",totals.variancePaise,0);
-  if (totals.variancePaise<0) jp("PRD (Price Difference)",0,-totals.variancePaise);
+  if (totals.bsxVariancePaise>0) jp("BSX (Inventory MAP)",totals.bsxVariancePaise,0);
+  if (totals.bsxVariancePaise<0) jp("BSX (Inventory MAP)",0,-totals.bsxVariancePaise);
+  if (totals.prdVariancePaise>0) jp("PRD (Price Difference)",totals.prdVariancePaise,0);
+  if (totals.prdVariancePaise<0) jp("PRD (Price Difference)",0,-totals.prdVariancePaise);
+  if (totals.fxVariancePaise>0) jp("KDM (Exchange Difference)",totals.fxVariancePaise,0);
+  if (totals.fxVariancePaise<0) jp("KDM (Exchange Difference)",0,-totals.fxVariancePaise);
   jp("TXI Input CGST",sum("eligibleCgstPaise"),0); jp("TXI Input SGST",sum("eligibleSgstPaise"),0);
   jp("TXI Input IGST",sum("eligibleIgstPaise"),0);
   jp("Blocked ITC to cost (17(5))",totals.blockedGstPaise,0);
@@ -2019,7 +2352,7 @@ function computeBill(store,companyId,data,excludeBillId=null){
   jp("ADV (Vendor Advance recovery)",0,advanceRecoveryPaise);
   jp("FIM/Other recoveries",0,fimRecoveryPaise+otherRecoveriesPaise);
   jp("TXR (GST RCM Payable)",0,totals.rcmGstPaise);
-  return { vendor,branch,docType,isRcm,vendorInvoiceNo,vendorInvoiceDate,vendorInvoiceFy,
+  return { vendor,branch,docType,isRcm,fx,isFinalBill,vendorInvoiceNo,vendorInvoiceDate,vendorInvoiceFy,
     postingDate,irn,lines,totals,tds,blockReasons,warnings,enteredGrossPaise,enteredDiffPaise,
     smallLimit,paymentTermsDays,dueDate,msmeDueDate,acceptanceDate,retentionPercent,
     placeOfSupplyStateCode:branch.stateCode||null,
@@ -2042,7 +2375,8 @@ function billFieldsFromComputed(c,data){
   return { docType:c.docType,isRcm:c.isRcm,vendorInvoiceNo:c.vendorInvoiceNo,
     vendorInvoiceDate:c.vendorInvoiceDate,vendorInvoiceFy:c.vendorInvoiceFy,
     postingDate:c.postingDate,irn:c.irn,irnDate:dateOrNull(data.irnDate,"irnDate"),
-    currency:upper(data.currency,3)||"INR",paymentTermsDays:c.paymentTermsDays,
+    currency:c.fx.currency,exchangeRate:c.fx.exchangeRate,isFinalBill:c.isFinalBill,
+    paymentTermsDays:c.paymentTermsDays,
     dueDate:c.dueDate,msmeDueDate:c.msmeDueDate,
     placeOfSupplyStateCode:c.placeOfSupplyStateCode,posRuleUsed:c.posRuleUsed,
     enteredGrossPaise:c.enteredGrossPaise,...c.totals,
@@ -2057,7 +2391,11 @@ function storeBillLines(store,companyId,bill,c){
     grnItemId:l.grnItem?l.grnItem.id:null,sesItemId:l.sesItem?l.sesItem.id:null,
     itemId:l.item?l.item.id:(l.poItem&&l.poItem.itemId)||null,shortText:l.shortText,
     qty:l.qty,uom:l.uom,unitPricePaise:l.unitPricePaise,priceUnit:l.priceUnit,
-    basicPaise:l.basicPaise,poValuePaise:l.poValuePaise,variancePaise:l.variancePaise,
+    basicPaise:l.basicPaise,foreignBasicPaise:l.foreignBasicPaise,taxInclusive:!!l.taxInclusive,
+    plannedFreightPaise:l.plannedFreightPaise||0,freightClearingPaise:l.freightClearingPaise||0,
+    priceVariancePaise:l.priceVariancePaise||0,fxVariancePaise:l.fxVariancePaise||0,
+    bsxVariancePaise:l.bsxVariancePaise||0,isFreight:!!l.isFreight,
+    poValuePaise:l.poValuePaise,variancePaise:l.variancePaise,
     gstRatePercent:l.gstRatePercent,cgstPaise:l.cgstPaise,sgstPaise:l.sgstPaise,
     igstPaise:l.igstPaise,gstPaise:l.gstPaise,itcEligibility:l.itcEligibility,
     itcPercent:l.itcPercent,eligibleGstPaise:l.eligibleGstPaise,
@@ -2073,16 +2411,15 @@ function storeBillLines(store,companyId,bill,c){
 function createBill(store,actor,companyId,data){
   ensureP2P(store);
   return store.transaction(()=>{
-    if (data.idempotencyKey) { const dup=store.p2pBills.find((x)=>x.companyId===companyId
-      && x.idempotencyKey===data.idempotencyKey);
-      if (dup) return { bill:billView(store,dup),idempotent:true }; }
+    const dupBill=checkIdempotent(store.p2pBills,companyId,data);
+    if (dupBill) return { bill:billView(store,dupBill), idempotent:true };
     const c=computeBill(store,companyId,data);
     const bill={ id:uid(),companyId,branchId:c.branch.id,vendorId:c.vendor.id,
       number:null,tmpNumber:"TMP-BILL-"+uid().slice(0,8).toUpperCase(),
       ...billFieldsFromComputed(c,data),status:"DRAFT",paymentHold:bool(data.paymentHold),
       paidAmountPaise:0,voucherId:null,reversalOfId:null,reversedById:null,
       createdBy:actor.id,postedBy:null,releasedBy:null,releaseReason:null,
-      input:data,idempotencyKey:str(data.idempotencyKey,100)||null,
+      input:data,idempotencyKey:str(data.idempotencyKey,100)||null,requestHash:data.idempotencyKey?requestHash(data):null,
       isDeleted:false,version:1,createdAt:nowISO(),updatedAt:nowISO() };
     store.p2pBills.push(bill); storeBillLines(store,companyId,bill,c);
     store.audit(actor,"p2p.bill.create","p2p_bill",bill.id,null,
@@ -2097,11 +2434,12 @@ function refreshPoItemInvoiced(it){
   it.status=invoiced>=ordered?"FULLY_INVOICED":invoiced>0?"PARTIALLY_INVOICED"
     :received>=ordered?"FULLY_RECEIVED":received>0?"PARTIALLY_RECEIVED":"OPEN";
 }
-function postBill(store,actor,billId){
+function postBill(store,actor,billId,opts={}){
   ensureP2P(store);
   return store.transaction(()=>{
     const bill=store.p2pBills.find((x)=>x.id===billId && !x.isDeleted);
     if (!bill) throw new HttpError(404,"Not found");
+    assertVersion(bill, opts);
     if (bill.status!=="DRAFT") throw new HttpError(409,`Cannot post bill in ${bill.status}`);
     const data=bill.input||{};
     const c=computeBill(store,bill.companyId,{...data,vendorId:bill.vendorId,
@@ -2123,8 +2461,18 @@ function postBill(store,actor,billId){
         : debitLedgerFor(store,cid,{accountAssignmentCat:l.accountAssignmentCat,glLedgerId:l.glLedgerId}),
         l.basicPaise);
     const prd=led("Purchase Price Variance","Indirect Expenses","Expenses",false);
-    if (t.variancePaise>0) add(dr,prd,t.variancePaise);
-    if (t.variancePaise<0) add(cr,prd,-t.variancePaise);
+    if (t.freightClearingPaise) add(dr,freightClearingLedger(store,cid),t.freightClearingPaise);
+    /* J.1c BSX/PRD split; J.7 KDM exchange difference. */
+    for (const l of c.lines) if (l.bsxVariancePaise) {
+      const invLed=debitLedgerFor(store,cid,l.poItem);
+      if (l.bsxVariancePaise>0) add(dr,invLed,l.bsxVariancePaise);
+      else add(cr,invLed,-l.bsxVariancePaise);
+    }
+    if (t.prdVariancePaise>0) add(dr,prd,t.prdVariancePaise);
+    if (t.prdVariancePaise<0) add(cr,prd,-t.prdVariancePaise);
+    const kdm=led("Exchange Gain/Loss (KDM)","Indirect Expenses","Expenses",false);
+    if (t.fxVariancePaise>0) add(dr,kdm,t.fxVariancePaise);
+    if (t.fxVariancePaise<0) add(cr,kdm,-t.fxVariancePaise);
     add(dr,led("Input CGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleCgstPaise,0));
     add(dr,led("Input SGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleSgstPaise,0));
     add(dr,led("Input IGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleIgstPaise,0));
@@ -2147,6 +2495,7 @@ function postBill(store,actor,billId){
       idempotencyKey:"bill:"+bill.id});
     bill.voucherId=voucher.id;
     for (const l of c.lines) {
+      if (l.isFreight) continue;   // freight bill does not consume material qty
       if (l.grnItem) { l.grnItem.invoicedQty=fmtQty(qtyMilliAllowZero(l.grnItem.invoicedQty)+l.qtyMilli);
         l.grnItem.version=(l.grnItem.version||1)+1; l.grnItem.updatedAt=nowISO(); }
       if (l.sesItem) { l.sesItem.invoicedQty=fmtQty(qtyMilliAllowZero(l.sesItem.invoicedQty)+l.qtyMilli);
@@ -2154,6 +2503,37 @@ function postBill(store,actor,billId){
       if (l.poItem) { l.poItem.invoicedQty=fmtQty(qtyMilliAllowZero(l.poItem.invoicedQty)+l.qtyMilli);
         refreshPoItemInvoiced(l.poItem); l.poItem.version=(l.poItem.version||1)+1;
         l.poItem.updatedAt=nowISO(); }
+    }
+    /* BSX inventory value adjustment (qty unchanged, MAP revalues). */
+    for (const l of c.lines) if (l.bsxVariancePaise&&l.grnItem)
+      inventoryMove(store,actor,{companyId:cid,branchId:bill.branchId,
+        storageLocation:l.grnItem.storageLocation,itemId:l.grnItem.itemId,
+        itemKey:l.grnItem.itemId||("TXT:"+String(l.grnItem.shortText).toUpperCase()),
+        shortText:l.grnItem.shortText,uom:l.grnItem.uom,qtyMilliDelta:0,
+        valuePaiseDelta:l.bsxVariancePaise,docType:"BILL-VAR",docId:bill.id,
+        date:bill.postingDate});
+    /* Advance recovery consumes open advance balances (FIFO); reversal
+       restores from bill.advanceAllocations. */
+    bill.advanceAllocations=[];
+    if (t.advanceRecoveryPaise>0) {
+      let remaining=t.advanceRecoveryPaise;
+      const poIds=new Set(c.lines.map((l)=>l.poId).filter(Boolean));
+      const openAdvances=store.p2pPayments.filter((pay)=>pay.companyId===cid
+        &&pay.vendorId===bill.vendorId&&pay.docType==="PAY-ADV"&&!pay.isDeleted
+        &&["POSTED","CLEARED"].includes(pay.status)&&(pay.advanceBalancePaise||0)>0
+        &&(!pay.poId||poIds.has(pay.poId)))
+        .sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
+      if (data.advancePaymentId) openAdvances.sort((a,b)=>
+        (b.id===data.advancePaymentId)-(a.id===data.advancePaymentId));
+      for (const adv of openAdvances) {
+        if (remaining<=0) break;
+        const take=Math.min(remaining,adv.advanceBalancePaise);
+        adv.advanceBalancePaise-=take; adv.version=(adv.version||1)+1; adv.updatedAt=nowISO();
+        bill.advanceAllocations.push({advancePaymentId:adv.id,amountPaise:take});
+        remaining-=take;
+      }
+      if (remaining>0) c.warnings.push(
+        `Advance recovery ${remaining} paise has no open advance balance (unlinked)`);
     }
     if (t.retentionPaise) store.p2pRetentionLedger.push({ id:uid(),companyId:cid,
       billId:bill.id,vendorId:bill.vendorId,docType:"RETENTION",amountPaise:t.retentionPaise,
@@ -2173,6 +2553,7 @@ function transitionBill(store,actor,billId,action,data={}){
   return store.transaction(()=>{
     const bill=store.p2pBills.find((x)=>x.id===billId && !x.isDeleted);
     if (!bill) throw new HttpError(404,"Not found");
+    assertVersion(bill, data);
     const old=bill.status; let voucher=null;
     if (action==="release") {
       if (bill.status!=="POSTED_BLOCKED") throw new HttpError(409,`Cannot release bill in ${bill.status}`);
@@ -2190,6 +2571,7 @@ function transitionBill(store,actor,billId,action,data={}){
       if ((bill.paidAmountPaise||0)>0) throw new HttpError(409,"Bill has payments; use credit/debit note (P6)");
       if (!["Approver","Admin"].includes(actor.role)) throw new HttpError(403,"Bill reversal needs Approver/Admin");
       for (const bi of billItemsOf(store,bill.id)) {
+        if (bi.isFreight) continue;
         const q=qtyMilliAllowZero(bi.qty);
         const gi=bi.grnItemId&&store.p2pGrnItems.find((x)=>x.id===bi.grnItemId);
         if (gi) gi.invoicedQty=fmtQty(Math.max(0,qtyMilliAllowZero(gi.invoicedQty)-q));
@@ -2205,6 +2587,11 @@ function transitionBill(store,actor,billId,action,data={}){
         billId:bill.id,vendorId:bill.vendorId,docType:"RETENTION_REVERSAL",
         amountPaise:-bill.retentionPaise,balancePaise:0,status:"REVERSED",
         date:bill.postingDate,isDeleted:false,version:1,createdAt:nowISO(),updatedAt:nowISO() });
+      for (const alloc of bill.advanceAllocations||[]) {
+        const adv=store.p2pPayments.find((x)=>x.id===alloc.advancePaymentId);
+        if (adv) { adv.advanceBalancePaise=(adv.advanceBalancePaise||0)+alloc.amountPaise;
+          adv.version=(adv.version||1)+1; adv.updatedAt=nowISO(); }
+      }
       bill.status="REVERSED"; bill.reversedById=voucher?voucher.id:null;
     } else throw new HttpError(404,"Unknown bill action");
     bill.version=(bill.version||1)+1; bill.updatedAt=nowISO();
@@ -2284,9 +2671,8 @@ function refreshBillPaidStatus(bill) {
 function createReturn(store, actor, companyId, data) {
   ensureP2P(store);
   return store.transaction(()=>{
-    if (data.idempotencyKey) { const dup=store.p2pGrns.find((x)=>x.companyId===companyId
-      && x.idempotencyKey===data.idempotencyKey);
-      if (dup) return { grn: grnView(store,dup), idempotent:true }; }
+    const dupReturn=checkIdempotent(store.p2pGrns,companyId,data);
+    if (dupReturn) return { grn: grnView(store,dupReturn), idempotent:true };
     if (!Array.isArray(data.items) || !data.items.length)
       throw new HttpError(400,"Return needs at least 1 item");
     const docDate = dateOrNull(data.docDate,"docDate") || nowISO().slice(0,10);
@@ -2310,7 +2696,9 @@ function createReturn(store, actor, companyId, data) {
       const poItem = store.p2pPoItems.find((x)=>x.id===gi.poItemId);
       const valuePaise = qtyMilliAllowZero(gi.acceptedQty)
         ? roundHalfUpDiv(gi.valuePaise*qty, qtyMilliAllowZero(gi.acceptedQty)) : 0;
-      return { raw, gi, grn, poItem, qty, valuePaise };
+      const plannedFreightPaise = qtyMilliAllowZero(gi.acceptedQty)
+        ? roundHalfUpDiv((gi.plannedFreightPaise||0)*qty, qtyMilliAllowZero(gi.acceptedQty)) : 0;
+      return { raw, gi, grn, poItem, qty, valuePaise, plannedFreightPaise };
     });
     const first = lines[0].grn;
     if (lines.some((l)=>l.grn.poId!==first.poId))
@@ -2325,7 +2713,7 @@ function createReturn(store, actor, companyId, data) {
       headerText: str(data.reason,500), status:"DRAFT",
       totalValuePaise: lines.reduce((s,l)=>s+l.valuePaise,0), voucherId:null,
       reversalOfId:first.id, reversedById:null, createdBy:actor.id, postedBy:null,
-      idempotencyKey: str(data.idempotencyKey,100)||null,
+      idempotencyKey: str(data.idempotencyKey,100)||null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
     store.p2pGrns.push(ret);
     lines.forEach((l,idx)=>store.p2pGrnItems.push({ id:uid(), companyId, grnId:ret.id,
@@ -2335,7 +2723,7 @@ function createReturn(store, actor, companyId, data) {
       rejectionReason:null, storageLocation:l.gi.storageLocation,
       batchNo:l.gi.batchNo, serialNo:l.gi.serialNo, stockType:l.gi.stockType,
       unitCostPaise: l.qty?roundHalfUpDiv(l.valuePaise*1000,l.qty):0,
-      valuePaise:l.valuePaise, invoicedQty:"0",
+      valuePaise:l.valuePaise, plannedFreightPaise:l.plannedFreightPaise||0, invoicedQty:"0",
       overDeliveryOverrideApproved:false, overrideReason:null,
       remarks:str(data.reason,500), isDeleted:false, version:1,
       createdAt:nowISO(), updatedAt:nowISO() }));
@@ -2344,11 +2732,12 @@ function createReturn(store, actor, companyId, data) {
     return { grn: grnView(store,ret) };
   });
 }
-function postReturn(store, actor, grnId) {
+function postReturn(store, actor, grnId, data = {}) {
   ensureP2P(store);
   return store.transaction(()=>{
     const ret = store.p2pGrns.find((x)=>x.id===grnId && !x.isDeleted);
     if (!ret) throw new HttpError(404,"Not found");
+    assertVersion(ret, data);
     if (ret.docType!=="GRN-RET") throw new HttpError(409,"Not a return document; use GRN post");
     if (ret.status!=="DRAFT") throw new HttpError(409,`Cannot post return in ${ret.status}`);
     const items = grnItemsOf(store,ret.id);
@@ -2360,9 +2749,15 @@ function postReturn(store, actor, grnId) {
       crByLedger.set(led.id,(crByLedger.get(led.id)||0)+gi.valuePaise); }
     let voucher = null;
     if (ret.totalValuePaise>0) {
-      const lines = [{ledgerId:grniLedger(store,ret.companyId).id,
-        debitPaise:ret.totalValuePaise, creditPaise:0}]
-        .concat([...crByLedger.entries()].map(([ledgerId,amt])=>
+      const plannedTotal=items.reduce((sum,gi)=>sum+(gi.plannedFreightPaise||0),0);
+      const lines = [];
+      if (ret.totalValuePaise-plannedTotal>0)
+        lines.push({ledgerId:grniLedger(store,ret.companyId).id,
+          debitPaise:ret.totalValuePaise-plannedTotal, creditPaise:0});
+      if (plannedTotal>0)
+        lines.push({ledgerId:freightClearingLedger(store,ret.companyId).id,
+          debitPaise:plannedTotal, creditPaise:0});
+      lines.push(...[...crByLedger.entries()].map(([ledgerId,amt])=>
           ({ledgerId,debitPaise:0,creditPaise:amt})));
       voucher = postJournal(store,actor,{companyId:ret.companyId,date:ret.postingDate,
         series:"GRN",type:"Return to Vendor",source:"p2p",
@@ -2392,7 +2787,7 @@ function postReturn(store, actor, grnId) {
 const noteItemsOf = (store,id)=>store.p2pNoteItems.filter((i)=>i.noteId===id && !i.isDeleted)
   .sort((a,b)=>a.itemNo-b.itemNo);
 function noteView(store,n){ const vendor=store.p2pVendors.find((x)=>x.id===n.vendorId);
-  return { ...n, vendorCode:vendor&&vendor.code, vendorName:vendor&&vendor.name,
+  return { ...publicDoc(n), vendorCode:vendor&&vendor.code, vendorName:vendor&&vendor.name,
     items:noteItemsOf(store,n.id) }; }
 function computeNote(store, companyId, data, excludeNoteId=null) {
   ensureP2P(store);
@@ -2441,7 +2836,13 @@ function computeNote(store, companyId, data, excludeNoteId=null) {
     const poValuePaise = billItem && qtyMilliAllowZero(billItem.qty)
       ? roundHalfUpDiv(billItem.poValuePaise*qtyMilliVal, qtyMilli(billItem.qty))
       : grnItem && qtyMilliAllowZero(grnItem.acceptedQty)
-        ? roundHalfUpDiv(grnItem.valuePaise*qtyMilliVal, qtyMilliAllowZero(grnItem.acceptedQty)) : 0;
+        ? roundHalfUpDiv((grnItem.valuePaise-(grnItem.plannedFreightPaise||0))*qtyMilliVal,
+            qtyMilliAllowZero(grnItem.acceptedQty)) : 0;
+    const plannedFreightPaise = billItem && qtyMilliAllowZero(billItem.qty)
+      ? roundHalfUpDiv((billItem.plannedFreightPaise||0)*qtyMilliVal, qtyMilli(billItem.qty))
+      : grnItem && qtyMilliAllowZero(grnItem.acceptedQty)
+        ? roundHalfUpDiv((grnItem.plannedFreightPaise||0)*qtyMilliVal,
+            qtyMilliAllowZero(grnItem.acceptedQty)) : 0;
     const gstRatePercent = decimal(raw.gstRatePercent,"gstRatePercent",{max:100})
       ?? (billItem?String(billItem.gstRatePercent):"0");
     const gstPaise = pctOfPaise(basicPaise, gstRatePercent);
@@ -2464,7 +2865,7 @@ function computeNote(store, companyId, data, excludeNoteId=null) {
       shortText: str(raw.shortText,200)||(billItem&&billItem.shortText)||(grnItem&&grnItem.shortText)||"Note item",
       qty:fmtQty(qtyMilliVal), qtyMilli:qtyMilliVal,
       uom: upper(raw.uom,10)||(billItem&&billItem.uom)||"NOS",
-      unitPricePaise, priceUnit, basicPaise, poValuePaise,
+      unitPricePaise, priceUnit, basicPaise, poValuePaise, plannedFreightPaise,
       variancePaise: basicPaise-poValuePaise, gstRatePercent,
       cgstPaise, sgstPaise, igstPaise, gstPaise,
       eligibleCgstPaise, eligibleSgstPaise, eligibleIgstPaise,
@@ -2479,6 +2880,7 @@ function computeNote(store, companyId, data, excludeNoteId=null) {
   if (bills.some((b)=>(b.paidAmountPaise||0)>0) && tdsAdjustmentPaise>0)
     warnings.push("TDS adjustment on a paid bill: verify challan not already paid (N05, VERIFY WITH CA)");
   const totals = { basicPaise, poValuePaise:sum("poValuePaise"),
+    plannedFreightPaise:sum("plannedFreightPaise"),
     variancePaise:sum("variancePaise"), cgstPaise:sum("cgstPaise"),
     sgstPaise:sum("sgstPaise"), igstPaise:sum("igstPaise"), gstPaise,
     eligibleGstPaise:sum("eligibleGstPaise"), blockedGstPaise:sum("blockedGstPaise"),
@@ -2489,9 +2891,8 @@ function computeNote(store, companyId, data, excludeNoteId=null) {
 function createNote(store, actor, companyId, data) {
   ensureP2P(store);
   return store.transaction(()=>{
-    if (data.idempotencyKey) { const dup=store.p2pNotes.find((x)=>x.companyId===companyId
-      && x.idempotencyKey===data.idempotencyKey);
-      if (dup) return { note: noteView(store,dup), idempotent:true }; }
+    const dupNote=checkIdempotent(store.p2pNotes,companyId,data);
+    if (dupNote) return { note: noteView(store,dupNote), idempotent:true };
     const c = computeNote(store, companyId, data);
     const note = { id:uid(), companyId, branchId:c.branch.id, vendorId:c.vendor.id,
       docType:c.docType, number:null, tmpNumber:"TMP-NOTE-"+uid().slice(0,8).toUpperCase(),
@@ -2503,7 +2904,7 @@ function createNote(store, actor, companyId, data) {
       reason:str(data.reason,500), postingDate:c.postingDate, affectsQty:c.affectsQty,
       ...c.totals, status:"DRAFT", voucherId:null, reversalOfId:null, reversedById:null,
       createdBy:actor.id, submittedBy:null, approvedBy:null, postedBy:null,
-      input:data, idempotencyKey:str(data.idempotencyKey,100)||null,
+      input:data, idempotencyKey:str(data.idempotencyKey,100)||null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
     store.p2pNotes.push(note);
     c.lines.forEach((l,idx)=>store.p2pNoteItems.push({ id:uid(), companyId, noteId:note.id,
@@ -2511,7 +2912,8 @@ function createNote(store, actor, companyId, data) {
       originalGrnItemId:l.grnItem?l.grnItem.id:null,
       poItemId:l.poItem?l.poItem.id:null, shortText:l.shortText, qty:l.qty, uom:l.uom,
       unitPricePaise:l.unitPricePaise, priceUnit:l.priceUnit, basicPaise:l.basicPaise,
-      poValuePaise:l.poValuePaise, variancePaise:l.variancePaise,
+      poValuePaise:l.poValuePaise, plannedFreightPaise:l.plannedFreightPaise||0,
+      variancePaise:l.variancePaise,
       gstRatePercent:l.gstRatePercent, cgstPaise:l.cgstPaise, sgstPaise:l.sgstPaise,
       igstPaise:l.igstPaise, gstPaise:l.gstPaise,
       eligibleGstPaise:l.eligibleGstPaise, blockedGstPaise:l.blockedGstPaise,
@@ -2526,6 +2928,7 @@ function transitionNote(store, actor, noteId, action, data={}) {
   return store.transaction(()=>{
     const note = store.p2pNotes.find((x)=>x.id===noteId && !x.isDeleted);
     if (!note) throw new HttpError(404,"Not found");
+    assertVersion(note, data);
     const old = note.status; let voucher=null;
     if (action==="submit") {
       if (note.status!=="DRAFT") throw new HttpError(409,`Cannot submit note in ${note.status}`);
@@ -2566,8 +2969,9 @@ function transitionNote(store, actor, noteId, action, data={}) {
           for (const l of c.lines) {
             const led2 = l.poItem ? debitLedgerFor(store,cid,l.poItem)
               : led("Inventory - Stock in Hand","Current Assets","Assets");
-            add(cr,led2,l.poValuePaise||l.basicPaise);
+            add(cr,led2,(l.poValuePaise||l.basicPaise)+(l.plannedFreightPaise||0));
           }
+          if (t.plannedFreightPaise) add(dr,freightClearingLedger(store,cid),t.plannedFreightPaise);
           if (t.variancePaise>0) add(cr,prd,t.variancePaise);
           if (t.variancePaise<0) add(dr,prd,-t.variancePaise);
         } else add(cr,prd,t.basicPaise);
@@ -2596,7 +3000,7 @@ function transitionNote(store, actor, noteId, action, data={}) {
                   storageLocation:l.grnItem.storageLocation,itemId:l.grnItem.itemId,
                   itemKey:l.grnItem.itemId||("TXT:"+l.grnItem.shortText.toUpperCase()),
                   shortText:l.grnItem.shortText,uom:l.uom,qtyMilliDelta:-l.qtyMilli,
-                  valuePaiseDelta:-l.poValuePaise,docType:"DN-RET",docId:note.id,date:note.postingDate});
+                  valuePaiseDelta:-(l.poValuePaise+(l.plannedFreightPaise||0)),docType:"DN-RET",docId:note.id,date:note.postingDate});
             }
             refreshPoItemInvoiced(l.poItem);
             l.poItem.version=(l.poItem.version||1)+1; l.poItem.updatedAt=nowISO(); }
@@ -2630,16 +3034,18 @@ function transitionNote(store, actor, noteId, action, data={}) {
 /* ---- Payments & advances ---- */
 const allocsOf = (store,id)=>store.p2pPaymentAllocs.filter((a)=>a.paymentId===id && !a.isDeleted);
 function paymentView(store,p){ const vendor=store.p2pVendors.find((x)=>x.id===p.vendorId);
-  return { ...p, vendorCode:vendor&&vendor.code, vendorName:vendor&&vendor.name,
+  return { ...publicDoc(p), vendorCode:vendor&&vendor.code, vendorName:vendor&&vendor.name,
     allocations:allocsOf(store,p.id) }; }
 function validatePayment(store, companyId, data, excludePaymentId=null) {
   const vendor = p6Vendor(store, companyId, data.vendorId);
   if (vendor.status!=="Active") throw new HttpError(409,"Vendor is blocked (V09/Y02)");
+  if (vendor.bankChangeHold && data.docType!=="PAY-ADV-ADJ")
+    throw new HttpError(409,"Vendor bank change pending approval; payment on bank hold (T056)");
   const branch = resolveBranch(store, companyId, data.branchId||data.branchCode);
   const docType = oneOf(data.docType, PAY_TYPES, "docType", "PAY-BILL");
   const postingDate = dateOrNull(data.postingDate,"postingDate") || nowISO().slice(0,10);
   if (postingDate > nowISO().slice(0,10)) throw new HttpError(400,"postingDate cannot be in future (Y08)");
-  const mode = oneOf(data.mode,["NEFT","RTGS","IMPS","UPI","CHEQUE","CASH","CLEARING"],"mode",
+  const mode = oneOf(data.mode,["NEFT","RTGS","IMPS","UPI","CHEQUE","CASH","CLEARING","SWIFT","WIRE"],"mode",
     docType==="PAY-ADV-ADJ"?"CLEARING":"NEFT");
   const amountPaise = intPaise(data.amountPaise,"amountPaise");
   if (!amountPaise) throw new HttpError(400,"amountPaise must be > 0");
@@ -2705,18 +3111,31 @@ function validatePayment(store, companyId, data, excludePaymentId=null) {
     if (amountPaise > threshold) { tdsPaise = pctOfPaise(amountPaise, rate);
       tdsBaseCoveredPaise = amountPaise; }
   }
-  const netCashPaise = docType==="PAY-ADV-ADJ" ? 0 : amountPaise - tdsPaise;
+  /* J.7 payment FX: amountPaise = INR payable settled; foreignAmountPaise
+     = foreign minor units actually paid; net cash at payment rate;
+     difference is exchange gain/loss (KDM). */
+  const fx = fxRate(data, data.currency || vendor.currency);
+  const foreignAmountPaise = intPaise(data.foreignAmountPaise ?? data.amountForeignPaise,
+    "foreignAmountPaise");
+  let netCashPaise = docType==="PAY-ADV-ADJ" ? 0 : amountPaise - tdsPaise;
+  let fxGainLossPaise = 0;
+  if (fx.currency!=="INR" && docType!=="PAY-ADV-ADJ") {
+    if (!foreignAmountPaise)
+      throw new HttpError(400,"foreignAmountPaise (foreign minor units) is required for FX payment");
+    netCashPaise = fxToInrPaise(foreignAmountPaise, fx.rateScaled);
+    fxGainLossPaise = amountPaise - tdsPaise - netCashPaise;
+  }
   if (netCashPaise < 0) throw new HttpError(422,"TDS exceeds payment amount");
   return { vendor, branch, docType, postingDate, mode, amountPaise, utrNo,
     checked, billAllocPaise, advAllocPaise, tdsSection:section, tdsPaise,
-    tdsBaseCoveredPaise, netCashPaise, warnings };
+    tdsBaseCoveredPaise, netCashPaise, fx, foreignAmountPaise, fxGainLossPaise,
+    warnings };
 }
 function createPayment(store, actor, companyId, data) {
   ensureP2P(store);
   return store.transaction(()=>{
-    if (data.idempotencyKey) { const dup=store.p2pPayments.find((x)=>x.companyId===companyId
-      && x.idempotencyKey===data.idempotencyKey);
-      if (dup) return { payment: paymentView(store,dup), idempotent:true }; }
+    const dupPayment=checkIdempotent(store.p2pPayments,companyId,data);
+    if (dupPayment) return { payment: paymentView(store,dupPayment), idempotent:true };
     const c = validatePayment(store, companyId, data);
     const bank = c.docType==="PAY-ADV-ADJ" ? null : bankLedgerFor(store, companyId, data);
     const pay = { id:uid(), companyId, branchId:c.branch.id, vendorId:c.vendor.id,
@@ -2724,7 +3143,9 @@ function createPayment(store, actor, companyId, data) {
       postingDate:c.postingDate, paymentDate:dateOrNull(data.paymentDate,"paymentDate")||c.postingDate,
       mode:c.mode, bankLedgerId:bank?bank.id:null, bankLedgerName:bank?bank.name:null,
       utrNo:c.utrNo, instrumentDate:dateOrNull(data.instrumentDate,"instrumentDate"),
-      currency:upper(data.currency,3)||"INR", amountPaise:c.amountPaise,
+      currency:c.fx.currency, exchangeRate:c.fx.exchangeRate,
+      foreignAmountPaise:c.foreignAmountPaise, fxGainLossPaise:c.fxGainLossPaise,
+      amountPaise:c.amountPaise,
       tdsSection:c.tdsSection, tdsPaise:c.tdsPaise,
       tdsBaseCoveredPaise:c.tdsBaseCoveredPaise, netCashPaise:c.netCashPaise,
       advanceBalancePaise: c.docType==="PAY-ADV" ? c.amountPaise : 0,
@@ -2732,7 +3153,7 @@ function createPayment(store, actor, companyId, data) {
       reversalOfId:null, reversedById:null, clearedDate:null,
       createdBy:actor.id, submittedBy:null, checkedBy:null, approvedBy:null, postedBy:null,
       narration:str(data.narration,500)||null, input:data,
-      idempotencyKey:str(data.idempotencyKey,100)||null,
+      idempotencyKey:str(data.idempotencyKey,100)||null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
     store.p2pPayments.push(pay);
     c.checked.forEach((a)=>store.p2pPaymentAllocs.push({ id:uid(), companyId,
@@ -2750,6 +3171,7 @@ function transitionPayment(store, actor, paymentId, action, data={}) {
   return store.transaction(()=>{
     const pay = store.p2pPayments.find((x)=>x.id===paymentId && !x.isDeleted);
     if (!pay) throw new HttpError(404,"Not found");
+    assertVersion(pay, data);
     const old = pay.status; let voucher=null;
     if (action==="submit") {
       if (pay.status!=="DRAFT") throw new HttpError(409,`Cannot submit payment in ${pay.status}`);
@@ -2794,6 +3216,10 @@ function transitionPayment(store, actor, paymentId, action, data={}) {
           || bankLedgerFor(store,cid,pay.input||{});
         add(cr,bank,pay.netCashPaise);
         add(cr,led("TDS Payable","Duties & Taxes","Liabilities"),pay.tdsPaise);
+        const kdm=led("Exchange Gain/Loss (KDM)","Indirect Expenses","Expenses",false);
+        if (c.fxGainLossPaise>0) add(cr,kdm,c.fxGainLossPaise);
+        if (c.fxGainLossPaise<0) add(dr,kdm,-c.fxGainLossPaise);
+        pay.fxGainLossPaise=c.fxGainLossPaise; pay.netCashPaise=c.netCashPaise;
       }
       const lines=[...dr.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:amt,creditPaise:0}))
         .concat([...cr.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:0,creditPaise:amt})));
@@ -2860,6 +3286,8 @@ function releaseRetention(store, actor, retentionId, data={}) {
     const vendor = p6Vendor(store, row.companyId, row.vendorId);
     const postingDate = dateOrNull(data.postingDate,"postingDate") || nowISO().slice(0,10);
     const toPayables = bool(data.toPayables);
+    if (vendor.bankChangeHold && !toPayables)
+      throw new HttpError(409,"Vendor bank change pending approval; retention release on bank hold (T056)");
     const bank = toPayables ? null : bankLedgerFor(store, row.companyId, data);
     const cid=row.companyId;
     const retLed = ensureLedger(store,cid,"Retention Payable","Current Liabilities","Liabilities");
@@ -2911,7 +3339,7 @@ function importLegacy(store,actor,companyId,data,{dryRun=false,idempotencyKey=nu
   if(!dryRun&&key){
     const dup=store.p2pMigrationBatches.find(b=>b.companyId===companyId&&b.idempotencyKey===key);
     if(dup){
-      if(dup.payloadHash!==hash) throw new HttpError(409,"Idempotency-Key payload mismatch");
+      if(dup.payloadHash!==hash) throw new HttpError(409,"Idempotency-Key payload mismatch","P2P_IDEMPOTENCY_MISMATCH");
       return {...dup,idempotent:true};
     }
   }
@@ -2987,7 +3415,7 @@ module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   upsertConfig, publicVendor, listPage, gstinChecksumOk,
   upsertBudget, createPR, transitionPR, prView, openPrItems,
   createPO, updatePO, transitionPO, poView, openPoItems, docFlow, pricePo,
-  createGRN, postGRN, reverseGRN, grnView, createSES, transitionSES, sesView, fimReconciliation,
+  createGRN, postGRN, reverseGRN, grnView, issueStock, createSES, transitionSES, sesView, fimReconciliation,
   upsertTdsSection, simulateBill, createBill, postBill, transitionBill, billView, openBillableItems,
   createReturn, postReturn, createNote, transitionNote, noteView,
   createPayment, transitionPayment, paymentView, openAdvances, releaseRetention, importLegacy, legacyCollections };

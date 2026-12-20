@@ -197,3 +197,75 @@
 - Tests P2P 160 (6 new P8). Gaps: logged-in browser, real-PG v9,
   FIELD_SPEC.csv/i18n/print PDFs/SECURITY DEFINER — disclosed backlog.
 - Owner credential rotation + MIGRATE delete still pending (Kiran).
+
+## QA Wave 1 — core security / DB privileges / integrity / fixtures (2026-12-20)
+- Scope only Wave 1 from `docs/P2P_QA_AUDIT_REPORT.md`: QA-01/09, QA-03,
+  QA-04, QA-07, QA-08, QA-12, QA-05 fixtures J.1c/J.3/J.6/J.7 and listed
+  E2E gaps. Wave 2 (attachments/PDFs/delegations/i18n/full OpenAPI) NOT
+  started. T109–T115 remain Phase-2 schema hooks only; no UI/features built.
+- QA-01/QA-09 schema v10: app_user has SELECT/INSERT only on all 29 P2P
+  tables (table UPDATE/DELETE revoked). Writes go through SECURITY DEFINER
+  `p2p_sync_row(text,jsonb)` + `p2p_assert_session` (`SET search_path =
+  pg_catalog, public`, PUBLIC revoked, EXECUTE only app_user), strict
+  `app.current_user_id`/`app.current_company_id` transaction-local checks,
+  table allowlist, immutable id/company/idempotency/request-hash on update.
+  30 guard triggers: DELETE forbidden; append-only ledgers/versions/
+  measurements/migration batches; posted GRN/SES/Bill/Note/Payment and
+  approved PR columns immutable except status/version/audit-safe fields;
+  PO T049 vendor/branch/currency/exchange-rate downstream guard, T050 qty
+  floor GREATEST(received,invoiced), invoiced price fields immutable.
+  Business FKs recreated ON DELETE RESTRICT (T038); partial unique UTR
+  index (T036); foreign vendor state/state_code/pin nullable (T075);
+  T099 company/status/date/vendor indexes. Persist sync scopes rows to the
+  actor's companies and sets session config per company; pre-v10 DBs use
+  the legacy direct-upsert path until owner migration.
+- QA-03: every create path stores SHA-256 `request_hash` of the canonical
+  payload (excluding idempotencyKey/expectedVersion/If-Match). Same key +
+  different payload = 409 `P2P_IDEMPOTENCY_MISMATCH`; legacy rows without a
+  hash backfill. Hash/input stripped from public document views.
+- QA-04: optimistic locking via `expectedVersion` or `If-Match` on branch,
+  PR/PO/SES/Bill/Note/Payment transitions, GRN post/reverse, return post,
+  vendor approve/change-request. Stale = 409 `P2P_CONFLICT_VERSION`.
+  Billed PO price edits blocked (use DN/CN/SUB); T049/T050/T048 enforced.
+- QA-07 roles Buyer/Store/AP added (schema CHECK + RBAC). Wave-1 matrix
+  interpretation (master §14 full text not in repo): Buyer PR/PO/SES +
+  masters; Store GRN/SES + inventory issue; AP Bill/Note/Payment + masters;
+  approvals remain Checker/Approver/Admin with SoD (AP cannot approve
+  payment, Store cannot approve PO or create bill).
+- QA-08/QA-12 frontend v10.5: legacy local P2P engine removed from app.js
+  (seedP2P/P2P_COLLECTIONS/local PO/GRN/invoice/payment handlers/dialog);
+  read-only Legacy Migration wizard preserved and dispatch wired
+  (`legacyMigration` in renderPurchase). Sample/demo no longer seeds local
+  P2P documents. Accounts/Finance preserved; period-lock UI in Finance.
+- QA-05 fixtures exact paise: J.1c MAP split BSX ₹150 + PRD ₹300 (50/150 on
+  hand; inventory ₹20,150). J.1a expectation changed accordingly: 150/150
+  on hand capitalises full ₹450 variance to BSX, PRD ₹0. J.3 pre-bill
+  GRN-RET 20 + DN-RET 10 = ₹4,755.40. J.6 planned freight: GRN Dr BSX
+  ₹45,000 Cr GRNI ₹40,000 Cr FR1 ₹5,000; BILL-FRT clears FR1 + IGST RCM
+  ₹250. J.7 FX: PO/GRN $1,000@84, Bill@85 KDM Dr ₹1,000, Payment@84.50
+  net cash ₹84,500 KDM Cr ₹500, bill PAID.
+- E2E gaps covered: T048, T049, T050, T056 bank-change hold, T057 split/
+  combine PR, T060 FOC, T061 closed period/future posting, T062 cross-FY +
+  re-enter after reversal, T064 MAP reversal zero stock, T065 negative
+  stock, T069 tax-inclusive, T075 foreign vendor, T078 final bill 100%
+  advance recovery, T023 rate limit 429, T087 A=L+E+retained + Dr=Cr.
+  T099: schema indexes added; reports/dashboard still compute in-process
+  over the loaded store, so SQL aggregation/EXPLAIN at 1-lakh rows is NOT
+  claimed.
+- Tests (failing listed explicitly — none): P2P 202/202, server 36/36,
+  reports 69/69, assistant 10/10, log-redaction 10/10, MCP 69/69 (stale
+  P7 p2p-summary expectation updated to available:true), MCP HTTP 22/22,
+  node --check all app/server/mcp JS, frontend DOM harness 28/28.
+  Independent HTTP probe (fresh store): QA-03/QA-04 (body + If-Match)/
+  J.1c/J.3/J.6/J.7/Dr=Cr/A=L+E+retained/T023 = 10 passed, 0 failed.
+  Real PostgreSQL probe `server/test-p2p-pg.js` (embedded PG 19, non-root):
+  21 passed, 0 failed — schema v10, 30 guard triggers, sync as app_user,
+  UPDATE/DELETE/DISABLE TRIGGER denied, session/company checks, posted
+  immutability, duplicate UTR index, reversal + PO revision sync, reload.
+  PG probe found/fixed: isLegacy/bankChangeHold null-boolean sync,
+  guard_po record-field evaluation, PO item/PR-link null comparison.
+- NOT VERIFIED: live Render schema v10 migration (needs Kiran log confirm
+  `schema_migrations v10` + guard triggers), logged-in live browser flow/
+  screenshots, production backup/restore. After v10 logs: delete
+  MIGRATE_DATABASE_URL + APP_DB_PASSWORD; owner credential rotation still
+  pending (deferred by Kiran). STOP before Wave 2.
