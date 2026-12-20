@@ -385,7 +385,7 @@ CREATE TABLE IF NOT EXISTS pr_item (
   ordered_qty numeric(18,3) NOT NULL DEFAULT 0, open_qty numeric(18,3),
   status text NOT NULL DEFAULT 'OPEN',
   is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
-  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_pr_item_no ON pr_item(pr_id, item_no) WHERE is_deleted = false;
 CREATE TABLE IF NOT EXISTS po_header (
@@ -443,7 +443,7 @@ CREATE TABLE IF NOT EXISTS po_item (
   invoiced_qty numeric(18,3) NOT NULL DEFAULT 0 CHECK (invoiced_qty >= 0),
   status text NOT NULL DEFAULT 'OPEN', release_pr_qty boolean NOT NULL DEFAULT true,
   is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
-  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_po_item_no ON po_item(po_id, item_no) WHERE is_deleted = false;
 CREATE INDEX IF NOT EXISTS idx_po_item_pr_item ON po_item(pr_item_id);
