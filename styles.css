@@ -1562,3 +1562,53 @@ body.sb-collapsed .brand-tile{width:36px;height:36px;flex-basis:36px}
 .sidebar-foot{padding-top:8px}
 .shell .sidebar .nav{height:30px}
 .shell .sidebar .nav-label{margin:9px 4px 3px}
+
+/* ===== v11.5 Muse-interface sidebar: warm cream, clean, compact ===== */
+.shell .sidebar{
+  --sb-bg1:#faf9f5;--sb-bg2:#f0eee6;--sb-border:#e3dfd2;
+  --sb-text:#3f3e3a;--sb-text-strong:#1f1e1b;--sb-muted:#6f6e68;
+  --sb-hover:#ece9df;--sb-active:#e8e4d8;
+  background:linear-gradient(180deg,#faf9f5,#f0eee6)!important;
+  border:1px solid #e3dfd2;color:var(--sb-text);
+  box-shadow:0 8px 28px rgba(0,0,0,.28)}
+[data-theme="light"] .shell .sidebar{background:linear-gradient(180deg,#faf9f5,#f0eee6)!important;border-color:#e3dfd2}
+.shell .sidebar .brand{border-bottom:1px solid #e3dfd2}
+.brand-tile{background:#fff;border-color:#e3dfd2;box-shadow:0 1px 4px rgba(60,55,40,.10)}
+.shell .sidebar .brand-text strong{color:#1f1e1b}
+.shell .sidebar .brand-text small{color:#73726c}
+#sbCompany{background-color:#edeae0;border-color:#ddd8c9;color:#3f3e3a}
+[data-theme="light"] #sbCompany{background-color:#edeae0}
+.sb-collapse{border-color:#ddd8c9;color:#73726c}
+.sb-collapse:hover{background:#ece9df;color:#1f1e1b}
+.sb-search{background:#fff;border-color:#e0dccf}
+.sb-search:focus-within{border-color:#d97757;box-shadow:0 0 0 3px rgba(217,119,87,.22)}
+.sb-search .nav-icon{color:#8a887f}
+.sb-search input{color:#1f1e1b}
+.sb-search input::placeholder{color:#9c9a92}
+.sb-search kbd{color:#73726c;border-color:#ddd8c9;background:#f5f4ef}
+.shell .sidebar .nav-label{color:#8a887f}
+.shell .sidebar .nav{color:#3f3e3a;border-color:transparent}
+.shell .sidebar .nav .nav-icon{color:#73726c}
+.shell .sidebar .nav:hover{background:#ece9df;color:#1f1e1b}
+.shell .sidebar .nav:hover .nav-icon{color:#1f1e1b}
+.shell .sidebar .nav.active{background:#e8e4d8;border-color:transparent;color:#1f1e1b;box-shadow:none}
+.shell .sidebar .nav.active .nav-icon{color:#c15f3c}
+.nav-chev{color:#9c9a92}
+.shell .sidebar .nav>.nav-pill{background:#edeae0;border-color:#ddd8c9;color:#5c5a54}
+.shell .sidebar .nav>.nav-pill-pending{background:#e3efe3;border-color:#c4dcc4;color:#2f6b3a}
+.shell .sidebar .nav>.sb-mcp{background:#e3efe3;border-color:#c4dcc4;color:#2f6b3a}
+.sb-no-results{color:#73726c}
+.sb-nav:hover{scrollbar-color:rgba(120,115,100,.4) transparent}
+.sb-nav:hover::-webkit-scrollbar-thumb{background:rgba(120,115,100,.4)}
+.sidebar-foot{border-top:1px solid #e3dfd2}
+.sb-user{color:#3f3e3a;border-radius:9px}
+.sb-user:hover{background:#ece9df}
+.shell .sidebar .avatar{background:#e8e4d8;border-color:#ddd8c9;color:#6b675c}
+.sb-presence{border-color:#f5f4ef}
+.sb-user-text strong{color:#1f1e1b}
+.sb-user-text small{color:#73726c}
+.sb-pill{background:#edeae0;border-color:#ddd8c9;color:#5c5a54}
+.sb-context{border-color:#e3dfd2;background:rgba(255,255,255,.5)}
+/* v11.5 fix: no dark legacy tiles inside cream sidebar */
+.shell .sidebar .nav-icon{background:none;border:0;box-shadow:none}
+.shell .sidebar #sbCompany{background-color:#edeae0!important;color:#3f3e3a!important;border-color:#ddd8c9!important}

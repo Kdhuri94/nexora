@@ -14,13 +14,13 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=11.4">
+  <link rel="stylesheet" href="styles.css?v=11.5">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <div class="shell">
   <aside class="sidebar" id="sidebar" aria-label="Sidebar">
-    <div class="brand"><span class="brand-tile" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><defs><linearGradient id="sbLogoGrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2dd4bf"/><stop offset=".55" stop-color="#38bdf8"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><path d="M6 19V5l12 14V5" fill="none" stroke="url(#sbLogoGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <div class="brand"><span class="brand-tile" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><defs><linearGradient id="sbLogoGrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#d97757"/><stop offset=".55" stop-color="#c15f3c"/><stop offset="1" stop-color="#9c4a2f"/></linearGradient></defs><path d="M6 19V5l12 14V5" fill="none" stroke="url(#sbLogoGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <span class="brand-text"><strong>NEXORA</strong><small>ERP Finance</small>
       <span class="sb-branch"><select id="sbCompany" aria-label="Active company / branch"></select></span></span>
       <button class="sb-collapse" id="sbCollapse" type="button" aria-label="Collapse sidebar" aria-expanded="true"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m16 9-3 3 3 3"/></svg></button></div>
@@ -520,11 +520,11 @@
     <footer>NEXORA · ERP Finance Dashboard <span>Data is stored locally in this browser. Not a substitute for statutory accounting advice.</span></footer>
   <aside id="rightRail" aria-label="Quick access">
     <a class="rail-action" href="#ai" aria-label="AI Assistant" data-tooltip="AI Assistant">
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="railAiGradient" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs><path d="M12 3.2c.55 3.9 1.75 5.65 5.7 6.35-3.95.7-5.15 2.45-5.7 6.35-.55-3.9-1.75-5.65-5.7-6.35 3.95-.7 5.15-2.45 5.7-6.35Z"/><path d="M18.6 3.4v3M17.1 4.9h3M5.2 16.8v2.6M3.9 18.1h2.6"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="railAiGradient" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#c15f3c"/></linearGradient></defs><path d="M12 3.2c.55 3.9 1.75 5.65 5.7 6.35-3.95.7-5.15 2.45-5.7 6.35-.55-3.9-1.75-5.65-5.7-6.35 3.95-.7 5.15-2.45 5.7-6.35Z"/><path d="M18.6 3.4v3M17.1 4.9h3M5.2 16.8v2.6M3.9 18.1h2.6"/></svg>
       <span class="rail-tooltip" role="tooltip">AI Assistant</span>
     </a>
     <button class="rail-action" type="button" aria-label="Knowledge Hub" data-tooltip="Knowledge Hub" onclick="openKnowledgeHub()">
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="railBookGradient" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs><path d="M12 6.2C10.5 4.7 8.4 4.1 5 4.4v13.2c3.4-.3 5.5.3 7 1.8 1.5-1.5 3.6-2.1 7-1.8V4.4c-3.4-.3-5.5.3-7 1.8Z"/><path d="M12 6.2v13.2"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="railBookGradient" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#c15f3c"/></linearGradient></defs><path d="M12 6.2C10.5 4.7 8.4 4.1 5 4.4v13.2c3.4-.3 5.5.3 7 1.8 1.5-1.5 3.6-2.1 7-1.8V4.4c-3.4-.3-5.5.3-7 1.8Z"/><path d="M12 6.2v13.2"/></svg>
       <span class="rail-tooltip" role="tooltip">Knowledge Hub</span>
     </button>
   </aside></main>
@@ -617,9 +617,9 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="knowledge-base.js?v=11.4"></script>
-  <script src="knowledge-hub.js?v=11.4"></script>
-  <script src="app.js?v=11.4"></script>
+  <script src="knowledge-base.js?v=11.5"></script>
+  <script src="knowledge-hub.js?v=11.5"></script>
+  <script src="app.js?v=11.5"></script>
 <div id="userPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>User Information</h2>
 <p><strong>Kiran Dhuri (KD)</strong></p><p>Role: Administrator / Finance User</p><p>Company: All companies access</p><p>Timezone: Asia/Kolkata</p><p>Permissions: Dashboard, Vouchers, Purchase, Finance, Reports, AI Assistant, Users & roles, Backup</p><p>Session: API login via Nexora backend when connected</p></div>
 <script>document.getElementById('helpBtn').onclick=()=>openKnowledgeHub();document.getElementById('kdBtn').onclick=()=>{document.getElementById('userPanel').hidden=false};</script><div id="createMenu" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Create New — All Forms</h2>

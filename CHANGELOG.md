@@ -1,3 +1,13 @@
+## v11.5 — Muse-interface sidebar colours (2026-12-20)
+- Sidebar recoloured like the Muse interface at Kiran's request:
+  warm cream panel (#faf9f5 → #f0eee6), warm-grey text, soft
+  #ece9df hover / #e8e4d8 active pill (no glow), terracotta
+  (#d97757 → #9c4a2f) N logo + active icon, white search box with
+  terracotta focus ring, cream company/storage/FY pills, soft-green
+  Pending/MCP pills. Compact 240px size, order, badges and real
+  state from v11.4 unchanged; main app stays dark.
+- Screenshot-verified headless Chromium (#purchase, 1366x900).
+
 ## v11.4 — Compact sidebar (2026-12-20)
 - Left sidebar shrunk 336px → 240px at Kiran's request ("left menu
   khup motha vatato"): smaller logo tile (40px), brand/search/nav
