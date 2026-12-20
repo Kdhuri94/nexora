@@ -1501,3 +1501,64 @@ body.sb-collapsed .shell .sidebar .brand{flex-direction:column;align-items:cente
 .sb-pill{padding:5px 7px;font-size:11px}
 .sb-user{gap:9px}.sb-user-text strong{font-size:13.5px}
 [data-theme="light"] #sbCompany{background-color:#eef3f9}
+
+/* ===== v11.4 compact sidebar (240px) — same reference look, smaller ===== */
+.shell .sidebar{width:240px;min-width:240px;margin:10px 0 10px 10px;height:calc(100dvh - 20px);
+  top:10px;border-radius:16px;padding:16px 12px 12px}
+.shell .sidebar .brand{gap:10px;padding:0 0 12px}
+.brand-tile{width:40px;height:40px;flex-basis:40px;border-radius:10px}
+.brand-tile svg{width:24px;height:24px}
+.shell .sidebar .brand-text{gap:1px;padding-top:1px}
+.shell .sidebar .brand-text strong{font-size:15px}
+.shell .sidebar .brand-text small{font-size:11px}
+.sb-branch{margin-top:5px}
+#sbCompany{max-width:118px;font-size:11px;padding:4px 22px 4px 8px;border-radius:7px}
+.sb-collapse{width:26px;height:26px;flex-basis:26px;border-radius:7px}
+.sb-collapse svg{width:14px;height:14px}
+.sb-search{margin:12px 0 2px;padding:0 8px 0 10px;height:36px;gap:7px;border-radius:9px}
+.sb-search .nav-icon{width:15px;height:15px;flex-basis:15px}
+.sb-search input{font-size:12.5px}
+.sb-search kbd{font-size:10px;padding:1px 5px;border-radius:5px}
+.shell .sidebar .nav-label{font-size:10px;margin:14px 4px 5px}
+.shell .sidebar .sb-nav .nav-label:first-child{margin-top:12px}
+.shell .sidebar .nav{height:34px;margin:0 0 1px;padding:0 7px;gap:9px;border-radius:9px;font-size:13px}
+.shell .sidebar .nav .nav-icon{width:16px;height:16px;flex-basis:16px}
+.shell .sidebar .nav .nav-text{font-size:13px}
+.nav-rupee{font-size:15px}
+.nav-chev{font-size:15px}
+.shell .sidebar .nav>.nav-pill{font-size:10px;padding:2px 7px;gap:4px}
+.sb-no-results{font-size:12px;margin:10px 6px}
+.sidebar-foot{margin-top:4px;padding-top:10px}
+.shell .sidebar .sidebar-bottom{flex-wrap:wrap;gap:6px}
+.sb-user{flex:1 1 100%;gap:8px;min-width:0}
+.shell .sidebar .avatar{width:30px;height:30px;flex-basis:30px}
+.shell .sidebar .avatar .nav-icon{width:16px;height:16px}
+.sb-presence{width:8px;height:8px}
+.sb-user-text{min-width:0}
+.sb-user-text strong{font-size:12px}
+.sb-user-text small{font-size:10.5px}
+.sb-pill{font-size:10px;padding:3px 6px;border-radius:7px}
+.sb-pill-storage{margin-left:auto}
+body.sb-collapsed .shell .sidebar{width:60px;min-width:60px;padding-left:10px;padding-right:10px}
+body.sb-collapsed .brand-tile{width:36px;height:36px;flex-basis:36px}
+@media(max-width:900px){
+  .shell .sidebar{margin:0;height:100dvh;border-radius:0 16px 16px 0;width:min(260px,86vw);min-width:0}
+  body.sb-collapsed .shell .sidebar{width:min(260px,86vw);min-width:0}
+}
+/* v11.4 fix: fit inside body padding so footer pills are never clipped */
+.shell .sidebar{top:50px;height:calc(100dvh - 100px)}
+.shell .sidebar .nav{gap:8px;font-size:12.5px}
+.shell .sidebar .nav .nav-text{font-size:12.5px}
+.shell .sidebar .nav>.nav-pill{font-size:9.5px;padding:2px 6px}
+@media(max-width:1180px){.shell .sidebar{top:34px;height:calc(100dvh - 68px)}}
+@media(max-width:900px){.shell .sidebar{top:0;height:100dvh}}
+/* v11.4b: fit every nav item without scrolling at 900px height */
+.shell .sidebar{padding:14px 12px 10px}
+.shell .sidebar .brand{padding-bottom:10px}
+.sb-search{height:34px;margin-top:10px}
+.shell .sidebar .nav-label{margin:11px 4px 4px}
+.shell .sidebar .sb-nav .nav-label:first-child{margin-top:9px}
+.shell .sidebar .nav{height:32px}
+.sidebar-foot{padding-top:8px}
+.shell .sidebar .nav{height:30px}
+.shell .sidebar .nav-label{margin:9px 4px 3px}

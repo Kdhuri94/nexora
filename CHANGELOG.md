@@ -1,3 +1,14 @@
+## v11.4 — Compact sidebar (2026-12-20)
+- Left sidebar shrunk 336px → 240px at Kiran's request ("left menu
+  khup motha vatato"): smaller logo tile (40px), brand/search/nav
+  fonts (12.5px), 30px rows, tighter section spacing, footer user +
+  storage/FY pills wrap to a second line. Same reference order, glow,
+  pills and real-state badges; collapsed rail 60px, mobile drawer
+  min(260px,86vw). Height fitted inside body padding so footer pills
+  are never clipped; all 14 items fit without scrolling at 900px.
+- Screenshot-verified headless Chromium (#purchase, 1366x900):
+  sidebar rect 240x800, nav scrollHeight == clientHeight.
+
 ## v11.3 — Sidebar matched to reference image (2026-12-20)
 - Exact reference order: OVERVIEW (Dashboard, Executive, Finance
   Controller, Approvals & Audit) → PROCUREMENT Purchase (P2P) › →
