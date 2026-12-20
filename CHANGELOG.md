@@ -1,3 +1,24 @@
+## v11.2 — Premium sidebar redesign (2026-12-20)
+- Obsidian-glass sidebar (272px, hairline border, ambient teal/indigo
+  glow, light-theme parity), unified Lucide-style SVG icons, 37px rows,
+  pinned header/footer, hover-only thin scrollbar, no neon scrollbar.
+- Real state only, nothing hard-coded: company selector (server
+  companies when signed in, else local companies; syncs dashboard/D3
+  filters), live FY pill, storage pill (Local / Server + Local from
+  /companies probe), Approvals badge = real local draft-voucher count
+  (hidden at 0; server pending queue is not exposed, not fabricated),
+  MCP Online/Waking/Offline pill from live /health check, user card
+  from server session or honest "Not signed in / Local books".
+- Collapsed 68px icon rail with tooltips + persisted UI preference;
+  mobile/tablet slide-over drawer with backdrop blur, Esc/outside
+  close, floating menu button. Theme toggle in sidebar footer.
+- All 14 routes unchanged; no API/accounting/business-logic changes.
+- Tests: node --check OK; server 36, reports 69, assistant 14,
+  log-redaction 10, MCP token 16 — 0 failed. Headless Chromium:
+  desktop/collapsed/mobile-drawer screenshots verified, route active
+  state, Esc close, 0 page exceptions (network errors only from
+  sandbox-blocked Render calls, honest Local/Offline fallbacks shown).
+
 ## v11.1 — AI Ask structured answers (2026-12-20)
 - Fix: Ask answers no longer dump raw JSON. Executive/dashboard,
   cashflow, trend, ageing, trial balance, GST/TDS, books status and

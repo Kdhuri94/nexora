@@ -14,43 +14,51 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=11.1">
+  <link rel="stylesheet" href="styles.css?v=11.2">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <div class="shell">
-  <aside class="sidebar">
-    <div class="brand"><img class="brand-logo" src="assets/logo.svg?v=5" alt="" width="42" height="42"><span class="brand-text"><strong>NEXORA</strong><small>ERP Finance</small></span></div>
-    <nav aria-label="Main">
+  <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+    <div class="brand"><span class="brand-tile" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><defs><linearGradient id="sbLogoGrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2dd4bf"/><stop offset=".55" stop-color="#38bdf8"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><path d="M6 19V5l12 14V5" fill="none" stroke="url(#sbLogoGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="brand-text"><strong>NEXORA</strong><small>ERP Finance</small></span>
+      <button class="sb-collapse" id="sbCollapse" type="button" aria-label="Collapse sidebar" aria-expanded="true"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg></button></div>
+    <div class="sb-context">
+      <label class="sb-context-label" for="sbCompany">Company</label>
+      <select id="sbCompany" aria-label="Active company"></select>
+      <div class="sb-pills"><span class="sb-pill" id="sbFy">FY —</span><span class="sb-pill" id="sbStorage">Local</span></div>
+    </div>
+    <nav class="sb-nav" aria-label="Main">
       <p class="nav-label">CONTROL</p>
-      <a class="nav" href="#users" data-view="users"><span aria-hidden="true">♟</span> Users</a>
-      <a class="nav" href="#companies" data-view="companies"><span aria-hidden="true">▣</span> Company Master</a>
-      <a class="nav" href="#projects" data-view="projects"><span aria-hidden="true">⌂</span> Project Master</a>
+      <a class="nav" href="#users" data-view="users" data-tip="Users" title="Users"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span class="nav-text">Users</span></a>
+      <a class="nav" href="#companies" data-view="companies" data-tip="Company Master" title="Company Master"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01M8 14h.01M16 14h.01M12 14h.01"/></svg><span class="nav-text">Company Master</span></a>
+      <a class="nav" href="#projects" data-view="projects" data-tip="Project Master" title="Project Master"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 7v7M12 7v4M16 7v10"/></svg><span class="nav-text">Project Master</span></a>
       <p class="nav-label">WORKSPACE</p>
-      <a class="nav active" href="#dashboard" data-view="dashboard"><span aria-hidden="true">▦</span> Dashboard</a>
+      <a class="nav" href="#dashboard" data-view="dashboard" data-tip="Dashboard" title="Dashboard"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span class="nav-text">Dashboard</span></a>
       <p class="nav-label">DASHBOARDS</p>
-      <a class="nav" href="#executive" data-view="executive"><span aria-hidden="true">◈</span> Executive</a>
-      <a class="nav" href="#controller" data-view="controller"><span aria-hidden="true">◎</span> Finance Controller</a>
-      <a class="nav" href="#approvals" data-view="approvals"><span aria-hidden="true">✓</span> Approvals / Audit</a>
+      <a class="nav" href="#executive" data-view="executive" data-tip="Executive" title="Executive"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg><span class="nav-text">Executive</span></a>
+      <a class="nav" href="#controller" data-view="controller" data-tip="Finance Controller" title="Finance Controller"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg><span class="nav-text">Finance Controller</span></a>
+      <a class="nav" href="#approvals" data-view="approvals" data-tip="Approvals / Audit" title="Approvals / Audit"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg><span class="nav-text">Approvals / Audit</span><span class="nav-pill" id="sbApprovalsBadge" hidden></span></a>
       <p class="nav-label">ACCOUNTING</p>
-      <a class="nav" href="#vouchers" data-view="vouchers"><span aria-hidden="true">⇄</span> Accounts</a>
-      <a class="nav" href="#finance" data-view="finance"><span aria-hidden="true">₹</span> Finance</a>
-      <a class="nav" href="#ledgers" data-view="ledgers"><span aria-hidden="true">☰</span> Ledgers</a>
-      <a class="nav" href="#reports" data-view="reports"><span aria-hidden="true">▤</span> Reports</a>
+      <a class="nav" href="#vouchers" data-view="vouchers" data-tip="Accounts" title="Accounts"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg><span class="nav-text">Accounts</span></a>
+      <a class="nav" href="#finance" data-view="finance" data-tip="Finance" title="Finance"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg><span class="nav-text">Finance</span></a>
+      <a class="nav" href="#ledgers" data-view="ledgers" data-tip="Ledgers" title="Ledgers"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg><span class="nav-text">Ledgers</span></a>
+      <a class="nav" href="#reports" data-view="reports" data-tip="Reports" title="Reports"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 3v18h18"/><path d="M7 15v3M12 10v8M17 6v12"/></svg><span class="nav-text">Reports</span></a>
       <p class="nav-label">PROCUREMENT</p>
-      <a class="nav" href="#purchase" data-view="purchase"><span aria-hidden="true">🛒</span> Purchase</a>
-
-      <a class="nav" href="#ai" data-view="ai"><span aria-hidden="true">✦</span> AI Assistant</a>
+      <a class="nav" href="#purchase" data-view="purchase" data-tip="Purchase" title="Purchase"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg><span class="nav-text">Purchase</span></a>
+      <p class="nav-label">AI</p>
+      <a class="nav" href="#ai" data-view="ai" data-tip="AI Assistant" title="AI Assistant"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg><span class="nav-text">AI Assistant</span><span class="nav-pill sb-mcp" id="sbMcpPill" title="MCP status: checking"><span class="sb-dot waking" id="sbMcpDot"></span><span id="sbMcpText">MCP …</span></span></a>
     </nav>
     <div class="sidebar-foot">
-      <a class="nav" href="#data" data-view="data"><span aria-hidden="true">⤓</span> Backup &amp; Data</a>
+      <a class="nav" href="#data" data-view="data" data-tip="Backup &amp; Data" title="Backup &amp; Data"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span class="nav-text">Backup &amp; Data</span></a>
+      <div class="sidebar-note" id="sbNote"><strong id="sbNoteTitle">Local books</strong><small id="sbNoteText">Data stays in this browser. Export a JSON backup regularly.</small></div>
+      <div class="sidebar-bottom">
+        <a class="sb-user" href="#data" data-tip="Account &amp; server login" title="Account &amp; server login"><span class="avatar" id="sbAvatar" aria-hidden="true">—</span><span class="sb-user-text"><strong id="sbUserName">Not signed in</strong><small id="sbUserRole">Local books · login in Backup &amp; Data</small></span></a>
+        <button class="sb-theme" id="themeToggleBtn" type="button" aria-label="Toggle light / dark theme" title="Toggle light / dark theme"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+      </div>
     </div>
-    <div class="sidebar-note">
-      <strong>Local-first</strong>
-      <small>Your data stays in this browser. Export a JSON backup regularly.</small>
-    </div>
-    <div class="sidebar-bottom"><div class="avatar" aria-hidden="true">KD</div><div><strong>Finance User</strong><small>Administrator</small></div></div>
   </aside>
+  <button class="sb-menu-btn" id="sbMenuBtn" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <div class="sb-backdrop" id="sbBackdrop" hidden></div>
 
   <main class="main" id="main">
     
@@ -609,9 +617,9 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="knowledge-base.js?v=11.1"></script>
-  <script src="knowledge-hub.js?v=11.1"></script>
-  <script src="app.js?v=11.1"></script>
+  <script src="knowledge-base.js?v=11.2"></script>
+  <script src="knowledge-hub.js?v=11.2"></script>
+  <script src="app.js?v=11.2"></script>
 <div id="userPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>User Information</h2>
 <p><strong>Kiran Dhuri (KD)</strong></p><p>Role: Administrator / Finance User</p><p>Company: All companies access</p><p>Timezone: Asia/Kolkata</p><p>Permissions: Dashboard, Vouchers, Purchase, Finance, Reports, AI Assistant, Users & roles, Backup</p><p>Session: API login via Nexora backend when connected</p></div>
 <script>document.getElementById('helpBtn').onclick=()=>openKnowledgeHub();document.getElementById('kdBtn').onclick=()=>{document.getElementById('userPanel').hidden=false};</script><div id="createMenu" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Create New — All Forms</h2>

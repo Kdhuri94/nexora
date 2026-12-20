@@ -1742,6 +1742,7 @@ function fillLedgerSelect(select, selectedId) {
 }
 
 function render() {
+  if (typeof sbUpdateBadges === "function") sbUpdateBadges();
   ensureTaxLedgers();
   ensureFinanceDefaults(state);
   renderFilterSelects();
@@ -2665,11 +2666,140 @@ function initAi() {
       $("#aiSnippetMsg").textContent = "Snippet copied ✓"; } catch (_) {} });
   aiLoadContext();
 }
+
+/* ---- Sidebar (v11.2): real-state badges only, never hard-coded ---- */
+let sbServerCompanies = null;
+function sbInitials(name) {
+  const parts = String(name || "").replace(/@.*$/, "").split(/[\s._-]+/).filter(Boolean);
+  return (parts.slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "—");
+}
+function sbUpdateBadges() {
+  const badge = $("#sbApprovalsBadge");
+  if (badge) {
+    const drafts = (state.vouchers || []).filter((v) => v.status === "Draft").length;
+    badge.hidden = drafts === 0;
+    badge.textContent = drafts ? String(drafts) : "";
+    badge.title = drafts + " draft voucher(s) in local books awaiting posting";
+    badge.setAttribute("aria-label", badge.title);
+  }
+  const fy = $("#sbFy");
+  if (fy) fy.textContent = aiFyLabel();
+}
+function sbFillCompanies(companies, source) {
+  const sel = $("#sbCompany");
+  if (!sel) return;
+  const saved = (() => { try { return localStorage.getItem("nexora-sidebar-company") || ""; } catch { return ""; } })();
+  const current = sel.value || saved;
+  sel.innerHTML = "";
+  (companies || []).forEach((c) => {
+    const o = el("option", "", c.code ? `${c.name} (${c.code})` : c.name);
+    o.value = c.id; sel.append(o);
+  });
+  if (!sel.options.length) { const o = el("option", "", "No company yet"); o.value = ""; sel.append(o); }
+  if ([...sel.options].some((o) => o.value === current)) sel.value = current;
+  sel.title = source === "server" ? "Server companies (your login access)" : "Local companies in this browser";
+}
+async function sbRefreshContext() {
+  sbUpdateBadges();
+  const user = window.NexoraApi && window.NexoraApi.user;
+  const nameEl = $("#sbUserName"), roleEl = $("#sbUserRole"), av = $("#sbAvatar");
+  const storage = $("#sbStorage"), noteT = $("#sbNoteTitle"), noteX = $("#sbNoteText");
+  let serverOk = false;
+  if (window.NexoraApi) {
+    try {
+      const c = await window.NexoraApi.api("/companies", { quiet: true });
+      if (c.res.ok && c.data.companies && c.data.companies.length) {
+        serverOk = true; sbServerCompanies = c.data.companies;
+      }
+    } catch { /* server waking/offline: local fallback below */ }
+  }
+  if (serverOk) {
+    sbFillCompanies(sbServerCompanies, "server");
+    if (storage) { storage.textContent = "Server + Local"; storage.title = "Server books connected; local browser books also present"; }
+    if (noteT) noteT.textContent = "Server books connected";
+    if (noteX) noteX.textContent = "Purchase, AI and reports read server books. Accounts/Ledgers stay local until migrated.";
+  } else {
+    sbFillCompanies(state.companies, "local");
+    if (storage) { storage.textContent = "Local"; storage.title = "Not signed in to server books"; }
+    if (noteT) noteT.textContent = "Local books";
+    if (noteX) noteX.textContent = "Data stays in this browser. Export a JSON backup regularly.";
+  }
+  if (user) {
+    const label = user.name || user.email || "Signed in";
+    if (nameEl) nameEl.textContent = label;
+    if (roleEl) roleEl.textContent = (user.role || "User") + (user.email && user.name ? " · " + user.email : "");
+    if (av) av.textContent = sbInitials(label);
+  } else if (serverOk) {
+    if (nameEl) nameEl.textContent = "Server session";
+    if (roleEl) roleEl.textContent = "Signed in (cookie session)";
+    if (av) av.textContent = "S";
+  } else {
+    if (nameEl) nameEl.textContent = "Not signed in";
+    if (roleEl) roleEl.textContent = "Local books · login in Backup & Data";
+    if (av) av.textContent = "—";
+  }
+}
+async function sbCheckMcp() {
+  const dot = $("#sbMcpDot"), text = $("#sbMcpText"), pill = $("#sbMcpPill");
+  if (!dot || !text) return;
+  const set = (cls, label, title) => { dot.className = "sb-dot " + cls; text.textContent = label;
+    if (pill) pill.title = title; };
+  set("waking", "MCP …", "MCP status: checking");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 9000);
+  try {
+    const r = await fetch("https://erp-finance-dashboard.onrender.com/health", { signal: ctrl.signal });
+    if (r.ok) set("online", "MCP Online", "MCP connector online (read-only)");
+    else set("offline", "MCP Offline", "MCP not responding (HTTP " + r.status + ") — free tier may be waking");
+  } catch {
+    set("offline", "MCP Offline", "MCP unreachable — free tier may be waking (~1 minute)");
+  } finally { clearTimeout(timer); }
+}
+function initSidebar() {
+  const sidebar = $("#sidebar");
+  if (!sidebar) return;
+  const setCollapsed = (on, savePref) => {
+    document.body.classList.toggle("sb-collapsed", on);
+    const btn = $("#sbCollapse");
+    if (btn) { btn.setAttribute("aria-expanded", String(!on));
+      btn.setAttribute("aria-label", on ? "Expand sidebar" : "Collapse sidebar"); }
+    if (savePref) { try { localStorage.setItem("nexora-sidebar-collapsed", on ? "1" : "0"); } catch { /* UI pref only */ } }
+  };
+  try { setCollapsed(localStorage.getItem("nexora-sidebar-collapsed") === "1", false); } catch { /* ignore */ }
+  $("#sbCollapse")?.addEventListener("click", () =>
+    setCollapsed(!document.body.classList.contains("sb-collapsed"), true));
+  const backdrop = $("#sbBackdrop"), menuBtn = $("#sbMenuBtn");
+  const setDrawer = (open) => {
+    document.body.classList.toggle("sb-open", open);
+    if (backdrop) backdrop.hidden = !open;
+    if (menuBtn) menuBtn.setAttribute("aria-expanded", String(open));
+  };
+  menuBtn?.addEventListener("click", () => setDrawer(!document.body.classList.contains("sb-open")));
+  backdrop?.addEventListener("click", () => setDrawer(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") setDrawer(false); });
+  sidebar.querySelectorAll(".nav").forEach((a) =>
+    a.addEventListener("click", () => setDrawer(false)));
+  $("#sbCompany")?.addEventListener("change", (e) => {
+    const id = e.target.value;
+    try { localStorage.setItem("nexora-sidebar-company", id); } catch { /* UI pref only */ }
+    ["#dashCompanyFilter", "#executiveCompany", "#controllerCompany", "#approvalsCompany"]
+      .forEach((sel) => { const f = $(sel);
+        if (f && [...f.options].some((o) => o.value === id)) {
+          f.value = id; f.dispatchEvent(new Event("change", { bubbles: true })); } });
+  });
+  document.addEventListener("nexora-api-session", () => { sbRefreshContext(); sbCheckMcp(); });
+  sbFillCompanies(state.companies, "local");
+  sbUpdateBadges();
+  /* NexoraApi is defined after init(); probe once it exists. */
+  setTimeout(() => { sbRefreshContext(); sbCheckMcp(); }, 60);
+}
+
 function viewFromHash() {
   return showView(window.location.hash.replace(/^#/, ""));
 }
 
 function init() {
+  initSidebar();
   initD3();
   initAi();
   const groupSelect = $("#ledgerGroup");
