@@ -1904,3 +1904,67 @@ body.sb-collapsed .sb-presence{border-color:#0a0a0a}
     border-radius:9px;justify-content:flex-start}
   body.sb-collapsed .shell .sidebar .nav .nav-icon{width:17px;height:17px;flex-basis:17px}
 }
+
+/* ===== v11.9 dashboard: dark black & white, visible charts, proper rail ===== */
+body{background:#0a0a0a}
+#dashboard{color:#fafafa}
+#dashboard .dash-header h1{color:#fafafa;font-size:34px;letter-spacing:-.02em}
+#dashboard .greet-sub{color:#a3a3a3}
+#dashboard .muted{color:#8a8a8a}
+#dashboard .date-pill,#dashboard .topbar-actions .secondary,#dashboard .circle-btn{
+  background:#171717!important;border:1px solid #262626!important;color:#fafafa!important;
+  border-radius:999px;box-shadow:none!important}
+#dashboard .circle-btn{width:42px;height:42px}
+#dashboard .top-avatar{background:#262626!important;color:#fafafa!important;border:1px solid #333!important}
+#dashboard #newVoucherBtn{background:#fafafa!important;color:#0a0a0a!important;border:0!important;
+  border-radius:999px;box-shadow:none!important;font-weight:700}
+#dashboard .filter-pill{background:#111!important;border:1px solid #262626!important;color:#a3a3a3}
+#dashboard .filter-pill select,#dashboard .filter-pill input{background:#171717!important;color:#fafafa!important;border:1px solid #2b2b2b!important}
+#dashboard .metric,#dashboard .panel{background:#111!important;border:1px solid #262626!important;
+  border-radius:16px;box-shadow:none!important;color:#fafafa}
+#dashboard .metric:hover,#dashboard .panel:hover{border-color:#3a3a3a!important}
+#dashboard .metric-head{color:#a3a3a3}
+#dashboard .metric strong{color:#fafafa}
+#dashboard .metric small{color:#8a8a8a}
+#dashboard .metric-icon{background:#262626!important;color:#fafafa!important;border-radius:50%}
+#dashboard .spark{color:#fafafa}
+#dashboard .spark svg polyline{stroke:#fafafa}
+#dashboard #expenseSpark{color:#737373}
+#dashboard #expenseSpark svg polyline{stroke:#737373}
+#dashboard .dash-chart-card .chart{height:240px;background:
+  repeating-linear-gradient(to top,transparent 0,transparent 47px,#1f1f1f 47px,#1f1f1f 48px)!important;
+  border:0;border-bottom:1px solid #333!important;border-radius:0;padding:16px 8px 0}
+#dashboard .chart-bars{height:190px;gap:6px}
+#dashboard .bar{width:22px;border-radius:6px 6px 0 0;min-height:3px}
+#dashboard .bar.receipt-bar{background:#fafafa!important}
+#dashboard .bar.payment-bar{background:#525252!important}
+#dashboard .chart-label{color:#a3a3a3;font-weight:600}
+#dashboard .legend{color:#a3a3a3}
+#dashboard .green-dot{background:#fafafa!important}
+#dashboard .orange-dot{background:#525252!important}
+#dashboard .tag{background:#262626!important;color:#d4d4d4!important;border:1px solid #333!important}
+#dashboard .summary-list dt{color:#a3a3a3}
+#dashboard .summary-list dd{color:#fafafa}
+#dashboard .module-card{background:#171717!important;border:1px solid #262626!important;color:#fafafa}
+#dashboard .module-card small{color:#8a8a8a}
+#dashboard table th{color:#8a8a8a;border-color:#262626}
+#dashboard table td{color:#e5e5e5;border-color:#1f1f1f}
+/* rail icons: uniform, centred, clearly clickable */
+body.sb-collapsed .shell .sidebar .nav{position:relative;cursor:pointer;flex:0 0 auto}
+body.sb-collapsed .shell .sidebar .nav .nav-text,
+body.sb-collapsed .shell .sidebar .nav .nav-pill,
+body.sb-collapsed .shell .sidebar .nav .nav-chev{display:none!important}
+body.sb-collapsed .shell .sidebar .nav .nav-rupee{font-size:21px;font-weight:500;line-height:1;
+  display:grid;place-items:center;font-family:inherit}
+body.sb-collapsed .shell .sidebar .nav:focus-visible,
+body.sb-collapsed .sb-collapse:focus-visible,
+body.sb-collapsed .sb-user:focus-visible{outline:2px solid #fafafa;outline-offset:2px}
+@media(max-width:900px){
+  body.sb-collapsed .shell .sidebar .nav .nav-text{display:inline!important}
+  body.sb-collapsed .shell .sidebar .nav .nav-pill{display:inline-flex!important}
+  #dashboard .dash-header h1{font-size:27px}
+  #dashboard .bar{width:14px}
+}
+.main{scrollbar-color:#404040 #0a0a0a}
+.main::-webkit-scrollbar{width:8px}.main::-webkit-scrollbar-thumb{background:#333;border-radius:8px}
+.main::-webkit-scrollbar-track{background:#0a0a0a}

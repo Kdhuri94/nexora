@@ -1,3 +1,15 @@
+## v11.9 — Dashboard greeting, black & white design, visible charts (2026-12-20)
+- Greeting follows IST clock (morning/afternoon/evening/night),
+  name from signed-in session only; date pill is live IST date.
+- Dashboard monochrome dark: black bg, #111 cards, white/grey
+  text, white Create New pill, SVG bell (no emoji).
+- Monthly cash-flow bars now visible: white receipts, grey
+  payments, gridlines (bars previously matched card background).
+  Sparklines white/grey.
+- Rail icons uniform/centred, text+pills hidden in rail, focus
+  rings; routes unchanged. Tests: assistant 14, log-redaction
+  10, MCP token 16 - 0 failed. Screenshot-verified headless.
+
 ## v11.8 — v11.6 icon rail restored as default (2026-12-20)
 - Default view is again the v11.6 Muse-style 72px black icon rail
   (white outline icons, grey circle active, hairline group dividers,

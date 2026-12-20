@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=11.8">
+  <link rel="stylesheet" href="styles.css?v=11.9">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -64,10 +64,10 @@
     <section class="view" id="dashboard" data-view-panel="dashboard">
       <header class="dash-header">
         <div>
-          <h1 id="greetTitle">Good Morning, Kiran</h1><p class="greet-sub">Here's what's happening across Nexora Finance today.</p>
+          <h1 id="greetTitle">Hello</h1><p class="greet-sub">Here's what's happening across Nexora Finance today.</p>
           <p class="muted" id="dashSubtitle">All companies · All projects</p>
         </div>
-        <div class="topbar-actions design2-right"><span class="date-pill">📅 20 Dec 2026</span><button class="secondary" type="button">Filters</button><button class="circle-btn" type="button" aria-label="Notifications">🔔</button><button class="circle-btn" id="helpBtn" type="button" aria-label="Help">?</button><button class="avatar top-avatar" id="kdBtn" type="button">KD</button>
+        <div class="topbar-actions design2-right"><span class="date-pill" id="dashDate">—</span><button class="secondary" type="button">Filters</button><button class="circle-btn" type="button" aria-label="Notifications"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button><button class="circle-btn" id="helpBtn" type="button" aria-label="Help">?</button><button class="avatar top-avatar" id="kdBtn" type="button">KD</button>
           <button class="secondary" id="sampleBtn" type="button" hidden data-demo-only>Load sample data</button>
           <button class="primary" id="newVoucherBtn" type="button">+ Create New</button>
         </div>
@@ -617,9 +617,9 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="knowledge-base.js?v=11.8"></script>
-  <script src="knowledge-hub.js?v=11.8"></script>
-  <script src="app.js?v=11.8"></script>
+  <script src="knowledge-base.js?v=11.9"></script>
+  <script src="knowledge-hub.js?v=11.9"></script>
+  <script src="app.js?v=11.9"></script>
 <div id="userPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>User Information</h2>
 <p><strong>Kiran Dhuri (KD)</strong></p><p>Role: Administrator / Finance User</p><p>Company: All companies access</p><p>Timezone: Asia/Kolkata</p><p>Permissions: Dashboard, Vouchers, Purchase, Finance, Reports, AI Assistant, Users & roles, Backup</p><p>Session: API login via Nexora backend when connected</p></div>
 <script>document.getElementById('helpBtn').onclick=()=>openKnowledgeHub();document.getElementById('kdBtn').onclick=()=>{document.getElementById('userPanel').hidden=false};</script><div id="createMenu" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Create New — All Forms</h2>

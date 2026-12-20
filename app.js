@@ -782,6 +782,22 @@ function sparkline(id, values, label) {
   host.innerHTML = `<svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
   host.setAttribute("aria-label", `${label}: ${values.map((v) => money(v)).join(", ")}`);
 }
+
+/* Greeting follows IST clock, never hard-coded. */
+function updateGreeting() {
+  const h1 = $("#greetTitle"); if (!h1) return;
+  const now = new Date();
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "numeric", hourCycle: "h23" }).format(now));
+  const word = hour >= 5 && hour < 12 ? "Good morning"
+    : hour >= 12 && hour < 17 ? "Good afternoon"
+    : hour >= 17 && hour < 21 ? "Good evening" : "Good night";
+  const user = window.NexoraApi && window.NexoraApi.user;
+  const first = user && user.name ? String(user.name).trim().split(/\s+/)[0] : "";
+  h1.textContent = first ? `${word}, ${first}` : word;
+  const dp = $("#dashDate");
+  if (dp) dp.textContent = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" }).format(now);
+}
+setInterval(updateGreeting, 60000);
 function renderKpis() {
   const per = dashPeriod();
   const base = dashBaseVouchers();
@@ -1742,6 +1758,7 @@ function fillLedgerSelect(select, selectedId) {
 }
 
 function render() {
+  updateGreeting();
   if (typeof sbUpdateBadges === "function") sbUpdateBadges();
   ensureTaxLedgers();
   ensureFinanceDefaults(state);
@@ -2701,7 +2718,7 @@ function sbFillCompanies(companies, source) {
   sel.title = source === "server" ? "Server companies (your login access)" : "Local companies in this browser";
 }
 async function sbRefreshContext() {
-  sbUpdateBadges();
+  sbUpdateBadges(); updateGreeting();
   const user = window.NexoraApi && window.NexoraApi.user;
   const nameEl = $("#sbUserName"), roleEl = $("#sbUserRole"), av = $("#sbAvatar");
   const storage = $("#sbStorage"), noteT = $("#sbNoteTitle"), noteX = $("#sbNoteText");
