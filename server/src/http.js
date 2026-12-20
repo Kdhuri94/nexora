@@ -554,6 +554,87 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           needCompany(row.companyId);
           return send(req, res, 200, p2pLib.updatePO(store, user, row.id, body));
         }
+
+        /* P4: GRN / SES-RA / inventory */
+        const grnGate = () => { docGate();
+          if (pool && store.p2pGrnSchemaReady === false)
+            throw new HttpError(503, "P2P schema v6 (GRN/SES) not migrated yet: MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove both"); };
+        if (path === "/api/p2p/inventory" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          grnGate();
+          return send(req, res, 200, p2pLib.listPage(
+            store.p2pInventory.filter((x) => x.companyId === cid && !x.isDeleted),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/grn" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          grnGate();
+          const status = url.searchParams.get("status");
+          return send(req, res, 200, p2pLib.listPage(
+            store.p2pGrns.filter((x) => x.companyId === cid && !x.isDeleted
+              && (!status || x.status === status)).map((x) => p2pLib.grnView(store, x)),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/grn" && req.method === "POST") {
+          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          grnGate();
+          const out = p2pLib.createGRN(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/grn\/([^/]+)\/(post|reverse)$/)) && req.method === "POST") {
+          user = auth(req, m[2] === "reverse" ? "p2p:doc:approve" : "p2p:doc:create");
+          grnGate();
+          const row = store.p2pGrns.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, m[2] === "post"
+            ? p2pLib.postGRN(store, user, row.id)
+            : p2pLib.reverseGRN(store, user, row.id, body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/grn\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); grnGate();
+          const row = store.p2pGrns.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { grn: p2pLib.grnView(store, row) });
+        }
+        if (path === "/api/p2p/ses" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          grnGate();
+          const status = url.searchParams.get("status");
+          return send(req, res, 200, p2pLib.listPage(
+            store.p2pSes.filter((x) => x.companyId === cid && !x.isDeleted
+              && (!status || x.status === status)).map((x) => p2pLib.sesView(store, x)),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/ses" && req.method === "POST") {
+          user = auth(req, "p2p:doc:create"); const cid = needCompany(body.companyId);
+          grnGate();
+          const out = p2pLib.createSES(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/ses\/([^/]+)\/(submit|certify|accept|post|reverse)$/)) && req.method === "POST") {
+          user = auth(req, ["submit", "post"].includes(m[2]) ? "p2p:doc:create" : "p2p:doc:approve");
+          grnGate();
+          const row = store.p2pSes.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.transitionSES(store, user, row.id, m[2], body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/ses\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); grnGate();
+          const row = store.p2pSes.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { ses: p2pLib.sesView(store, row) });
+        }
+        if ((m = path.match(/^\/api\/p2p\/po\/([^/]+)\/fim-reconciliation$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); grnGate();
+          const cid = needCompany(url.searchParams.get("companyId"));
+          return send(req, res, 200, p2pLib.fimReconciliation(store, cid, m[1]));
+        }
         if ((m = path.match(/^\/api\/p2p\/documents\/(PR|PO)\/([^/]+)\/flow$/)) && req.method === "GET") {
           user = auth(req, "p2p:read"); docGate();
           const cid = needCompany(url.searchParams.get("companyId"));

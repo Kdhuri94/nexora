@@ -4,7 +4,7 @@
    Branch/Vendor/Item masters, numbering, tolerance and approval masters.
    Documents (PR/PO/GRN/Bill/Payment) are P3+ and intentionally absent. */
 const crypto = require("node:crypto");
-const { HttpError, uid, fyOf } = require("./core");
+const { HttpError, uid, fyOf, postJournal, reverseVoucher } = require("./core");
 
 const PLANT = "MAIN"; // legacy default branch code; multiple branches allowed
 const nowISO = () => new Date().toISOString();
@@ -93,6 +93,11 @@ function ensureP2P(store) {
   store.p2pPrs = store.p2pPrs || []; store.p2pPrItems = store.p2pPrItems || [];
   store.p2pPos = store.p2pPos || []; store.p2pPoItems = store.p2pPoItems || [];
   store.p2pPoVersions = store.p2pPoVersions || [];
+  store.p2pGrns = store.p2pGrns || []; store.p2pGrnItems = store.p2pGrnItems || [];
+  store.p2pSes = store.p2pSes || []; store.p2pSesItems = store.p2pSesItems || [];
+  store.p2pSesMeasurements = store.p2pSesMeasurements || [];
+  store.p2pInventory = store.p2pInventory || [];
+  store.p2pInventoryLedger = store.p2pInventoryLedger || [];
   return store;
 }
 
@@ -1172,7 +1177,9 @@ function openPoItems(store, companyId, q = {}) {
         shortText: it.shortText, qty: it.qty, uom: it.uom, openQty: fmtQty(open),
         receivedQty: it.receivedQty, invoicedQty: it.invoicedQty,
         netPricePaise: it.netPricePaise, deliveryDate: it.deliveryDate,
-        grRequired: it.grRequired, grBasedIv: it.grBasedIv, projectId: it.projectId });
+        grRequired: it.grRequired, grBasedIv: it.grBasedIv, projectId: it.projectId,
+        accountAssignmentCat: it.accountAssignmentCat, taxablePaise: it.taxablePaise,
+        overDeliveryTolPercent: it.overDeliveryTolPercent, storageLocation: it.storageLocation });
     }
   }
   return rows;
@@ -1200,6 +1207,13 @@ function docFlow(store, companyId, type, id) {
     const po = store.p2pPos.find((x) => x.id === id && x.companyId === companyId && !x.isDeleted);
     if (!po) throw new HttpError(404, "Not found");
     addPo(po);
+    ensureP2P(store);
+    for (const g of store.p2pGrns.filter((x)=>x.poId===po.id && !x.isDeleted)) {
+      nodes.push({type:"GRN",id:g.id,number:g.number||g.tmpNumber,status:g.status,totalPaise:g.totalValuePaise});
+      edges.push({from:"PO:"+po.id,to:"GRN:"+g.id}); }
+    for (const x of store.p2pSes.filter((y)=>y.poId===po.id && !y.isDeleted)) {
+      nodes.push({type:"SES",id:x.id,number:x.number||x.tmpNumber,status:x.status,totalPaise:x.totalValuePaise});
+      edges.push({from:"PO:"+po.id,to:"SES:"+x.id}); }
     for (const it of poItemsOf(store, po.id)) if (it.prItemId) {
       const prItem = store.p2pPrItems.find((x) => x.id === it.prItemId);
       const pr = prItem && store.p2pPrs.find((x) => x.id === prItem.prId);
@@ -1210,9 +1224,428 @@ function docFlow(store, companyId, type, id) {
   return { nodes, edges };
 }
 
+/* ===== P4: GRN / SES-RA / inventory MAP (master spec §6-7.6, §11-12) =====
+   GRN linked to open PO items; accepted qty only hits stock/GRNI/GL.
+   Posting via central postJournal (source p2p, control ledgers allowed
+   for module): Dr Inventory/WIP/Expense  Cr GRNI. SES/RA cumulative
+   BOQ qty, MB measurements, FIM basic fields + reconciliation.
+   Reversal = linked reversal document + reversal voucher, original
+   marked REVERSED, quantities/stock restored at exact original value. */
+const qtyMilliAllowZero = (v, field="qty") => {
+  if (v === undefined || v === null || v === "") return 0;
+  const s = String(v).trim();
+  if (!/^\d+(\.\d{1,3})?$/.test(s)) throw new HttpError(400, `${field} must be a quantity (max 3 decimals)`);
+  const [a,b=""] = s.split("."); return Number(a)*1000 + Number((b+"000").slice(0,3));
+};
+function ensureLedger(store, companyId, name, groupName, root, isControl=true) {
+  let l = store.ledgers.find((x)=>x.companyId===companyId && x.name===name);
+  if (!l) { l = { id: uid(), companyId, name, groupName, root, isControl,
+    active:true, openingBalancePaise:0, openingType: root==="Liabilities"?"Cr":"Dr" };
+    store.ledgers.push(l); }
+  return l;
+}
+function debitLedgerFor(store, companyId, poItem) {
+  const cat = poItem.accountAssignmentCat || "STOCK";
+  if (cat === "STOCK" && poItem.glLedgerId) {
+    const l = store.ledgers.find((x)=>x.id===poItem.glLedgerId && x.companyId===companyId);
+    if (l) return l;
+  }
+  if (cat==="PROJECT") return ensureLedger(store,companyId,"Inventory / WIP","Current Assets","Assets");
+  if (cat==="ASSET") return ensureLedger(store,companyId,"Plant & Machinery","Fixed Assets","Assets",false);
+  if (cat==="COST_CENTRE" || cat==="ORDER")
+    return ensureLedger(store,companyId,"Purchases","Direct Expenses","Expenses",false);
+  return ensureLedger(store,companyId,"Inventory - Stock in Hand","Current Assets","Assets");
+}
+const grniLedger = (store, companyId) =>
+  ensureLedger(store,companyId,"GRNI - Goods Received Not Invoiced","Current Liabilities","Liabilities");
+const lineValuePaise = (poItem, milli) =>
+  poItem.isFoc ? 0 : roundHalfUpDiv((poItem.taxablePaise||0) * milli, qtyMilli(poItem.qty));
+function poAndItem(store, companyId, poItemId) {
+  const it = store.p2pPoItems.find((x)=>x.id===poItemId && x.companyId===companyId && !x.isDeleted);
+  if (!it) throw new HttpError(400, "poItemId unknown for this company");
+  const po = store.p2pPos.find((x)=>x.id===it.poId && x.companyId===companyId && !x.isDeleted);
+  if (!po) throw new HttpError(404, "Not found");
+  if (!["APPROVED","SENT","ACKNOWLEDGED"].includes(po.status))
+    throw new HttpError(409, `PO is ${po.status}; GRN/SES needs APPROVED/SENT/ACKNOWLEDGED PO (G01)`);
+  return { po, it };
+}
+function checkOverDelivery(actor, poItem, cumulativeMilli, override, reason) {
+  const ordered = qtyMilli(poItem.qty);
+  const tol = Number(poItem.overDeliveryTolPercent ?? 5);
+  const limit = Math.floor(ordered * (100 + tol) / 100);
+  if (cumulativeMilli > limit) {
+    if (!override) throw new HttpError(422,
+      `Accepted qty exceeds PO qty + ${tol}% over-delivery tolerance (G02)`);
+    if (!["Approver","Admin"].includes(actor.role))
+      throw new HttpError(403, "Over-delivery override needs Approver/Admin (G02)");
+    if (!str(reason,500)) throw new HttpError(400, "Over-delivery override reason is required");
+  }
+}
+function refreshPoItemReceipt(it) {
+  const ordered = qtyMilli(it.qty), received = qtyMilliAllowZero(it.receivedQty);
+  it.status = received >= ordered ? "FULLY_RECEIVED" : received > 0 ? "PARTIALLY_RECEIVED" : "OPEN";
+}
+function inventoryMove(store, actor, { companyId, branchId, storageLocation, itemId, itemKey,
+    shortText, uom, qtyMilliDelta, valuePaiseDelta, docType, docId, date }) {
+  if (!qtyMilliDelta && !valuePaiseDelta) return null;
+  const loc = storageLocation || "MAIN";
+  let row = store.p2pInventory.find((x)=>x.companyId===companyId && x.branchId===branchId
+    && x.storageLocation===loc && x.itemKey===itemKey && !x.isDeleted);
+  if (!row) { row = { id: uid(), companyId, branchId, storageLocation: loc, itemId: itemId||null,
+    itemKey, shortText, uom: uom||"NOS", qtyOnHand:"0", valuePaise:0, mapPaisePerUnit:0,
+    isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
+    store.p2pInventory.push(row); }
+  const newQty = qtyMilliAllowZero(row.qtyOnHand) + qtyMilliDelta;
+  if (newQty < 0) throw new HttpError(422, "Insufficient stock for reversal/return (negative stock blocked)");
+  let newValue = (row.valuePaise||0) + valuePaiseDelta;
+  if (newQty === 0) newValue = 0;              // residual written off via reversal value
+  if (newValue < 0) newValue = 0;
+  row.qtyOnHand = fmtQty(newQty); row.valuePaise = newValue;
+  row.mapPaisePerUnit = newQty ? roundHalfUpDiv(newValue*1000, newQty) : 0;
+  row.version=(row.version||1)+1; row.updatedAt=nowISO();
+  store.p2pInventoryLedger.push({ id: uid(), companyId, branchId, storageLocation: loc,
+    itemId: itemId||null, itemKey, docType, docId, date,
+    qtyDelta: (qtyMilliDelta<0?"-":"") + fmtQty(Math.abs(qtyMilliDelta)),
+    valuePaiseDelta, qtyOnHandAfter: row.qtyOnHand, valuePaiseAfter: newValue,
+    mapPaisePerUnitAfter: row.mapPaisePerUnit, createdBy: actor.id,
+    isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() });
+  return row;
+}
+const grnItemsOf = (store,id)=>store.p2pGrnItems.filter((i)=>i.grnId===id && !i.isDeleted)
+  .sort((a,b)=>a.itemNo-b.itemNo);
+const sesItemsOf = (store,id)=>store.p2pSesItems.filter((i)=>i.sesId===id && !i.isDeleted)
+  .sort((a,b)=>a.itemNo-b.itemNo);
+function grnView(store,g){ const po=store.p2pPos.find((x)=>x.id===g.poId);
+  return { ...g, poNumber: po && po.number, items: grnItemsOf(store,g.id) }; }
+function sesView(store,s){ const po=store.p2pPos.find((x)=>x.id===s.poId);
+  return { ...s, poNumber: po && po.number, items: sesItemsOf(store,s.id),
+    measurements: store.p2pSesMeasurements.filter((m)=>m.sesId===s.id && !m.isDeleted) }; }
+function createGRN(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    if (data.idempotencyKey) { const dup=store.p2pGrns.find((x)=>x.companyId===companyId
+      && x.idempotencyKey===data.idempotencyKey);
+      if (dup) return { grn: grnView(store,dup), idempotent:true }; }
+    if (!Array.isArray(data.items) || !data.items.length)
+      throw new HttpError(400,"GRN needs at least 1 item");
+    const challanNo = str(data.challanNo,100);
+    if (!challanNo) throw new HttpError(400,"challanNo is required (G06)");
+    const docDate = dateOrNull(data.docDate,"docDate") || nowISO().slice(0,10);
+    const postingDate = dateOrNull(data.postingDate,"postingDate") || docDate;
+    if (docDate > postingDate) throw new HttpError(400,"docDate cannot be after postingDate (G04)");
+    if (postingDate > nowISO().slice(0,10)) throw new HttpError(400,"postingDate cannot be in future (G04)");
+    const lines = data.items.map((raw,idx)=>{
+      const {po,it} = poAndItem(store,companyId,raw.poItemId);
+      if (data.vendorId && data.vendorId!==po.vendorId)
+        throw new HttpError(400,"GRN vendor does not match PO vendor (G01)");
+      if (it.grRequired===false) throw new HttpError(422,"PO item grRequired=false cannot use GRN (G07)");
+      const received=qtyMilli(raw.receivedQty,`items[${idx}].receivedQty`);
+      const accepted=qtyMilliAllowZero(raw.acceptedQty ?? raw.receivedQty,`items[${idx}].acceptedQty`);
+      const rejected=qtyMilliAllowZero(raw.rejectedQty,`items[${idx}].rejectedQty`);
+      if (accepted+rejected!==received)
+        throw new HttpError(400,"acceptedQty + rejectedQty must equal receivedQty (G03)");
+      if (rejected>0 && !str(raw.rejectionReason,500))
+        throw new HttpError(400,"rejectionReason required when rejectedQty > 0 (G03)");
+      const cumulative = qtyMilliAllowZero(it.receivedQty)+accepted;
+      checkOverDelivery(actor,it,cumulative,bool(raw.overDeliveryOverrideApproved),
+        raw.overrideReason);
+      return {raw,po,it,received,accepted,rejected,
+        valuePaise: lineValuePaise(it,accepted)};
+    });
+    const firstPo = lines[0].po;
+    if (lines.some((l)=>l.po.id!==firstPo.id))
+      throw new HttpError(400,"One GRN = one PO (items from multiple POs not allowed)");
+    const warnings=[];
+    if (store.p2pGrns.some((g)=>g.companyId===companyId && g.vendorId===firstPo.vendorId
+        && g.challanNo===challanNo && g.status!=="REVERSED"))
+      warnings.push("Duplicate challan number for this vendor (G06)");
+    const grn={ id:uid(), companyId, branchId:firstPo.branchId, poId:firstPo.id,
+      vendorId:firstPo.vendorId, docType: oneOf(data.docType,["GRN-STD"],"docType","GRN-STD"),
+      number:null, tmpNumber:"TMP-GRN-"+uid().slice(0,8).toUpperCase(),
+      docDate, postingDate, challanNo,
+      challanDate: dateOrNull(data.challanDate,"challanDate")||docDate,
+      vehicleNo: upper(data.vehicleNo,20).replace(/\s/g,"")||null,
+      transporter: str(data.transporter,200)||null, lrNo: str(data.lrNo,100)||null,
+      ewayBillNo: str(data.ewayBillNo,20)||null, gateEntryNo: str(data.gateEntryNo,100)||null,
+      headerText: str(data.headerText,500)||null, status:"DRAFT",
+      totalValuePaise: lines.reduce((s,l)=>s+l.valuePaise,0), voucherId:null,
+      reversalOfId:null, reversedById:null, createdBy:actor.id, postedBy:null,
+      idempotencyKey: str(data.idempotencyKey,100)||null,
+      isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
+    store.p2pGrns.push(grn);
+    lines.forEach((l,idx)=>store.p2pGrnItems.push({ id:uid(), companyId, grnId:grn.id,
+      itemNo:idx+1, poItemId:l.it.id, originalGrnItemId:null, itemId:l.it.itemId||null,
+      shortText:l.it.shortText, uom:l.it.uom, poQty:l.it.qty,
+      receivedQty:fmtQty(l.received), acceptedQty:fmtQty(l.accepted),
+      rejectedQty:fmtQty(l.rejected), rejectionReason:str(l.raw.rejectionReason,500)||null,
+      storageLocation:str(l.raw.storageLocation,80)||l.it.storageLocation||"MAIN",
+      batchNo:str(l.raw.batchNo,80)||null, serialNo:str(l.raw.serialNo,80)||null,
+      stockType: oneOf(l.raw.stockType,["UNRESTRICTED","QUALITY_INSPECTION","BLOCKED"],"stockType","UNRESTRICTED"),
+      unitCostPaise: l.accepted?roundHalfUpDiv(l.valuePaise*1000,l.accepted):0,
+      valuePaise:l.valuePaise, invoicedQty:"0",
+      overDeliveryOverrideApproved: bool(l.raw.overDeliveryOverrideApproved),
+      overrideReason: str(l.raw.overrideReason,500)||null,
+      remarks:str(l.raw.remarks,500)||null,
+      isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() }));
+    store.audit(actor,"p2p.grn.create","p2p_grn",grn.id,null,
+      {tmpNumber:grn.tmpNumber,poId:firstPo.id,totalValuePaise:grn.totalValuePaise,warnings});
+    return { grn: grnView(store,grn), warnings };
+  });
+}
+function postGRN(store, actor, grnId) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const grn=store.p2pGrns.find((x)=>x.id===grnId && !x.isDeleted);
+    if (!grn) throw new HttpError(404,"Not found");
+    if (grn.status!=="DRAFT") throw new HttpError(409,`Cannot post GRN in ${grn.status}`);
+    const items=grnItemsOf(store,grn.id);
+    // re-validate cumulative (another GRN may have posted meanwhile)
+    for (const gi of items) { const {it}=poAndItem(store,grn.companyId,gi.poItemId);
+      checkOverDelivery(actor,it,qtyMilliAllowZero(it.receivedQty)+qtyMilliAllowZero(gi.acceptedQty),
+        gi.overDeliveryOverrideApproved, gi.overrideReason); }
+    if (!grn.number) grn.number=allocateNumber(store,grn.companyId,"GRN",grn.postingDate,grn.branchId).formatted;
+    // GL: aggregate Dr by ledger, Cr GRNI total
+    const drByLedger=new Map();
+    for (const gi of items) { if (!gi.valuePaise) continue;
+      const it=store.p2pPoItems.find((x)=>x.id===gi.poItemId);
+      const led=debitLedgerFor(store,grn.companyId,it);
+      drByLedger.set(led.id,(drByLedger.get(led.id)||0)+gi.valuePaise); }
+    let voucher=null;
+    if (grn.totalValuePaise>0) {
+      const lines=[...drByLedger.entries()].map(([ledgerId,amt])=>
+        ({ledgerId,debitPaise:amt,creditPaise:0}));
+      lines.push({ledgerId:grniLedger(store,grn.companyId).id,debitPaise:0,
+        creditPaise:grn.totalValuePaise});
+      voucher=postJournal(store,actor,{companyId:grn.companyId,date:grn.postingDate,
+        series:"GRN",type:"Goods Receipt",source:"p2p",
+        narration:`GRN ${grn.number} challan ${grn.challanNo}`,lines,
+        idempotencyKey:"grn:"+grn.id});
+      grn.voucherId=voucher.id;
+    }
+    for (const gi of items) {
+      const it=store.p2pPoItems.find((x)=>x.id===gi.poItemId);
+      it.receivedQty=fmtQty(qtyMilliAllowZero(it.receivedQty)+qtyMilliAllowZero(gi.acceptedQty));
+      refreshPoItemReceipt(it); it.version=(it.version||1)+1; it.updatedAt=nowISO();
+      if (qtyMilliAllowZero(gi.acceptedQty)>0 && (it.accountAssignmentCat||"STOCK")==="STOCK")
+        inventoryMove(store,actor,{companyId:grn.companyId,branchId:grn.branchId,
+          storageLocation:gi.storageLocation,itemId:gi.itemId,
+          itemKey:gi.itemId||("TXT:"+gi.shortText.toUpperCase()),shortText:gi.shortText,
+          uom:gi.uom,qtyMilliDelta:qtyMilliAllowZero(gi.acceptedQty),
+          valuePaiseDelta:gi.valuePaise,docType:"GRN",docId:grn.id,date:grn.postingDate});
+    }
+    grn.status="POSTED"; grn.postedBy=actor.id;
+    grn.version=(grn.version||1)+1; grn.updatedAt=nowISO();
+    store.audit(actor,"p2p.grn.post","p2p_grn",grn.id,{status:"DRAFT"},
+      {status:"POSTED",number:grn.number,totalValuePaise:grn.totalValuePaise,voucherId:grn.voucherId});
+    return { grn: grnView(store,grn), voucher };
+  });
+}
+function reverseGRN(store, actor, grnId, data={}) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const grn=store.p2pGrns.find((x)=>x.id===grnId && !x.isDeleted);
+    if (!grn) throw new HttpError(404,"Not found");
+    if (grn.status!=="POSTED") throw new HttpError(409,`Cannot reverse GRN in ${grn.status}`);
+    const items=grnItemsOf(store,grn.id);
+    if (items.some((i)=>qtyMilliAllowZero(i.invoicedQty)>0))
+      throw new HttpError(409,"GRN already invoiced; use debit note/return instead (G10)");
+    const rev={ ...grn, id:uid(), docType:"GRN-REV",
+      number:allocateNumber(store,grn.companyId,"GRN",grn.postingDate,grn.branchId).formatted,
+      tmpNumber:"TMP-GRN-"+uid().slice(0,8).toUpperCase(), status:"POSTED",
+      reversalOfId:grn.id, reversedById:null, voucherId:null,
+      headerText:str(data.reason,500)||"Reversal of "+grn.number,
+      idempotencyKey:null, createdBy:actor.id, postedBy:actor.id,
+      version:1, createdAt:nowISO(), updatedAt:nowISO() };
+    store.p2pGrns.push(rev);
+    for (const gi of items) store.p2pGrnItems.push({ ...gi, id:uid(), grnId:rev.id,
+      originalGrnItemId:gi.id, version:1, createdAt:nowISO(), updatedAt:nowISO() });
+    let voucher=null;
+    if (grn.voucherId) { voucher=reverseVoucher(store,actor,grn.voucherId,
+      dateOrNull(data.date,"date")||grn.postingDate); rev.voucherId=voucher.id; }
+    for (const gi of items) {
+      const it=store.p2pPoItems.find((x)=>x.id===gi.poItemId);
+      it.receivedQty=fmtQty(Math.max(0,qtyMilliAllowZero(it.receivedQty)-qtyMilliAllowZero(gi.acceptedQty)));
+      refreshPoItemReceipt(it); it.version=(it.version||1)+1; it.updatedAt=nowISO();
+      if (qtyMilliAllowZero(gi.acceptedQty)>0 && (it.accountAssignmentCat||"STOCK")==="STOCK")
+        inventoryMove(store,actor,{companyId:grn.companyId,branchId:grn.branchId,
+          storageLocation:gi.storageLocation,itemId:gi.itemId,
+          itemKey:gi.itemId||("TXT:"+gi.shortText.toUpperCase()),shortText:gi.shortText,
+          uom:gi.uom,qtyMilliDelta:-qtyMilliAllowZero(gi.acceptedQty),
+          valuePaiseDelta:-gi.valuePaise,docType:"GRN-REV",docId:rev.id,date:rev.postingDate});
+    }
+    grn.status="REVERSED"; grn.reversedById=rev.id;
+    grn.version=(grn.version||1)+1; grn.updatedAt=nowISO();
+    store.audit(actor,"p2p.grn.reverse","p2p_grn",grn.id,{status:"POSTED"},
+      {status:"REVERSED",reversalId:rev.id,number:rev.number});
+    return { grn: grnView(store,grn), reversal: grnView(store,rev), voucher };
+  });
+}
+/* ---- SES / RA ---- */
+function createSES(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    if (data.idempotencyKey) { const dup=store.p2pSes.find((x)=>x.companyId===companyId
+      && x.idempotencyKey===data.idempotencyKey);
+      if (dup) return { ses: sesView(store,dup), idempotent:true }; }
+    if (!Array.isArray(data.items) || !data.items.length)
+      throw new HttpError(400,"SES needs at least 1 item");
+    const docType=oneOf(data.docType,["SES-STD","SES-RA"],"docType","SES-STD");
+    const periodFrom=dateOrNull(data.periodFrom,"periodFrom");
+    const periodTo=dateOrNull(data.periodTo,"periodTo");
+    if (!periodFrom||!periodTo) throw new HttpError(400,"periodFrom and periodTo are required");
+    if (periodTo<periodFrom) throw new HttpError(400,"periodTo cannot be before periodFrom");
+    if (docType==="SES-RA" && !str(data.measurementRef,200))
+      throw new HttpError(400,"measurementRef (MB) is required for RA bill (S04)");
+    const lines=data.items.map((raw,idx)=>{
+      const {po,it}=poAndItem(store,companyId,raw.poItemId);
+      const thisQty=qtyMilli(raw.thisQty,`items[${idx}].thisQty`);
+      const prev=qtyMilliAllowZero(it.receivedQty);
+      checkOverDelivery(actor,it,prev+thisQty,bool(raw.overDeliveryOverrideApproved),raw.overrideReason);
+      const mb=(raw.measurements||[]).map((mm)=>{
+        const nos=Number(mm.nos||1), L=Number(mm.length||0), B=Number(mm.breadth||0), H=Number(mm.height||0);
+        if ([nos,L,B,H].some((n)=>Number.isNaN(n)||n<0)) throw new HttpError(400,"MB measurement values invalid");
+        const computed = (L||B||H) ? nos*(L||1)*(B||1)*(H||1) : nos;
+        return { location:str(mm.location,200)||null, nos:String(nos),
+          length:mm.length==null?null:String(mm.length), breadth:mm.breadth==null?null:String(mm.breadth),
+          height:mm.height==null?null:String(mm.height),
+          computedQty: fmtQty(Math.round(computed*1000)), unit: upper(mm.unit,10)||it.uom,
+          measuredBy:str(mm.measuredBy,200)||null, checkedBy:str(mm.checkedBy,200)||null,
+          date:dateOrNull(mm.date,"measurement date")||periodTo };
+      });
+      return {raw,po,it,thisQty,prev,mb,valuePaise:lineValuePaise(it,thisQty)};
+    });
+    const firstPo=lines[0].po;
+    if (lines.some((l)=>l.po.id!==firstPo.id))
+      throw new HttpError(400,"One SES = one PO/work order");
+    const raSeq = docType==="SES-RA"
+      ? store.p2pSes.filter((s)=>s.poId===firstPo.id && s.docType==="SES-RA" && s.status!=="REVERSED").length+1
+      : null;
+    const ses={ id:uid(), companyId, branchId:firstPo.branchId, poId:firstPo.id,
+      vendorId:firstPo.vendorId, docType, number:null,
+      tmpNumber:"TMP-SES-"+uid().slice(0,8).toUpperCase(), raSeq,
+      periodFrom, periodTo, docDate:dateOrNull(data.docDate,"docDate")||periodTo,
+      postingDate:dateOrNull(data.postingDate,"postingDate")||periodTo,
+      measurementRef:str(data.measurementRef,200)||null,
+      isFinalBill:bool(data.isFinalBill), status:"DRAFT",
+      totalValuePaise:lines.reduce((s,l)=>s+l.valuePaise,0), voucherId:null,
+      reversalOfId:null, reversedById:null, createdBy:actor.id,
+      submittedBy:null, certifiedBy:null, acceptedBy:null, postedBy:null,
+      remarks:str(data.remarks,500)||null,
+      idempotencyKey:str(data.idempotencyKey,100)||null,
+      isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
+    if (ses.postingDate>nowISO().slice(0,10)) throw new HttpError(400,"postingDate cannot be in future");
+    store.p2pSes.push(ses);
+    lines.forEach((l,idx)=>{
+      const item={ id:uid(), companyId, sesId:ses.id, itemNo:idx+1, poItemId:l.it.id,
+        itemId:l.it.itemId||null, shortText:l.it.shortText, uom:l.it.uom,
+        contractQty:l.it.qty, upToPrevQty:fmtQty(l.prev), thisQty:fmtQty(l.thisQty),
+        upToDateQty:fmtQty(l.prev+l.thisQty),
+        balanceQty:fmtQty(Math.max(0,qtyMilli(l.it.qty)-l.prev-l.thisQty)),
+        ratePaise:l.it.netPricePaise, valuePaise:l.valuePaise,
+        completionPercent: decimal(l.raw.completionPercent,"completionPercent",{max:100}),
+        fimIssuedQty: fmtQty(qtyMilliAllowZero(l.raw.fimIssuedQty)),
+        fimReturnedQty: fmtQty(qtyMilliAllowZero(l.raw.fimReturnedQty)),
+        fimWastageQty: fmtQty(qtyMilliAllowZero(l.raw.fimWastageQty)),
+        fimRecoveryPaise: intPaise(l.raw.fimRecoveryPaise,"fimRecoveryPaise")||0,
+        isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
+      store.p2pSesItems.push(item);
+      for (const mm of l.mb) store.p2pSesMeasurements.push({ id:uid(), companyId,
+        sesId:ses.id, sesItemId:item.id, ...mm,
+        isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() });
+    });
+    store.audit(actor,"p2p.ses.create","p2p_ses",ses.id,null,
+      {tmpNumber:ses.tmpNumber,docType,raSeq,totalValuePaise:ses.totalValuePaise});
+    return { ses: sesView(store,ses) };
+  });
+}
+function transitionSES(store, actor, sesId, action, data={}) {
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const ses=store.p2pSes.find((x)=>x.id===sesId && !x.isDeleted);
+    if (!ses) throw new HttpError(404,"Not found");
+    const old=ses.status; let voucher=null;
+    if (action==="submit") {
+      if (ses.status!=="DRAFT") throw new HttpError(409,`Cannot submit SES in ${ses.status}`);
+      ses.status="SUBMITTED"; ses.submittedBy=actor.id;
+    } else if (action==="certify") {
+      if (ses.status!=="SUBMITTED") throw new HttpError(409,`Cannot certify SES in ${ses.status}`);
+      if (ses.createdBy===actor.id) throw new HttpError(403,"SoD: creator cannot certify own SES (S03)");
+      ses.status="CERTIFIED"; ses.certifiedBy=actor.id;
+    } else if (action==="accept") {
+      if (ses.status!=="CERTIFIED") throw new HttpError(409,`Cannot accept SES in ${ses.status}`);
+      if (ses.certifiedBy===actor.id) throw new HttpError(403,"SoD: certifier cannot accept own SES (S03)");
+      ses.status="ACCEPTED"; ses.acceptedBy=actor.id;
+    } else if (action==="post") {
+      if (ses.status!=="ACCEPTED") throw new HttpError(409,`Cannot post SES in ${ses.status}; certify + accept first`);
+      const items=sesItemsOf(store,ses.id);
+      for (const si of items) { const {it}=poAndItem(store,ses.companyId,si.poItemId);
+        checkOverDelivery(actor,it,qtyMilliAllowZero(it.receivedQty)+qtyMilliAllowZero(si.thisQty),false); }
+      if (!ses.number) ses.number=allocateNumber(store,ses.companyId,"SES",ses.postingDate,ses.branchId).formatted;
+      const drByLedger=new Map();
+      for (const si of items) { if (!si.valuePaise) continue;
+        const it=store.p2pPoItems.find((x)=>x.id===si.poItemId);
+        const led=debitLedgerFor(store,ses.companyId,it);
+        drByLedger.set(led.id,(drByLedger.get(led.id)||0)+si.valuePaise); }
+      if (ses.totalValuePaise>0) {
+        const lines=[...drByLedger.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:amt,creditPaise:0}));
+        lines.push({ledgerId:grniLedger(store,ses.companyId).id,debitPaise:0,creditPaise:ses.totalValuePaise});
+        voucher=postJournal(store,actor,{companyId:ses.companyId,date:ses.postingDate,
+          series:"SES",type:"Service Entry",source:"p2p",
+          narration:`${ses.docType} ${ses.number}${ses.raSeq?" RA-"+ses.raSeq:""}`,lines,
+          idempotencyKey:"ses:"+ses.id});
+        ses.voucherId=voucher.id;
+      }
+      for (const si of items) { const it=store.p2pPoItems.find((x)=>x.id===si.poItemId);
+        it.receivedQty=fmtQty(qtyMilliAllowZero(it.receivedQty)+qtyMilliAllowZero(si.thisQty));
+        refreshPoItemReceipt(it); it.version=(it.version||1)+1; it.updatedAt=nowISO(); }
+      ses.status="POSTED"; ses.postedBy=actor.id;
+    } else if (action==="reverse") {
+      if (ses.status!=="POSTED") throw new HttpError(409,`Cannot reverse SES in ${ses.status}`);
+      const items=sesItemsOf(store,ses.id);
+      const rev={ ...ses, id:uid(),
+        number:allocateNumber(store,ses.companyId,"SES",ses.postingDate,ses.branchId).formatted,
+        tmpNumber:"TMP-SES-"+uid().slice(0,8).toUpperCase(), status:"POSTED",
+        reversalOfId:ses.id, reversedById:null, voucherId:null,
+        remarks:str(data.reason,500)||"Reversal of "+ses.number, idempotencyKey:null,
+        createdBy:actor.id, postedBy:actor.id, version:1, createdAt:nowISO(), updatedAt:nowISO() };
+      store.p2pSes.push(rev);
+      for (const si of items) store.p2pSesItems.push({ ...si, id:uid(), sesId:rev.id,
+        version:1, createdAt:nowISO(), updatedAt:nowISO() });
+      if (ses.voucherId) { voucher=reverseVoucher(store,actor,ses.voucherId,
+        dateOrNull(data.date,"date")||ses.postingDate); rev.voucherId=voucher.id; }
+      for (const si of items) { const it=store.p2pPoItems.find((x)=>x.id===si.poItemId);
+        it.receivedQty=fmtQty(Math.max(0,qtyMilliAllowZero(it.receivedQty)-qtyMilliAllowZero(si.thisQty)));
+        refreshPoItemReceipt(it); it.version=(it.version||1)+1; it.updatedAt=nowISO(); }
+      ses.status="REVERSED"; ses.reversedById=rev.id;
+      ses.version=(ses.version||1)+1; ses.updatedAt=nowISO();
+      store.audit(actor,"p2p.ses.reverse","p2p_ses",ses.id,{status:old},
+        {status:"REVERSED",reversalId:rev.id,number:rev.number});
+      return { ses: sesView(store,ses), reversal: sesView(store,rev), voucher };
+    } else throw new HttpError(404,"Unknown SES action");
+    ses.version=(ses.version||1)+1; ses.updatedAt=nowISO();
+    store.audit(actor,"p2p.ses."+action,"p2p_ses",ses.id,{status:old},
+      {status:ses.status,number:ses.number,totalValuePaise:ses.totalValuePaise,voucherId:ses.voucherId});
+    return { ses: sesView(store,ses), voucher };
+  });
+}
+function fimReconciliation(store, companyId, poId) {
+  ensureP2P(store);
+  const po=store.p2pPos.find((x)=>x.id===poId && x.companyId===companyId && !x.isDeleted);
+  if (!po) throw new HttpError(404,"Not found");
+  const rows=store.p2pSes.filter((s)=>s.poId===poId && s.status==="POSTED")
+    .flatMap((s)=>sesItemsOf(store,s.id));
+  const sumQ=(k)=>fmtQty(rows.reduce((a,r)=>a+qtyMilliAllowZero(r[k]),0));
+  return { poId, poNumber:po.number, sesCount:new Set(rows.map((r)=>r.sesId)).size,
+    fimIssuedQty:sumQ("fimIssuedQty"), fimReturnedQty:sumQ("fimReturnedQty"),
+    fimWastageQty:sumQ("fimWastageQty"),
+    fimRecoveryPaise:rows.reduce((a,r)=>a+(r.fimRecoveryPaise||0),0),
+    note:"FIM basic (P4): issued/returned/wastage/recovery from posted SES/RA; GST on FIM recovery VERIFY WITH CA" };
+}
+
 module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   createBranch, updateBranch, resolveBranch,
   createVendor, createItem, requestChange, decideChange, approveVendor,
   upsertConfig, publicVendor, listPage, gstinChecksumOk,
   upsertBudget, createPR, transitionPR, prView, openPrItems,
-  createPO, updatePO, transitionPO, poView, openPoItems, docFlow, pricePo };
+  createPO, updatePO, transitionPO, poView, openPoItems, docFlow, pricePo,
+  createGRN, postGRN, reverseGRN, grnView, createSES, transitionSES, sesView, fimReconciliation };

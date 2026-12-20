@@ -457,3 +457,144 @@ CREATE TABLE IF NOT EXISTS po_versions (
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 COMMIT;
+
+-- ===== Schema v6: P4 GRN / SES-RA / inventory MAP (master spec §6-7.6,11-12) =====
+BEGIN;
+INSERT INTO schema_migrations(version) VALUES (6) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS grn_header (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid REFERENCES p2p_branches(id),
+  po_id uuid NOT NULL REFERENCES po_header(id),
+  vendor_id uuid NOT NULL REFERENCES p2p_vendors(id),
+  doc_type text NOT NULL DEFAULT 'GRN-STD'
+    CHECK (doc_type IN ('GRN-STD','GRN-RET','GRN-REV')),
+  number text, tmp_number text NOT NULL,
+  doc_date date NOT NULL, posting_date date NOT NULL,
+  challan_no text NOT NULL, challan_date date,
+  vehicle_no text, transporter text, lr_no text, eway_bill_no text, gate_entry_no text,
+  header_text text,
+  status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','POSTED','REVERSED')),
+  total_value_paise bigint NOT NULL DEFAULT 0 CHECK (total_value_paise >= 0),
+  voucher_id uuid REFERENCES vouchers(id),
+  reversal_of_id uuid REFERENCES grn_header(id), reversed_by_id uuid REFERENCES grn_header(id),
+  created_by uuid REFERENCES users(id), posted_by uuid REFERENCES users(id),
+  idempotency_key text, is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, idempotency_key), CHECK (doc_date <= posting_date)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_grn_number ON grn_header(company_id, branch_id, number)
+  WHERE number IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_grn_po ON grn_header(po_id, status);
+CREATE TABLE IF NOT EXISTS grn_item (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  grn_id uuid NOT NULL REFERENCES grn_header(id), item_no int NOT NULL,
+  po_item_id uuid NOT NULL REFERENCES po_item(id),
+  original_grn_item_id uuid REFERENCES grn_item(id),
+  item_id uuid REFERENCES p2p_items(id), short_text text NOT NULL,
+  uom text NOT NULL DEFAULT 'NOS', po_qty numeric(18,3),
+  received_qty numeric(18,3) NOT NULL CHECK (received_qty > 0),
+  accepted_qty numeric(18,3) NOT NULL DEFAULT 0 CHECK (accepted_qty >= 0),
+  rejected_qty numeric(18,3) NOT NULL DEFAULT 0 CHECK (rejected_qty >= 0),
+  rejection_reason text, storage_location text, batch_no text, serial_no text,
+  stock_type text NOT NULL DEFAULT 'UNRESTRICTED',
+  unit_cost_paise bigint NOT NULL DEFAULT 0, value_paise bigint NOT NULL DEFAULT 0,
+  invoiced_qty numeric(18,3) NOT NULL DEFAULT 0 CHECK (invoiced_qty >= 0),
+  over_delivery_override_approved boolean NOT NULL DEFAULT false, override_reason text,
+  remarks text, is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (accepted_qty + rejected_qty = received_qty),
+  CHECK (rejected_qty = 0 OR rejection_reason IS NOT NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_grn_item_no ON grn_item(grn_id, item_no) WHERE is_deleted = false;
+CREATE INDEX IF NOT EXISTS idx_grn_item_po_item ON grn_item(po_item_id);
+CREATE TABLE IF NOT EXISTS ses_header (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid REFERENCES p2p_branches(id),
+  po_id uuid NOT NULL REFERENCES po_header(id),
+  vendor_id uuid NOT NULL REFERENCES p2p_vendors(id),
+  doc_type text NOT NULL DEFAULT 'SES-STD' CHECK (doc_type IN ('SES-STD','SES-RA')),
+  number text, tmp_number text NOT NULL, ra_seq int,
+  period_from date NOT NULL, period_to date NOT NULL,
+  doc_date date NOT NULL, posting_date date NOT NULL, measurement_ref text,
+  is_final_bill boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'DRAFT'
+    CHECK (status IN ('DRAFT','SUBMITTED','CERTIFIED','ACCEPTED','POSTED','REVERSED')),
+  total_value_paise bigint NOT NULL DEFAULT 0 CHECK (total_value_paise >= 0),
+  voucher_id uuid REFERENCES vouchers(id),
+  reversal_of_id uuid REFERENCES ses_header(id), reversed_by_id uuid REFERENCES ses_header(id),
+  created_by uuid REFERENCES users(id), submitted_by uuid REFERENCES users(id),
+  certified_by uuid REFERENCES users(id), accepted_by uuid REFERENCES users(id),
+  posted_by uuid REFERENCES users(id), remarks text, idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, idempotency_key), CHECK (period_to >= period_from)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ses_number ON ses_header(company_id, branch_id, number)
+  WHERE number IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_ses_po ON ses_header(po_id, status);
+CREATE TABLE IF NOT EXISTS ses_item (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  ses_id uuid NOT NULL REFERENCES ses_header(id), item_no int NOT NULL,
+  po_item_id uuid NOT NULL REFERENCES po_item(id),
+  item_id uuid REFERENCES p2p_items(id), short_text text NOT NULL,
+  uom text NOT NULL DEFAULT 'NOS',
+  contract_qty numeric(18,3), up_to_prev_qty numeric(18,3) NOT NULL DEFAULT 0,
+  this_qty numeric(18,3) NOT NULL CHECK (this_qty > 0),
+  up_to_date_qty numeric(18,3), balance_qty numeric(18,3),
+  rate_paise bigint NOT NULL DEFAULT 0, value_paise bigint NOT NULL DEFAULT 0,
+  completion_percent numeric(7,4),
+  fim_issued_qty numeric(18,3) NOT NULL DEFAULT 0,
+  fim_returned_qty numeric(18,3) NOT NULL DEFAULT 0,
+  fim_wastage_qty numeric(18,3) NOT NULL DEFAULT 0,
+  fim_recovery_paise bigint NOT NULL DEFAULT 0 CHECK (fim_recovery_paise >= 0),
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ses_item_no ON ses_item(ses_id, item_no) WHERE is_deleted = false;
+CREATE TABLE IF NOT EXISTS ses_measurements (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  ses_id uuid NOT NULL REFERENCES ses_header(id),
+  ses_item_id uuid NOT NULL REFERENCES ses_item(id),
+  location text, nos numeric(18,3), length numeric(18,3), breadth numeric(18,3),
+  height numeric(18,3), computed_qty numeric(18,3), unit text,
+  measured_by text, checked_by text, date date,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS inventory_stock_summary (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid REFERENCES p2p_branches(id),
+  storage_location text NOT NULL DEFAULT 'MAIN',
+  item_id uuid REFERENCES p2p_items(id), item_key text NOT NULL,
+  short_text text, uom text NOT NULL DEFAULT 'NOS',
+  qty_on_hand numeric(18,3) NOT NULL DEFAULT 0 CHECK (qty_on_hand >= 0),
+  value_paise bigint NOT NULL DEFAULT 0 CHECK (value_paise >= 0),
+  map_paise_per_unit bigint NOT NULL DEFAULT 0 CHECK (map_paise_per_unit >= 0),
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_inventory_stock ON inventory_stock_summary
+  (company_id, COALESCE(branch_id,'00000000-0000-0000-0000-000000000000'::uuid),
+   storage_location, item_key) WHERE is_deleted = false;
+CREATE TABLE IF NOT EXISTS inventory_ledger (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid REFERENCES p2p_branches(id),
+  storage_location text NOT NULL DEFAULT 'MAIN',
+  item_id uuid REFERENCES p2p_items(id), item_key text NOT NULL,
+  doc_type text NOT NULL, doc_id uuid, date date,
+  qty_delta numeric(18,3) NOT NULL, value_paise_delta bigint NOT NULL DEFAULT 0,
+  qty_on_hand_after numeric(18,3), value_paise_after bigint,
+  map_paise_per_unit_after bigint, created_by uuid REFERENCES users(id),
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_ledger_item ON inventory_ledger(company_id, item_key);
+COMMIT;

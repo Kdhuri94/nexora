@@ -268,11 +268,142 @@ async function main() {
   r = await call("GET", "/api/p2p/pr?companyId=co2", { cookie: maker.cookie });
   ok("PR IDOR other company 404", r.status === 404);
 
+
+  /* ===== P4: GRN / SES-RA / inventory MAP / GL posting ===== */
+  store.ledgers.push(
+    { id: "grni", companyId: "co1", name: "GRNI - Goods Received Not Invoiced", groupName: "Current Liabilities", root: "Liabilities", isControl: true, active: true, openingBalancePaise: 0, openingType: "Cr" },
+    { id: "wip", companyId: "co1", name: "Inventory / WIP", groupName: "Current Assets", root: "Assets", isControl: true, active: true, openingBalancePaise: 0, openingType: "Dr" });
+  // stock item (STOCK cat) + PO 200 x Rs400 (taxable 80000)
+  r = await call("POST", "/api/p2p/items", { cookie: maker.cookie, body: {
+    companyId: "co1", name: "Steel TMT 12mm", type: "stock", materialGroup: "STEEL",
+    hsnSac: "721420", gstRatePercent: "18", baseUom: "KG", purchaseUom: "KG",
+    storageLocation: "SITE-STORE", idempotencyKey: "item-steel" } });
+  const steelId = r.json.item.id;
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, idempotencyKey: "po-grn",
+    items: [{ itemId: steelId, qty: "200", uom: "KG", deliveryDate: "2026-12-18",
+      netPricePaise: 40000, gstRatePercent: "18", accountAssignmentCat: "STOCK",
+      storageLocation: "SITE-STORE" }] } });
+  const poGrnId = r.json.po.id, poGrnItemId = r.json.po.items[0].id;
+  await call("POST", `/api/p2p/po/${poGrnId}/submit`, { cookie: maker.cookie, body: {} });
+  r = await call("POST", `/api/p2p/po/${poGrnId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("P4 PO approved for GRN", r.status === 200 && r.json.po.status === "APPROVED");
+  r = await call("POST", "/api/p2p/grn", { cookie: auditor.cookie, body: { companyId: "co1",
+    challanNo: "CH-1", items: [{ poItemId: poGrnItemId, receivedQty: "150", acceptedQty: "140", rejectedQty: "10", rejectionReason: "damaged" }] } });
+  ok("auditor cannot create GRN 403", r.status === 403);
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: { companyId: "co1",
+    challanNo: "CH-BAD", items: [{ poItemId: poGrnItemId, receivedQty: "150", acceptedQty: "140", rejectedQty: "5" }] } });
+  ok("accepted+rejected != received blocked (G03)", r.status === 400 && /equal receivedQty/.test(r.json.error));
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: { companyId: "co1",
+    challanNo: "CH-1", docDate: "2026-12-18", postingDate: "2026-12-19", vehicleNo: "mh12 ab1234",
+    idempotencyKey: "grn-1",
+    items: [{ poItemId: poGrnItemId, receivedQty: "150", acceptedQty: "140", rejectedQty: "10",
+      rejectionReason: "damaged bags", storageLocation: "SITE-STORE" }] } });
+  console.log("EVIDENCE GRN create:", r.status, JSON.stringify(r.json.grn));
+  ok("GRN draft linked PO item, value accepted-only 140xRs400=56000",
+    r.status === 201 && r.json.grn.status === "DRAFT" && r.json.grn.totalValuePaise === 5600000
+    && r.json.grn.items[0].poItemId === poGrnItemId && r.json.grn.vehicleNo === "MH12AB1234");
+  const grnId = r.json.grn.id;
+  r = await call("POST", `/api/p2p/grn/${grnId}/post`, { cookie: maker.cookie, body: {} });
+  console.log("EVIDENCE GRN post:", r.status, JSON.stringify(r.json.grn));
+  ok("GRN posted, gapless number + voucher", r.status === 200
+    && /^GRN\/\d{4}-\d{2}\/00001$/.test(r.json.grn.number) && !!r.json.grn.voucherId);
+  const jl = store.journalLines.filter((l) => l.voucherId === r.json.grn.voucherId);
+  ok("GRN GL Dr Inventory 56000 / Cr GRNI 56000 (central engine)",
+    jl.length === 2 && jl.some((l) => l.debitPaise === 5600000)
+    && jl.some((l) => l.creditPaise === 5600000 && l.ledgerId === "grni"));
+  r = await call("GET", "/api/p2p/inventory?companyId=co1", { cookie: auditor.cookie });
+  ok("inventory MAP qty 140 value 56000 MAP Rs400",
+    r.status === 200 && r.json.rows[0].qtyOnHand === "140"
+    && r.json.rows[0].valuePaise === 5600000 && r.json.rows[0].mapPaisePerUnit === 40000);
+  r = await call("GET", "/api/p2p/po/open-items?companyId=co1&vendorId=" + vendorId, { cookie: maker.cookie });
+  ok("open PO qty 60 after partial GRN", r.json.rows.some((x) => x.poItemId === poGrnItemId && x.openQty === "60"));
+  // over-delivery: 60 open, tol 5% of 200=210 limit, accept 80 -> 220 blocked
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: { companyId: "co1",
+    challanNo: "CH-OVER", items: [{ poItemId: poGrnItemId, receivedQty: "80", acceptedQty: "80", rejectedQty: "0" }] } });
+  ok("over-delivery beyond 5% tolerance blocked 422 (G02)", r.status === 422 && /tolerance/.test(r.json.error));
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: { companyId: "co1",
+    challanNo: "CH-2", docDate: "2026-12-19", postingDate: "2026-12-19", idempotencyKey: "grn-2",
+    items: [{ poItemId: poGrnItemId, receivedQty: "60", acceptedQty: "60", rejectedQty: "0",
+      storageLocation: "SITE-STORE" }] } });
+  const grn2Id = r.json.grn.id;
+  r = await call("POST", `/api/p2p/grn/${grn2Id}/post`, { cookie: maker.cookie, body: {} });
+  ok("second partial GRN posted, PO fully received", r.status === 200
+    && store.p2pPoItems.find((i) => i.id === poGrnItemId).status === "FULLY_RECEIVED");
+  r = await call("GET", "/api/p2p/inventory?companyId=co1", { cookie: auditor.cookie });
+  ok("inventory MAP after full receipt qty 200 value 80000",
+    r.json.rows[0].qtyOnHand === "200" && r.json.rows[0].valuePaise === 8000000);
+  // reverse second GRN
+  r = await call("POST", `/api/p2p/grn/${grn2Id}/reverse`, { cookie: maker.cookie, body: { reason: "wrong qty" } });
+  ok("maker cannot reverse GRN (approve role) 403", r.status === 403);
+  r = await call("POST", `/api/p2p/grn/${grn2Id}/reverse`, { cookie: approver.cookie, body: { reason: "wrong qty" } });
+  console.log("EVIDENCE GRN reverse:", r.status, JSON.stringify(r.json.grn));
+  ok("GRN reversed with linked GRN-REV + reversal voucher", r.status === 200
+    && r.json.grn.status === "REVERSED" && r.json.reversal.docType === "GRN-REV"
+    && !!r.json.reversal.voucherId);
+  r = await call("GET", "/api/p2p/inventory?companyId=co1", { cookie: auditor.cookie });
+  ok("inventory restored qty 140 after reversal", r.json.rows[0].qtyOnHand === "140"
+    && r.json.rows[0].valuePaise === 5600000);
+  r = await call("GET", "/api/p2p/grn?companyId=co2", { cookie: maker.cookie });
+  ok("GRN IDOR other company 404", r.status === 404);
+  r = await call("GET", `/api/p2p/documents/PO/${poGrnId}/flow?companyId=co1`, { cookie: auditor.cookie });
+  ok("document flow PO->GRN nodes", r.status === 200
+    && r.json.nodes.some((n) => n.type === "GRN"));
+
+  /* SES / RA with MB + FIM */
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, docType: "PO-SVC",
+    projectId: "proj-wo", idempotencyKey: "po-wo",
+    items: [{ itemId, qty: "10", uom: "NOS", deliveryDate: "2026-12-31",
+      netPricePaise: 10000000, gstRatePercent: "18", accountAssignmentCat: "PROJECT",
+      projectId: "proj-wo", shortText: "RCC work BOQ" }] } });
+  const woId = r.json.po.id, woItemId = r.json.po.items[0].id;
+  await call("POST", `/api/p2p/po/${woId}/submit`, { cookie: maker.cookie, body: {} });
+  await call("POST", `/api/p2p/po/${woId}/approve`, { cookie: approver.cookie, body: {} });
+  r = await call("POST", "/api/p2p/ses", { cookie: maker.cookie, body: { companyId: "co1",
+    docType: "SES-RA", periodFrom: "2026-12-01", periodTo: "2026-12-15",
+    measurementRef: "MB-42", idempotencyKey: "ses-1",
+    items: [{ poItemId: woItemId, thisQty: "4", completionPercent: "40",
+      fimIssuedQty: "100", fimReturnedQty: "10", fimWastageQty: "5", fimRecoveryPaise: 500000,
+      measurements: [{ location: "Slab L1", nos: 2, length: 5, breadth: 4, height: 0.5, unit: "CUM",
+        measuredBy: "Site Eng", checkedBy: "PM", date: "2026-12-15" }] }] } });
+  console.log("EVIDENCE SES create:", r.status, JSON.stringify(r.json.ses));
+  ok("SES-RA draft RA-1 cumulative 4/10 value Rs4,00,000 MB computed 20",
+    r.status === 201 && r.json.ses.raSeq === 1 && r.json.ses.totalValuePaise === 40000000
+    && r.json.ses.items[0].upToDateQty === "4" && r.json.ses.items[0].balanceQty === "6"
+    && r.json.ses.measurements[0].computedQty === "20");
+  const sesId = r.json.ses.id;
+  r = await call("POST", `/api/p2p/ses/${sesId}/post`, { cookie: maker.cookie, body: {} });
+  ok("SES post before certify/accept blocked 409", r.status === 409);
+  await call("POST", `/api/p2p/ses/${sesId}/submit`, { cookie: maker.cookie, body: {} });
+  r = await call("POST", `/api/p2p/ses/${sesId}/certify`, { cookie: maker.cookie, body: {} });
+  ok("creator cannot certify SES 403", r.status === 403);
+  r = await call("POST", `/api/p2p/ses/${sesId}/certify`, { cookie: checker.cookie, body: {} });
+  ok("checker certifies SES", r.status === 200 && r.json.ses.status === "CERTIFIED");
+  r = await call("POST", `/api/p2p/ses/${sesId}/accept`, { cookie: checker.cookie, body: {} });
+  ok("certifier cannot accept SES 403 SoD", r.status === 403);
+  r = await call("POST", `/api/p2p/ses/${sesId}/accept`, { cookie: approver.cookie, body: {} });
+  ok("approver accepts SES", r.status === 200 && r.json.ses.status === "ACCEPTED");
+  r = await call("POST", `/api/p2p/ses/${sesId}/post`, { cookie: maker.cookie, body: {} });
+  console.log("EVIDENCE SES post:", r.status, JSON.stringify(r.json.ses));
+  ok("SES posted number + voucher Dr WIP / Cr GRNI Rs4,00,000", r.status === 200
+    && /^SES\/\d{4}-\d{2}\/00001$/.test(r.json.ses.number) && !!r.json.ses.voucherId
+    && store.journalLines.some((l) => l.voucherId === r.json.ses.voucherId
+      && l.ledgerId === "wip" && l.debitPaise === 40000000));
+  r = await call("GET", `/api/p2p/po/${woId}/fim-reconciliation?companyId=co1`, { cookie: auditor.cookie });
+  ok("FIM reconciliation issued 100 returned 10 wastage 5 recovery Rs5,000",
+    r.status === 200 && r.json.fimIssuedQty === "100" && r.json.fimReturnedQty === "10"
+    && r.json.fimWastageQty === "5" && r.json.fimRecoveryPaise === 500000);
+  r = await call("POST", "/api/p2p/ses", { cookie: maker.cookie, body: { companyId: "co1",
+    docType: "SES-RA", periodFrom: "2026-12-16", periodTo: "2026-12-31",
+    items: [{ poItemId: woItemId, thisQty: "1" }] } });
+  ok("RA without MB ref blocked (S04)", r.status === 400 && /measurementRef/.test(r.json.error));
+
   ok("audit chain verifies incl. P2P events", verifyAuditChain(store.auditLog).ok
     && store.auditLog.some((a) => a.action === "p2p.vendor.create")
     && !JSON.stringify(store.auditLog).includes("50100123456789"));
   const rep = reports(store, "co1");
-  ok("whole-DB Dr = Cr unaffected by masters",
+  ok("whole-DB Dr = Cr after GRN/SES GL postings",
     rep.trialBalance.totalDebitPaise === rep.trialBalance.totalCreditPaise);
   server.close();
   console.log(`\n${pass} passed, ${failures.length} failed`);

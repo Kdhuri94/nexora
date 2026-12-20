@@ -122,6 +122,8 @@ class Store {
     this.p2pTolerances = []; this.p2pApprovalRules = []; this.p2pMasterChanges = [];
     this.p2pBranches = []; this.p2pBudgets = []; this.p2pPrs = []; this.p2pPrItems = [];
     this.p2pPos = []; this.p2pPoItems = []; this.p2pPoVersions = [];
+    this.p2pGrns = []; this.p2pGrnItems = []; this.p2pSes = []; this.p2pSesItems = [];
+    this.p2pSesMeasurements = []; this.p2pInventory = []; this.p2pInventoryLedger = [];
     this.p2pSchemaReady = true;
   }
   addCompany(company) {
@@ -138,7 +140,10 @@ class Store {
       p2pApprovalRules: this.p2pApprovalRules, p2pMasterChanges: this.p2pMasterChanges,
       p2pBranches: this.p2pBranches, p2pBudgets: this.p2pBudgets, p2pPrs: this.p2pPrs,
       p2pPrItems: this.p2pPrItems, p2pPos: this.p2pPos, p2pPoItems: this.p2pPoItems,
-      p2pPoVersions: this.p2pPoVersions });
+      p2pPoVersions: this.p2pPoVersions, p2pGrns: this.p2pGrns, p2pGrnItems: this.p2pGrnItems,
+      p2pSes: this.p2pSes, p2pSesItems: this.p2pSesItems,
+      p2pSesMeasurements: this.p2pSesMeasurements, p2pInventory: this.p2pInventory,
+      p2pInventoryLedger: this.p2pInventoryLedger });
     try { return fn(); } catch (e) { Object.assign(this, snapshot); throw e; }
   }
   audit(user, action, entity, entityId, oldValue, newValue) {

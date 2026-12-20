@@ -1,3 +1,6 @@
+## v9.9 — P4 GRN / SES-RA / inventory MAP (2026-12-20)
+- Server GRN linked PO (accepted/rejected, tolerance, reversal), inventory MAP, SES/RA with MB + FIM basic, GL Dr Inventory/WIP Cr GRNI via central engine, schema v6, Server GRN + Server SES/RA tabs.
+
 # Nexora Changelog
 
 ## P2P P3 — server PR & PO linked documents — 2026-12-20

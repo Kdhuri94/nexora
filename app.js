@@ -106,6 +106,7 @@ const PURCHASE_TABS = [
   ["payments", "Payments"], ["outstanding", "Outstanding / Ageing"],
   ["serverBranches", "Server Branches"], ["serverVendors", "Server Vendors"], ["serverItems", "Server Items"],
   ["serverPr", "Server PR"], ["serverPo", "Server PO"],
+  ["serverGrn", "Server GRN"], ["serverSes", "Server SES / RA"],
   ["p2pConfig", "P2P Config"]
 ];
 
@@ -4123,7 +4124,7 @@ function renderPurchase() {
   }
   head.append(actions);
   bodyNode.append(head);
-  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "p2pConfig"].includes(purchaseTab)) {
+  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "p2pConfig"].includes(purchaseTab)) {
     renderServerP2P(purchaseTab, bodyNode); return;
   }
   const vendorName = (id) => vendorByIdIn(state, id)?.name || "—";
@@ -4630,6 +4631,102 @@ async function renderServerP2P(tab, bodyNode) {
             projectId: spVal("projectId") || null }] }) });
         if (!r2.res.ok) return showErr(r2.data, r2.res);
         status.textContent = "PO draft " + r2.data.po.tmpNumber + " · " + r2.data.po.posRuleUsed;
+        renderPurchase();
+      });
+      form.append(btn); bodyNode.append(form);
+    }
+    return;
+  }
+
+
+  if (tab === "serverGrn" || tab === "serverSes") {
+    const isGrn = tab === "serverGrn";
+    const [listR, openR, invR] = await Promise.all([
+      api((isGrn ? "/api/p2p/grn" : "/api/p2p/ses") + "?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/po/open-items?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/inventory?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true })]);
+    if (!listR.res.ok) return showErr(listR.data, listR.res);
+    const docs = listR.data.rows || [];
+    const openOpts = (openR.data.rows || []).map((o) => [o.poItemId,
+      (o.poNumber || "") + " · " + o.shortText + " · open " + o.openQty + " " + o.uom]);
+    const act = (path, body) => async () => {
+      const r2 = await api(path, { method: "POST", quiet: true, body: JSON.stringify(body || {}) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      renderPurchase();
+    };
+    status.textContent = docs.length + (isGrn ? " server GRNs" : " server SES/RA") +
+      " · open PO items: " + ((openR.data.rows || []).length);
+    if (isGrn) {
+      bodyNode.append(p2pTable(
+        [{ label: "GRN" }, { label: "PO" }, { label: "CHALLAN" }, { label: "ITEMS (acc/rej)" }, { label: "VALUE" }, { label: "STATUS" }, { label: "" }],
+        docs.map((d) => [d.number || d.tmpNumber, d.poNumber || "—", d.challanNo,
+          d.items.map((i) => i.shortText + " " + i.acceptedQty + "/" + i.rejectedQty + " " + i.uom).join("; "),
+          money(d.totalValuePaise), d.status,
+          actionCell([d.status === "DRAFT" ? smallBtn("Post", act(`/api/p2p/grn/${d.id}/post`)) : null,
+            d.status === "POSTED" ? smallBtn("Reverse", act(`/api/p2p/grn/${d.id}/reverse`, { reason: "Reversed from UI" })) : null].filter(Boolean))]),
+        "No server GRNs yet. Create below from an open PO item, then Post (GL: Dr Inventory/WIP, Cr GRNI)."));
+      const inv = invR.data.rows || [];
+      bodyNode.append(el("h3", "", "Inventory (MAP)"));
+      bodyNode.append(p2pTable(
+        [{ label: "ITEM" }, { label: "BRANCH" }, { label: "LOCATION" }, { label: "QTY" }, { label: "VALUE" }, { label: "MAP/UNIT" }],
+        inv.map((i) => [i.shortText || i.itemKey, branchName(i.branchId), i.storageLocation,
+          i.qtyOnHand + " " + i.uom, money(i.valuePaise), money(i.mapPaisePerUnit)]),
+        "No stock yet — post a GRN."));
+      const form = el("div", "form-row");
+      spField(form, "poItemId", "Open PO Item *", "text", "", openOpts.length ? openOpts : [["", "Approve a Server PO first"]]);
+      spField(form, "challanNo", "Challan No *"); spField(form, "vehicleNo", "Vehicle No");
+      spField(form, "receivedQty", "Received Qty *", "number", "");
+      spField(form, "acceptedQty", "Accepted Qty *", "number", "");
+      spField(form, "rejectedQty", "Rejected Qty", "number", "0");
+      spField(form, "rejectionReason", "Rejection Reason");
+      spField(form, "storageLocation", "Storage Location", "text", "MAIN");
+      const btn = el("button", "primary", "Create GRN (draft)"); btn.type = "button";
+      btn.addEventListener("click", async () => {
+        const r2 = await api("/api/p2p/grn", { method: "POST", quiet: true, body: JSON.stringify({
+          companyId, challanNo: spVal("challanNo"), vehicleNo: spVal("vehicleNo"),
+          items: [{ poItemId: spVal("poItemId"), receivedQty: spVal("receivedQty"),
+            acceptedQty: spVal("acceptedQty"), rejectedQty: spVal("rejectedQty") || "0",
+            rejectionReason: spVal("rejectionReason") || null,
+            storageLocation: spVal("storageLocation") || null }] }) });
+        if (!r2.res.ok) return showErr(r2.data, r2.res);
+        status.textContent = "GRN draft " + r2.data.grn.tmpNumber + " created. Post it from the table.";
+        renderPurchase();
+      });
+      form.append(btn); bodyNode.append(form);
+    } else {
+      bodyNode.append(p2pTable(
+        [{ label: "SES" }, { label: "PO" }, { label: "TYPE/RA" }, { label: "PERIOD" }, { label: "ITEMS (this/cum)" }, { label: "VALUE" }, { label: "STATUS" }, { label: "" }],
+        docs.map((d) => [d.number || d.tmpNumber, d.poNumber || "—",
+          d.docType + (d.raSeq ? " RA-" + d.raSeq : ""), d.periodFrom + " → " + d.periodTo,
+          d.items.map((i) => i.shortText + " " + i.thisQty + "/" + i.upToDateQty + " " + i.uom).join("; "),
+          money(d.totalValuePaise), d.status,
+          actionCell([d.status === "DRAFT" ? smallBtn("Submit", act(`/api/p2p/ses/${d.id}/submit`)) : null,
+            d.status === "SUBMITTED" ? smallBtn("Certify", act(`/api/p2p/ses/${d.id}/certify`)) : null,
+            d.status === "CERTIFIED" ? smallBtn("Accept", act(`/api/p2p/ses/${d.id}/accept`)) : null,
+            d.status === "ACCEPTED" ? smallBtn("Post", act(`/api/p2p/ses/${d.id}/post`)) : null,
+            d.status === "POSTED" ? smallBtn("Reverse", act(`/api/p2p/ses/${d.id}/reverse`, { reason: "Reversed from UI" })) : null].filter(Boolean))]),
+        "No server SES/RA yet. Create below, Submit → Certify (Checker) → Accept (Approver) → Post."));
+      const form = el("div", "form-row");
+      spField(form, "poItemId", "Open PO/WO Item *", "text", "", openOpts.length ? openOpts : [["", "Approve a Server PO/WO first"]]);
+      spField(form, "docType", "Type", "text", "", [["SES-RA", "SES-RA (RA bill)"], ["SES-STD", "SES-STD"]]);
+      spField(form, "periodFrom", "Period From *", "date", "");
+      spField(form, "periodTo", "Period To *", "date", "");
+      spField(form, "measurementRef", "MB / Measurement Ref (RA *)");
+      spField(form, "thisQty", "This Bill Qty *", "number", "");
+      spField(form, "fimIssuedQty", "FIM Issued Qty", "number", "");
+      spField(form, "fimReturnedQty", "FIM Returned Qty", "number", "");
+      spField(form, "fimRecovery", "FIM Recovery ₹", "number", "");
+      const btn = el("button", "primary", "Create SES/RA (draft)"); btn.type = "button";
+      btn.addEventListener("click", async () => {
+        const r2 = await api("/api/p2p/ses", { method: "POST", quiet: true, body: JSON.stringify({
+          companyId, docType: spVal("docType"), periodFrom: spVal("periodFrom"),
+          periodTo: spVal("periodTo"), measurementRef: spVal("measurementRef") || null,
+          items: [{ poItemId: spVal("poItemId"), thisQty: spVal("thisQty"),
+            fimIssuedQty: spVal("fimIssuedQty") || "0",
+            fimReturnedQty: spVal("fimReturnedQty") || "0",
+            fimRecoveryPaise: toPaise(spVal("fimRecovery") || 0) }] }) });
+        if (!r2.res.ok) return showErr(r2.data, r2.res);
+        status.textContent = "SES draft " + r2.data.ses.tmpNumber + " created.";
         renderPurchase();
       });
       form.append(btn); bodyNode.append(form);

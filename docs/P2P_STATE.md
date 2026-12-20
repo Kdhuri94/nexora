@@ -28,3 +28,29 @@
   delegations/notifications, logged-in live flow NOT VERIFIED,
   real-PG v5 run NOT VERIFIED locally (no PG in this env).
 - Next: P4 only after Kiran tests P3 + approves.
+
+## P4 completed (2026-12-20)
+- GRN linked PO items: accepted+rejected=received (G03), rejection reason,
+  challan/vehicle/LR/e-way/gate entry, duplicate challan warning,
+  over-delivery tolerance block 422 with Approver override (G02),
+  partial GRNs, PO receivedQty/status refresh, doc flow PO->GRN.
+- GL via central postJournal only: Dr Inventory-Stock/WIP/Plant/Purchases
+  (by account assignment) / Cr GRNI; voucher linked; reversal = linked
+  GRN-REV + reverseVoucher, blocked if invoiced qty > 0.
+- Inventory MAP per company+branch+storage+item (summary + append ledger);
+  rejected qty never enters stock/GRNI.
+- SES/SES-RA: period, MB measurementRef mandatory for RA (S04), RA seq per
+  PO, cumulative contract/prev/this/up-to-date/balance, MB measurements
+  (nos x L x B x H), FIM issued/returned/wastage/recovery + reconciliation
+  endpoint, DRAFT->SUBMITTED->CERTIFIED->ACCEPTED->POSTED with SoD
+  (creator != certifier != accepter), GL Dr WIP/expense Cr GRNI, reversal.
+- Schema v6 tables grn_header/item, ses_header/item, ses_measurements,
+  inventory_stock_summary, inventory_ledger; app_user no DELETE.
+- Frontend v9.9 Server GRN + Server SES/RA tabs + inventory MAP table.
+- Tests: P2P 85/85 (25 new P4), server 36, reports 69, assistant 10,
+  log-redaction 10 — failing: none. Whole-DB Dr=Cr after GRN/SES postings.
+- Gaps (honest): FIFO/Standard valuation not built (MAP only, per config);
+  GRN approval step (status goes DRAFT->POSTED, no separate approve);
+  quality inspection lot, subcontracting, planned delivery cost split,
+  SES debit-note for FIM recovery, print forms — later steps.
+- Next: P5 Bill (3-way match) — NOT started, awaiting approval.

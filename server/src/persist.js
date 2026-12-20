@@ -72,12 +72,19 @@ const P2P_TABLES = [
   ["p2pPos", "po_header", ["id","companyId","branchId","vendorId","docType","number","tmpNumber","date","currency","paymentTermsDays","incoterms","shipToBranchId","placeOfSupplyStateCode","posRuleUsed","projectId","costCentre","headerText","headerDiscountPaise","taxablePaise","cgstPaise","sgstPaise","igstPaise","totalPaise","status","versionNo","createdBy","submittedBy","approvedBy","approvalLevel","rejectReason","shortCloseReason","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pPoItems", "po_item", ["id","companyId","poId","itemNo","prItemId","itemId","shortText","qty","uom","deliveryDate","netPricePaise","priceUnit","isFoc","discountPercent","discountPaise","freightPaise","headerDiscountSharePaise","taxablePaise","gstRatePercent","cgstPaise","sgstPaise","igstPaise","totalPaise","hsnSac","accountAssignmentCat","glLedgerId","costCentre","projectId","assetId","storageLocation","overDeliveryTolPercent","underDeliveryTolPercent","grRequired","grBasedIv","receivedQty","invoicedQty","status","releasePrQty","isDeleted","version","createdAt","updatedAt"]],
   ["p2pPoVersions", "po_versions", ["id","companyId","poId","versionNo","reason","snapshot","createdBy","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pGrns", "grn_header", ["id","companyId","branchId","poId","vendorId","docType","number","tmpNumber","docDate","postingDate","challanNo","challanDate","vehicleNo","transporter","lrNo","ewayBillNo","gateEntryNo","headerText","status","totalValuePaise","voucherId","reversalOfId","reversedById","createdBy","postedBy","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pGrnItems", "grn_item", ["id","companyId","grnId","itemNo","poItemId","originalGrnItemId","itemId","shortText","uom","poQty","receivedQty","acceptedQty","rejectedQty","rejectionReason","storageLocation","batchNo","serialNo","stockType","unitCostPaise","valuePaise","invoicedQty","overDeliveryOverrideApproved","overrideReason","remarks","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pSes", "ses_header", ["id","companyId","branchId","poId","vendorId","docType","number","tmpNumber","raSeq","periodFrom","periodTo","docDate","postingDate","measurementRef","isFinalBill","status","totalValuePaise","voucherId","reversalOfId","reversedById","createdBy","submittedBy","certifiedBy","acceptedBy","postedBy","remarks","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pSesItems", "ses_item", ["id","companyId","sesId","itemNo","poItemId","itemId","shortText","uom","contractQty","upToPrevQty","thisQty","upToDateQty","balanceQty","ratePaise","valuePaise","completionPercent","fimIssuedQty","fimReturnedQty","fimWastageQty","fimRecoveryPaise","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pSesMeasurements", "ses_measurements", ["id","companyId","sesId","sesItemId","location","nos","length","breadth","height","computedQty","unit","measuredBy","checkedBy","date","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pInventory", "inventory_stock_summary", ["id","companyId","branchId","storageLocation","itemId","itemKey","shortText","uom","qtyOnHand","valuePaise","mapPaisePerUnit","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pInventoryLedger", "inventory_ledger", ["id","companyId","branchId","storageLocation","itemId","itemKey","docType","docId","date","qtyDelta","valuePaiseDelta","qtyOnHandAfter","valuePaiseAfter","mapPaisePerUnitAfter","createdBy","isDeleted","version","createdAt","updatedAt"]],
 ];
 const snake = (k) => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())
   .replace("gstin", "gstin").replace("ifsc", "ifsc");
 const UUID_FIELDS = new Set(["id","companyId","branchId","reconciliationLedgerId","advanceLedgerId",
   "createdBy","approvedBy","defaultGlLedgerId","preferredVendorId","entityId",
-  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId"]);
+  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId","grnId","originalGrnItemId","sesId","sesItemId","voucherId","reversalOfId","reversedById","certifiedBy","acceptedBy","postedBy","docId"]);
 async function loadP2P(pool, store) {
   const exists = await pool.query(
     "SELECT to_regclass('public.p2p_branches') AS t").catch(() => null);
@@ -85,6 +92,9 @@ async function loadP2P(pool, store) {
   const docExists = await pool.query(
     "SELECT to_regclass('public.pr_header') AS t").catch(() => null);
   store.p2pDocSchemaReady = !!(docExists && docExists.rows[0].t);
+  const grnExists = await pool.query(
+    "SELECT to_regclass('public.grn_header') AS t").catch(() => null);
+  store.p2pGrnSchemaReady = !!(grnExists && grnExists.rows[0].t);
   const existing = new Set((await pool.query(
     "SELECT table_name FROM information_schema.tables WHERE table_schema='public'"))
     .rows.map((r) => r.table_name));
@@ -94,7 +104,7 @@ async function loadP2P(pool, store) {
     store[key] = rows.map((r) => Object.fromEntries(fields.map((f) => {
       let v = r[snake(f)];
       if (v instanceof Date) v = f.endsWith("At") ? v.toISOString() : v.toISOString().slice(0, 10);
-      if (typeof v === "string" && /^-?\d+$/.test(v) && /Paise$|nextNumber|versionNo|approvalLevel|itemNo|paymentTermsDays|priceUnit/.test(f)) v = Number(v);
+      if (typeof v === "string" && /^-?\d+$/.test(v) && /Paise$|nextNumber|versionNo|approvalLevel|itemNo|paymentTermsDays|priceUnit|raSeq/.test(f)) v = Number(v);
       return [f, v === undefined ? null : v];
     })));
   }
@@ -104,6 +114,9 @@ async function syncP2P(client, store) {
   for (const [key, table, fields] of P2P_TABLES) {
     if (store.p2pDocSchemaReady === false
       && ["p2p_budgets","pr_header","pr_item","po_header","po_item","po_versions"].includes(table)
+      && !(store[key] || []).length) continue;
+    if (store.p2pGrnSchemaReady === false
+      && ["grn_header","grn_item","ses_header","ses_item","ses_measurements","inventory_stock_summary","inventory_ledger"].includes(table)
       && !(store[key] || []).length) continue;
     const cols = fields.map(snake);
     const updates = cols.slice(1).map((c) => `${c}=EXCLUDED.${c}`).join(",");
@@ -262,5 +275,5 @@ async function syncOnce(pool, store) {
   } finally { client.release(); }
 }
 
-const EXPECTED_SCHEMA_VERSION = 5;
+const EXPECTED_SCHEMA_VERSION = 6;
 module.exports = { connect, ensureSchema, ensureAppRole, loadState, makeSync, uuidify, EXPECTED_SCHEMA_VERSION };

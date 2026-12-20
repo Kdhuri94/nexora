@@ -56,3 +56,9 @@ REVOKE DELETE ON p2p_branches, p2p_vendors, p2p_items, p2p_numbering,
 -- P3 documents: app maintains draft/status, never deletes.
 GRANT SELECT, INSERT, UPDATE ON p2p_budgets, pr_header, pr_item, po_header, po_item, po_versions TO app_user;
 REVOKE DELETE ON p2p_budgets, pr_header, pr_item, po_header, po_item, po_versions FROM app_user;
+
+-- P4 documents/inventory: app maintains draft/status, never deletes.
+GRANT SELECT, INSERT, UPDATE ON grn_header, grn_item, ses_header, ses_item,
+  ses_measurements, inventory_stock_summary, inventory_ledger TO app_user;
+REVOKE DELETE ON grn_header, grn_item, ses_header, ses_item,
+  ses_measurements, inventory_stock_summary, inventory_ledger FROM app_user;
