@@ -1,3 +1,8 @@
+## v12.1 — Bento charts on top of dashboard (2026-12-20)
+
+- Moved the bento finance-overview section (cash-flow trend, top projects, profit margin, footprint, voucher mix, top ledgers) above the KPI cards, directly below the dashboard filters.
+- No data, accounting, API or route changes.
+
 ## v12.0 — Clean modern dark bento dashboard (2026-12-20)
 - Bento grid matching black & white theme: KPI cards with
   sparklines, cash-flow trend area chart (6M net), top projects
