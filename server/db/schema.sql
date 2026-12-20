@@ -4,7 +4,7 @@ BEGIN;
 -- Migration bookkeeping: applied by MIGRATE_DATABASE_URL (owner) only.
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
-INSERT INTO schema_migrations(version) VALUES (1),(2),(3) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES (1),(2),(3),(4) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS revoked_tokens (
   jti text PRIMARY KEY, revoked_at timestamptz NOT NULL DEFAULT now());
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -136,7 +136,7 @@ CREATE TRIGGER trg_voucher_immutable BEFORE UPDATE OR DELETE ON vouchers
 --   vouchers, master_change_requests, masters TO nexora_app;
 COMMIT;
 
--- ===== Schema v3: P2P P2 masters + config (single plant MAIN) =====
+-- ===== Schema v3: P2P P2 masters + config (superseded plant rule: v4) =====
 -- Applied only by owner migration (MIGRATE_DATABASE_URL). Idempotent.
 BEGIN;
 INSERT INTO schema_migrations(version) VALUES (3) ON CONFLICT DO NOTHING;
@@ -271,4 +271,67 @@ CREATE TABLE IF NOT EXISTS p2p_master_changes (
   version int NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_p2p_changes_company_status ON p2p_master_changes(company_id, status);
+COMMIT;
+
+-- ===== Schema v4: multiple plants/branches (Kiran 2026-12-20, master spec) =====
+-- Branch = plant with own GSTIN + state code. Idempotent, owner migration only.
+BEGIN;
+INSERT INTO schema_migrations(version) VALUES (4) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS p2p_branches (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id),
+  code text NOT NULL CHECK (code ~ '^[A-Z0-9][A-Z0-9_-]{0,19}$'),
+  name text NOT NULL, address text, city text, state text,
+  state_code text CHECK (state_code IS NULL OR state_code ~ '^[0-9]{2}$'),
+  pin text CHECK (pin IS NULL OR pin ~ '^[1-9][0-9]{5}$'),
+  country text NOT NULL DEFAULT 'IN',
+  gstin text CHECK (gstin IS NULL OR gstin ~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$'),
+  gst_registered boolean NOT NULL DEFAULT false,
+  default_storage_location text,
+  is_default boolean NOT NULL DEFAULT false,
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid REFERENCES users(id), idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, code), UNIQUE (company_id, idempotency_key),
+  CHECK (gstin IS NULL OR state_code IS NULL OR substring(gstin FROM 1 FOR 2) = state_code),
+  CHECK (NOT gst_registered OR gstin IS NOT NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_p2p_branch_gstin ON p2p_branches(company_id, gstin)
+  WHERE gstin IS NOT NULL AND is_deleted = false;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_p2p_branch_default ON p2p_branches(company_id)
+  WHERE is_default AND is_deleted = false;
+CREATE INDEX IF NOT EXISTS idx_p2p_branches_company ON p2p_branches(company_id, active);
+-- Legacy single plant becomes the default MAIN branch of every company.
+INSERT INTO p2p_branches(company_id, code, name, state, state_code, gstin,
+  gst_registered, default_storage_location, is_default, active)
+SELECT c.id, 'MAIN', c.name || ' — Main Plant', c.state,
+  CASE WHEN c.gstin ~ '^[0-9]{2}' THEN substring(c.gstin FROM 1 FOR 2) END,
+  CASE WHEN c.gstin ~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$' THEN c.gstin END,
+  c.gstin IS NOT NULL, 'MAIN', true, true
+FROM companies c
+ON CONFLICT (company_id, code) DO NOTHING;
+-- branch_id on masters + config; plant text kept as branch-code snapshot.
+ALTER TABLE p2p_vendors ADD COLUMN IF NOT EXISTS branch_id uuid REFERENCES p2p_branches(id);
+ALTER TABLE p2p_items ADD COLUMN IF NOT EXISTS branch_id uuid REFERENCES p2p_branches(id);
+ALTER TABLE p2p_numbering ADD COLUMN IF NOT EXISTS branch_id uuid REFERENCES p2p_branches(id);
+ALTER TABLE p2p_tolerances ADD COLUMN IF NOT EXISTS branch_id uuid REFERENCES p2p_branches(id);
+ALTER TABLE p2p_approval_rules ADD COLUMN IF NOT EXISTS branch_id uuid REFERENCES p2p_branches(id);
+ALTER TABLE p2p_vendors DROP CONSTRAINT IF EXISTS p2p_vendors_plant_check;
+ALTER TABLE p2p_items DROP CONSTRAINT IF EXISTS p2p_items_plant_check;
+UPDATE p2p_vendors v SET branch_id = b.id, plant = b.code
+  FROM p2p_branches b WHERE b.company_id = v.company_id AND b.code = 'MAIN'
+  AND v.branch_id IS NULL;
+UPDATE p2p_items i SET branch_id = b.id, plant = b.code
+  FROM p2p_branches b WHERE b.company_id = i.company_id AND b.code = 'MAIN'
+  AND i.branch_id IS NULL;
+-- Document numbering is branch-scoped; VENDOR/ITEM series stay company-wide
+-- (branch_id NULL). Expression unique index = NULLS NOT DISTINCT semantics.
+ALTER TABLE p2p_numbering DROP CONSTRAINT IF EXISTS p2p_numbering_company_id_doc_type_fy_key;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_p2p_numbering_scope ON p2p_numbering
+  (company_id, COALESCE(branch_id, '00000000-0000-0000-0000-000000000000'::uuid),
+   doc_type, COALESCE(fy, ''));
+CREATE INDEX IF NOT EXISTS idx_p2p_vendors_branch ON p2p_vendors(company_id, branch_id);
+CREATE INDEX IF NOT EXISTS idx_p2p_items_branch ON p2p_items(company_id, branch_id);
+CREATE INDEX IF NOT EXISTS idx_p2p_numbering_branch ON p2p_numbering(company_id, branch_id, doc_type);
 COMMIT;

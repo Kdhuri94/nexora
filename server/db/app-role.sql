@@ -48,7 +48,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
 REVOKE DELETE ON ALL TABLES IN SCHEMA public FROM app_user;
 
 -- P2 masters/config: app maintains rows, never deletes (soft delete only).
-GRANT SELECT, INSERT, UPDATE ON p2p_vendors, p2p_items, p2p_numbering,
+GRANT SELECT, INSERT, UPDATE ON p2p_branches, p2p_vendors, p2p_items, p2p_numbering,
   p2p_tolerances, p2p_approval_rules, p2p_master_changes TO app_user;
-REVOKE DELETE ON p2p_vendors, p2p_items, p2p_numbering,
+REVOKE DELETE ON p2p_branches, p2p_vendors, p2p_items, p2p_numbering,
   p2p_tolerances, p2p_approval_rules, p2p_master_changes FROM app_user;

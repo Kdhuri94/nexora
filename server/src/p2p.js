@@ -1,11 +1,12 @@
 "use strict";
-/* P2: server-side P2P masters + configuration (single plant).
-   Vendor/Item masters, numbering, tolerance and approval masters.
+/* P2: server-side P2P masters + configuration (multiple plants/branches,
+   Kiran 2026-12-20 master spec: branch-level GSTIN + state code).
+   Branch/Vendor/Item masters, numbering, tolerance and approval masters.
    Documents (PR/PO/GRN/Bill/Payment) are P3+ and intentionally absent. */
 const crypto = require("node:crypto");
 const { HttpError, uid, fyOf } = require("./core");
 
-const PLANT = "MAIN"; // Kiran decision 2026-12-20: single plant
+const PLANT = "MAIN"; // legacy default branch code; multiple branches allowed
 const nowISO = () => new Date().toISOString();
 const str = (v, max = 500) => String(v ?? "").trim().slice(0, max);
 const upper = (v, max = 500) => str(v, max).toUpperCase();
@@ -81,6 +82,7 @@ const redactChanges = (changes) => {
 };
 
 function ensureP2P(store) {
+  store.p2pBranches = store.p2pBranches || [];
   store.p2pVendors = store.p2pVendors || [];
   store.p2pItems = store.p2pItems || [];
   store.p2pNumbering = store.p2pNumbering || [];
@@ -88,6 +90,98 @@ function ensureP2P(store) {
   store.p2pApprovalRules = store.p2pApprovalRules || [];
   store.p2pMasterChanges = store.p2pMasterChanges || [];
   return store;
+}
+
+/* ---- branches/plants: own GSTIN + state code (master spec §7.0) ---- */
+function validateBranchInput(store, companyId, data, existing = null) {
+  const v = { ...(existing || {}), ...data };
+  const code = upper(v.code, 20).replace(/\s/g, "");
+  if (!/^[A-Z0-9][A-Z0-9_-]{0,19}$/.test(code)) throw new HttpError(400, "branch code invalid (A-Z 0-9 _ -, max 20)");
+  const name = str(v.name, 200); if (!name) throw new HttpError(400, "branch name is required");
+  const state = str(v.state, 80), stateCode = str(v.stateCode, 2);
+  if (!state) throw new HttpError(400, "branch state is required");
+  if (!/^\d{2}$/.test(stateCode)) throw new HttpError(400, "branch stateCode must be 2 digits");
+  const pin = str(v.pin, 6);
+  if (!PIN_RE.test(pin)) throw new HttpError(400, "branch pin must be a valid Indian PIN");
+  const gstin = upper(v.gstin, 15);
+  const gstRegistered = v.gstRegistered === undefined ? !!gstin : bool(v.gstRegistered);
+  if (gstRegistered && !gstin) throw new HttpError(400, "branch GSTIN is required when GST-registered");
+  if (gstin) {
+    if (!GSTIN_RE.test(gstin)) throw new HttpError(400, "branch gstin format invalid");
+    if (!gstinChecksumOk(gstin)) throw new HttpError(400, "branch gstin checksum invalid");
+    if (gstin.slice(0, 2) !== stateCode) throw new HttpError(400, "branch GSTIN state code must match stateCode");
+    const company = (store.companies || []).find((c) => c.id === companyId);
+    if (company && company.pan && gstin.slice(2, 12) !== String(company.pan).toUpperCase())
+      throw new HttpError(400, "branch GSTIN PAN must equal company PAN");
+  }
+  const dup = store.p2pBranches.some((x) => x.companyId === companyId && !x.isDeleted
+    && x.id !== (existing && existing.id)
+    && (x.code === code || (gstin && x.gstin === gstin)));
+  if (dup) throw new HttpError(409, "branch code or GSTIN already exists for this company");
+  return { code, name, address: str(v.address, 500) || null, city: str(v.city, 100) || null,
+    state, stateCode, pin, country: upper(v.country, 2) || "IN",
+    gstin: gstin || null, gstRegistered,
+    defaultStorageLocation: str(v.defaultStorageLocation, 80) || code,
+    isDefault: bool(v.isDefault), active: v.active === undefined ? true : bool(v.active) };
+}
+function createBranch(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    if (data.idempotencyKey) {
+      const dup = store.p2pBranches.find((x) => x.companyId === companyId
+        && x.idempotencyKey === data.idempotencyKey);
+      if (dup) return { branch: dup, idempotent: true };
+    }
+    const fields = validateBranchInput(store, companyId, data);
+    if (fields.isDefault)
+      store.p2pBranches.forEach((x) => { if (x.companyId === companyId) x.isDefault = false; });
+    if (!store.p2pBranches.some((x) => x.companyId === companyId && !x.isDeleted))
+      fields.isDefault = true;
+    const branch = { id: uid(), companyId, ...fields, createdBy: actor.id,
+      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
+    store.p2pBranches.push(branch);
+    store.audit(actor, "p2p.branch.create", "p2p_branch", branch.id, null,
+      { code: branch.code, name: branch.name, stateCode: branch.stateCode, gstin: branch.gstin });
+    return { branch };
+  });
+}
+function updateBranch(store, actor, companyId, branchId, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const row = store.p2pBranches.find((x) => x.id === branchId
+      && x.companyId === companyId && !x.isDeleted);
+    if (!row) throw new HttpError(404, "Not found");
+    const fields = validateBranchInput(store, companyId, { ...data, code: row.code }, row);
+    if (fields.isDefault)
+      store.p2pBranches.forEach((x) => { if (x.companyId === companyId && x.id !== row.id) x.isDefault = false; });
+    const old = { ...row };
+    Object.assign(row, fields, { version: (row.version || 1) + 1, updatedAt: nowISO() });
+    store.audit(actor, "p2p.branch.update", "p2p_branch", row.id, old, { ...row });
+    return { branch: row };
+  });
+}
+/* Resolve branch by id or code; absent = default branch (auto MAIN legacy). */
+function resolveBranch(store, companyId, ref) {
+  ensureP2P(store);
+  const rows = store.p2pBranches.filter((x) => x.companyId === companyId && !x.isDeleted);
+  if (ref) {
+    const hit = rows.find((x) => x.id === ref || x.code === String(ref).toUpperCase());
+    if (!hit) throw new HttpError(400, `Unknown branch ${ref} for this company`);
+    if (hit.active === false) throw new HttpError(400, `Branch ${hit.code} is inactive`);
+    return hit;
+  }
+  let def = rows.find((x) => x.isDefault && x.active !== false)
+    || rows.find((x) => x.active !== false);
+  if (!def) {
+    def = { id: uid(), companyId, code: PLANT, name: "Main Plant", address: null,
+      city: null, state: null, stateCode: null, pin: null, country: "IN",
+      gstin: null, gstRegistered: false, defaultStorageLocation: PLANT,
+      isDefault: true, active: true, createdBy: null, idempotencyKey: null,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
+    store.p2pBranches.push(def);
+  }
+  return def;
 }
 
 /* ---- numbering master: per company + doc type + FY, gapless allocation
@@ -99,17 +193,19 @@ const DEFAULT_NUMBERING = [
   ["PR", "PR/", "fy"], ["PO", "PO/", "fy"], ["GRN", "GRN/", "fy"],
   ["SES", "SES/", "fy"], ["BILL", "PB/", "fy"], ["DN", "DN/", "fy"],
   ["CN", "CN/", "fy"], ["PAYMENT", "PAY/", "fy"]];
-function numberingRow(store, companyId, docType, fy) {
+function numberingRow(store, companyId, docType, fy, branchId = null) {
   return store.p2pNumbering.find((n) => n.companyId === companyId && n.docType === docType
-    && (n.fy || null) === (fy || null) && n.active !== false);
+    && (n.fy || null) === (fy || null) && (n.branchId || null) === (branchId || null)
+    && n.active !== false);
 }
-function allocateNumber(store, companyId, docType, dateISO) {
+function allocateNumber(store, companyId, docType, dateISO, branchId = null) {
   const fy = ["VENDOR", "ITEM"].includes(docType) ? null : fyOf(dateISO || nowISO().slice(0, 10));
-  let row = numberingRow(store, companyId, docType, fy);
+  const scopedBranch = ["VENDOR", "ITEM"].includes(docType) ? null : branchId;
+  let row = numberingRow(store, companyId, docType, fy, scopedBranch);
   if (!row) {
     const def = DEFAULT_NUMBERING.find(([d]) => d === docType);
     if (!def) throw new HttpError(400, `Unknown document type ${docType}`);
-    row = { id: uid(), companyId, docType, typeCode: docType, fy,
+    row = { id: uid(), companyId, branchId: scopedBranch, docType, typeCode: docType, fy,
       prefix: def[1], suffix: "", padding: 5, nextNumber: 1, active: true,
       createdAt: nowISO(), updatedAt: nowISO(), version: 1 };
     store.p2pNumbering.push(row);
@@ -132,12 +228,20 @@ const DEFAULT_TOLERANCES = [
 function seedDefaults(store, actor, companyId) {
   ensureP2P(store);
   let created = 0;
+  const hadBranch = store.p2pBranches.some((x) => x.companyId === companyId && !x.isDeleted);
+  resolveBranch(store, companyId, null);
+  if (!hadBranch) created++;
+  const branches = store.p2pBranches.filter((x) => x.companyId === companyId
+    && !x.isDeleted && x.active !== false);
   for (const [docType, prefix, fyKind] of DEFAULT_NUMBERING) {
     const fy = fyKind ? fyOf(nowISO().slice(0, 10)) : null;
-    if (!numberingRow(store, companyId, docType, fy)) {
-      store.p2pNumbering.push({ id: uid(), companyId, docType, typeCode: docType, fy,
-        prefix, suffix: "", padding: 5, nextNumber: 1, active: true,
-        createdAt: nowISO(), updatedAt: nowISO(), version: 1 }); created++;
+    const scopes = ["VENDOR", "ITEM"].includes(docType) ? [null] : branches.map((b) => b.id);
+    for (const branchId of scopes) {
+      if (!numberingRow(store, companyId, docType, fy, branchId)) {
+        store.p2pNumbering.push({ id: uid(), companyId, branchId, docType, typeCode: docType, fy,
+          prefix, suffix: "", padding: 5, nextNumber: 1, active: true,
+          createdAt: nowISO(), updatedAt: nowISO(), version: 1 }); created++;
+      }
     }
   }
   for (const [key, percent, amountPaise, days] of DEFAULT_TOLERANCES) {
@@ -253,7 +357,8 @@ function validateVendorInput(store, companyId, data, existing = null) {
     purchasingGroup: str(v.purchasingGroup, 80) || null,
     approvedVendor: bool(v.approvedVendor),
     evaluationScore: decimal(v.evaluationScore, "evaluationScore", { max: 100 }),
-    plant: PLANT } };
+    branchId: resolveBranch(store, companyId, v.branchId || v.branchCode || v.plant).id,
+    plant: resolveBranch(store, companyId, v.branchId || v.branchCode || v.plant).code } };
 }
 
 function createVendor(store, actor, companyId, data, secret) {
@@ -320,7 +425,10 @@ function validateItemInput(store, companyId, data, existing = null) {
       : (() => { const n = Number(v.shelfLifeDays);
           if (!Number.isInteger(n) || n < 0) throw new HttpError(400, "shelfLifeDays invalid"); return n; })(),
     reorderLevel: decimal(v.reorderLevel, "reorderLevel"),
-    plant: PLANT, storageLocation: str(v.storageLocation, 80) || "MAIN",
+    branchId: resolveBranch(store, companyId, v.branchId || v.branchCode || v.plant).id,
+    plant: resolveBranch(store, companyId, v.branchId || v.branchCode || v.plant).code,
+    storageLocation: str(v.storageLocation, 80)
+      || resolveBranch(store, companyId, v.branchId || v.branchCode || v.plant).defaultStorageLocation || "MAIN",
     leadTimeDays: v.leadTimeDays == null || v.leadTimeDays === "" ? null
       : (() => { const n = Number(v.leadTimeDays);
           if (!Number.isInteger(n) || n < 0) throw new HttpError(400, "leadTimeDays invalid"); return n; })(),
@@ -444,25 +552,31 @@ function upsertConfig(store, actor, companyId, kind, data) {
       const fy = ["VENDOR", "ITEM"].includes(docType) ? null
         : (str(data.fy, 7) || fyOf(nowISO().slice(0, 10)));
       if (fy && !/^\d{4}-\d{2}$/.test(fy)) throw new HttpError(400, "fy must be YYYY-YY");
+      const branchId = ["VENDOR", "ITEM"].includes(docType) ? null
+        : resolveBranch(store, companyId, data.branchId || data.branchCode).id;
       coll = store.p2pNumbering;
-      row = coll.find((x) => x.companyId === companyId && x.docType === docType && (x.fy || null) === fy);
+      row = coll.find((x) => x.companyId === companyId && x.docType === docType
+        && (x.fy || null) === fy && (x.branchId || null) === branchId);
       const next = data.nextNumber === undefined ? (row ? row.nextNumber : 1) : Number(data.nextNumber);
       if (!Number.isInteger(next) || next < 1) throw new HttpError(400, "nextNumber must be >= 1");
       if (row && next < row.nextNumber)
         throw new HttpError(409, "nextNumber cannot move backwards (gapless series)");
-      keyFields = { docType, typeCode: str(data.typeCode, 30) || docType, fy,
+      keyFields = { branchId, docType, typeCode: str(data.typeCode, 30) || docType, fy,
         prefix: str(data.prefix, 30), suffix: str(data.suffix, 30),
         padding: Math.min(10, Math.max(1, Number(data.padding) || 5)),
         nextNumber: next, active: data.active === undefined ? true : bool(data.active) };
     } else if (kind === "tolerances") {
       const key = upper(data.toleranceKey, 40);
       if (!/^[A-Z_]{3,40}$/.test(key)) throw new HttpError(400, "toleranceKey invalid");
+      const tolBranchId = data.branchId || data.branchCode
+        ? resolveBranch(store, companyId, data.branchId || data.branchCode).id : null;
       coll = store.p2pTolerances;
       row = coll.find((x) => x.companyId === companyId && x.toleranceKey === key
+        && (x.branchId || null) === tolBranchId
         && (x.vendorGroup || null) === (str(data.vendorGroup, 80) || null)
         && (x.itemCategory || null) === (str(data.itemCategory, 80) || null)
         && (x.role || null) === (str(data.role, 30) || null));
-      keyFields = { toleranceKey: key,
+      keyFields = { branchId: tolBranchId, toleranceKey: key,
         percent: decimal(data.percent, "percent", { max: 1000 }),
         amountPaise: intPaise(data.amountPaise, "amountPaise"),
         days: data.days == null || data.days === "" ? null : Number(data.days),
@@ -478,9 +592,12 @@ function upsertConfig(store, actor, companyId, kind, data) {
       const docType = upper(data.docType, 30);
       if (!docType) throw new HttpError(400, "docType required");
       const level = Number(data.level || 1);
+      const ruleBranchId = data.branchId || data.branchCode
+        ? resolveBranch(store, companyId, data.branchId || data.branchCode).id : null;
       coll = store.p2pApprovalRules;
-      row = coll.find((x) => x.companyId === companyId && x.docType === docType && x.level === level);
-      keyFields = { docType, level,
+      row = coll.find((x) => x.companyId === companyId && x.docType === docType
+        && x.level === level && (x.branchId || null) === ruleBranchId);
+      keyFields = { branchId: ruleBranchId, docType, level,
         minAmountPaise: intPaise(data.minAmountPaise ?? 0, "minAmountPaise"),
         maxAmountPaise: intPaise(data.maxAmountPaise, "maxAmountPaise"),
         approverRole: oneOf(data.approverRole, ["Checker", "Approver", "Admin"], "approverRole", "Approver"),
@@ -507,5 +624,6 @@ function listPage(rows, q) {
 }
 
 module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
+  createBranch, updateBranch, resolveBranch,
   createVendor, createItem, requestChange, decideChange, approveVendor,
   upsertConfig, publicVendor, listPage, gstinChecksumOk };

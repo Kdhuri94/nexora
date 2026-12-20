@@ -104,7 +104,7 @@ const PURCHASE_TABS = [
   ["vendors", "Vendors"], ["items", "Items"], ["prs", "Requisitions"], ["pos", "Purchase Orders"],
   ["grns", "GRN"], ["invoices", "Vendor Invoices"], ["debitNotes", "Debit Notes"],
   ["payments", "Payments"], ["outstanding", "Outstanding / Ageing"],
-  ["serverVendors", "Server Vendors"], ["serverItems", "Server Items"],
+  ["serverBranches", "Server Branches"], ["serverVendors", "Server Vendors"], ["serverItems", "Server Items"],
   ["p2pConfig", "P2P Config"]
 ];
 
@@ -4122,7 +4122,7 @@ function renderPurchase() {
   }
   head.append(actions);
   bodyNode.append(head);
-  if (["serverVendors", "serverItems", "p2pConfig"].includes(purchaseTab)) {
+  if (["serverBranches", "serverVendors", "serverItems", "p2pConfig"].includes(purchaseTab)) {
     renderServerP2P(purchaseTab, bodyNode); return;
   }
   const vendorName = (id) => vendorByIdIn(state, id)?.name || "—";
@@ -4487,7 +4487,7 @@ function spField(parent, id, label, type = "text", value = "", options = null) {
 const spVal = (id) => document.getElementById("sp-" + id)?.value.trim() ?? "";
 async function renderServerP2P(tab, bodyNode) {
   const note = el("p", "muted",
-    "Server master (PostgreSQL, single plant MAIN). Login in Backup & Data → Server books first. " +
+    "Server master (PostgreSQL, multiple plants/branches). Login in Backup & Data → Server books first. " +
     "Vendor create = PendingApproval; bank details are masked and changes need approval.");
   bodyNode.append(note);
   const status = el("p", "muted small-note", "Loading…"); status.setAttribute("aria-live", "polite");
@@ -4503,7 +4503,42 @@ async function renderServerP2P(tab, bodyNode) {
     companyId = c.data.companies[0].id;
   } catch { status.textContent = "Server unreachable — free instance may be waking up (~50s). Retry."; return; }
   const api = window.NexoraApi.api;
+  let branches = [];
+  try { const br = await api("/api/p2p/branches?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true });
+    if (br.res.ok) branches = br.data.rows || []; } catch { /* status shows on use */ }
+  const branchOptions = branches.length
+    ? branches.map((b) => [b.id, b.code + " · " + b.name + (b.gstin ? " · " + b.gstin : "")])
+    : [["", "Default branch (MAIN)"]];
+  const branchName = (id, plant) => branches.find((b) => b.id === id)?.code || plant || "MAIN";
   const showErr = (data, res) => { status.textContent = data.error || ("Request failed (" + res.status + ")"); };
+
+  if (tab === "serverBranches") {
+    status.textContent = branches.length + " branches/plants";
+    bodyNode.append(p2pTable(
+      [{ label: "CODE" }, { label: "BRANCH" }, { label: "STATE" }, { label: "GSTIN" }, { label: "DEFAULT" }, { label: "ACTIVE" }],
+      branches.map((b) => [b.code, b.name, (b.state || "—") + " (" + (b.stateCode || "—") + ")",
+        b.gstin || "—", b.isDefault ? "Yes" : "—", b.active === false ? "No" : "Yes"]),
+      "No branches yet. Create below (Approver/Admin)."));
+    const form = el("div", "form-row");
+    spField(form, "bCode", "Branch Code * (e.g. PUNE)"); spField(form, "bName", "Branch Name *");
+    spField(form, "bAddress", "Address"); spField(form, "bCity", "City");
+    spField(form, "bState", "State *", "text", "Maharashtra"); spField(form, "bStateCode", "State Code *", "text", "27");
+    spField(form, "bPin", "PIN *"); spField(form, "bGstin", "Branch GSTIN");
+    spField(form, "bStorage", "Default Storage Location");
+    spField(form, "bDefault", "Default branch?", "text", "", [["", "No"], ["true", "Yes"]]);
+    const btn = el("button", "primary", "Create branch"); btn.type = "button";
+    btn.addEventListener("click", async () => {
+      const r2 = await api("/api/p2p/branches", { method: "POST", quiet: true, body: JSON.stringify({
+        companyId, code: spVal("bCode"), name: spVal("bName"), address: spVal("bAddress"),
+        city: spVal("bCity"), state: spVal("bState"), stateCode: spVal("bStateCode"),
+        pin: spVal("bPin"), gstin: spVal("bGstin"), gstRegistered: !!spVal("bGstin"),
+        defaultStorageLocation: spVal("bStorage"), isDefault: spVal("bDefault") === "true" }) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = "Branch " + r2.data.branch.code + " created."; renderPurchase();
+    });
+    form.append(btn); bodyNode.append(form);
+    return;
+  }
 
   if (tab === "p2pConfig") {
     const seedBtn = el("button", "primary", "Seed numbering / tolerance / approval defaults");
@@ -4518,11 +4553,11 @@ async function renderServerP2P(tab, bodyNode) {
     bodyNode.append(seedBtn);
     const { res, data } = await api("/api/p2p/config?companyId=" + encodeURIComponent(companyId), { quiet: true });
     if (!res.ok) return showErr(data, res);
-    status.textContent = "Plant: " + data.plant + " · Numbering " + data.numbering.length +
+    status.textContent = "Plants: " + ((data.plants || []).join(", ") || "MAIN") + " · Numbering " + data.numbering.length +
       " · Tolerances " + data.tolerances.length + " · Approval rules " + data.approvalRules.length;
-    bodyNode.append(el("h3", "", "Numbering (per company / doc type / FY)"));
-    bodyNode.append(p2pTable([{ label: "DOC" }, { label: "FY" }, { label: "PREFIX" }, { label: "NEXT" }],
-      data.numbering.map((n) => [n.docType, n.fy || "—", n.prefix, String(n.nextNumber)]),
+    bodyNode.append(el("h3", "", "Numbering (per company / branch / doc type / FY)"));
+    bodyNode.append(p2pTable([{ label: "BRANCH" }, { label: "DOC" }, { label: "FY" }, { label: "PREFIX" }, { label: "NEXT" }],
+      data.numbering.map((n) => [branchName(n.branchId), n.docType, n.fy || "—", n.prefix, String(n.nextNumber)]),
       "No numbering yet — seed defaults (Approver/Admin)."));
     bodyNode.append(el("h3", "", "Tolerances (editable master, not hard-coded)"));
     bodyNode.append(p2pTable([{ label: "KEY" }, { label: "%" }, { label: "AMOUNT (paise)" }, { label: "DAYS" }],
@@ -4554,11 +4589,11 @@ async function renderServerP2P(tab, bodyNode) {
     + "?companyId=" + encodeURIComponent(companyId) + "&pageSize=100";
   const { res, data } = await api(listPath, { quiet: true });
   if (!res.ok) return showErr(data, res);
-  status.textContent = data.total + (isVendor ? " server vendors" : " server items") + " · plant MAIN";
+  status.textContent = data.total + (isVendor ? " server vendors" : " server items") + " · plants: " + ((data.plants || []).join(", ") || "MAIN");
   if (isVendor) {
     bodyNode.append(p2pTable(
-      [{ label: "VENDOR" }, { label: "GSTIN / PAN" }, { label: "MSME" }, { label: "BANK" }, { label: "APPROVAL" }, { label: "" }],
-      data.rows.map((v) => [`${v.code} · ${v.name}`, `${v.gstin || "—"} / ${v.pan || "—"}`,
+      [{ label: "VENDOR" }, { label: "BRANCH" }, { label: "GSTIN / PAN" }, { label: "MSME" }, { label: "BANK" }, { label: "APPROVAL" }, { label: "" }],
+      data.rows.map((v) => [`${v.code} · ${v.name}`, branchName(v.branchId, v.plant), `${v.gstin || "—"} / ${v.pan || "—"}`,
         v.msme ? v.msmeType : "—", v.bankAccountMasked || "—", v.approvalStatus,
         v.approvalStatus === "PendingApproval"
           ? actionCell([smallBtn("Approve", async () => {
@@ -4569,7 +4604,9 @@ async function renderServerP2P(tab, bodyNode) {
             })]) : ""]),
       "No server vendors yet. Create below (Maker), then Checker/Approver approves."));
     const form = el("div", "form-row");
-    spField(form, "name", "Vendor Name *"); spField(form, "vendorGroup", "Vendor Group", "text", "DOMESTIC");
+    spField(form, "name", "Vendor Name *");
+    spField(form, "branchId", "Branch / Plant", "text", "", branchOptions);
+    spField(form, "vendorGroup", "Vendor Group", "text", "DOMESTIC");
     spField(form, "address", "Address *"); spField(form, "city", "City");
     spField(form, "state", "State *", "text", "Maharashtra"); spField(form, "stateCode", "State Code *", "text", "27");
     spField(form, "pin", "PIN *"); spField(form, "pan", "PAN"); spField(form, "gstin", "GSTIN");
@@ -4582,7 +4619,7 @@ async function renderServerP2P(tab, bodyNode) {
     const btn = el("button", "primary", "Create vendor (pending approval)"); btn.type = "button";
     btn.addEventListener("click", async () => {
       const r2 = await api("/api/p2p/vendors", { method: "POST", quiet: true, body: JSON.stringify({
-        companyId, name: spVal("name"), vendorGroup: spVal("vendorGroup"),
+        companyId, branchId: spVal("branchId") || null, name: spVal("name"), vendorGroup: spVal("vendorGroup"),
         address: spVal("address"), city: spVal("city"), state: spVal("state"),
         stateCode: spVal("stateCode"), pin: spVal("pin"), pan: spVal("pan"), gstin: spVal("gstin"),
         gstRegistrationType: spVal("regType"), msme: !!spVal("msmeType"),
@@ -4598,12 +4635,13 @@ async function renderServerP2P(tab, bodyNode) {
     form.append(btn); bodyNode.append(form);
   } else {
     bodyNode.append(p2pTable(
-      [{ label: "ITEM" }, { label: "TYPE" }, { label: "HSN/SAC" }, { label: "UOM" }, { label: "GST %" }, { label: "ITC" }],
-      data.rows.map((i) => [`${i.code} · ${i.name}`, i.type, i.hsnSac, i.baseUom,
+      [{ label: "ITEM" }, { label: "BRANCH" }, { label: "TYPE" }, { label: "HSN/SAC" }, { label: "UOM" }, { label: "GST %" }, { label: "ITC" }],
+      data.rows.map((i) => [`${i.code} · ${i.name}`, branchName(i.branchId, i.plant), i.type, i.hsnSac, i.baseUom,
         String(i.gstRatePercent), i.itcEligibility]),
       "No server items yet. Create below."));
     const form = el("div", "form-row");
     spField(form, "name", "Item Name *");
+    spField(form, "branchId", "Branch / Plant", "text", "", branchOptions);
     spField(form, "type", "Type", "text", "", [["stock","Stock"],["consumable","Consumable"],["service","Service"],["asset","Asset"],["project_material","Project material"]]);
     spField(form, "materialGroup", "Material Group *"); spField(form, "hsnSac", "HSN/SAC *");
     spField(form, "baseUom", "Base UoM", "text", "NOS"); spField(form, "purchaseUom", "Purchase UoM", "text", "NOS");
@@ -4615,7 +4653,7 @@ async function renderServerP2P(tab, bodyNode) {
     const btn = el("button", "primary", "Create item"); btn.type = "button";
     btn.addEventListener("click", async () => {
       const r2 = await api("/api/p2p/items", { method: "POST", quiet: true, body: JSON.stringify({
-        companyId, name: spVal("name"), type: spVal("type"),
+        companyId, branchId: spVal("branchId") || null, name: spVal("name"), type: spVal("type"),
         materialGroup: spVal("materialGroup"), hsnSac: spVal("hsnSac"),
         baseUom: spVal("baseUom"), purchaseUom: spVal("purchaseUom"),
         gstRatePercent: spVal("gstRate"), itcEligibility: spVal("itc"),

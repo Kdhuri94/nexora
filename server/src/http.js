@@ -299,8 +299,8 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         return send(req, res, result.status || 200, result);
       }
 
-      /* P2: server P2P masters + config. Single plant (MAIN).
-         Schema v3 required in PostgreSQL; before MIGRATE env step the
+      /* P2: server P2P masters + config. Multiple plants/branches.
+         Schema v4 required in PostgreSQL; before MIGRATE env step the
          endpoints answer 503 instead of silently using local data. */
       if (path.startsWith("/api/p2p/")) {
         p2pLib.ensureP2P(store);
@@ -319,19 +319,48 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         }
         const schemaGate = () => {
           if (pool && store.p2pSchemaReady === false)
-            throw new HttpError(503, "P2P schema v3 not migrated yet: set MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove MIGRATE_DATABASE_URL");
+            throw new HttpError(503, "P2P schema v4 (multiple plants) not migrated yet: MIGRATE_DATABASE_URL (owner) + APP_DB_PASSWORD in Render, deploy once, then remove both");
         };
         let m;
+        if (path === "/api/p2p/branches" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          schemaGate();
+          const rows = store.p2pBranches.filter((b) => b.companyId === cid && !b.isDeleted);
+          return send(req, res, 200, p2pLib.listPage(rows, Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/branches" && req.method === "POST") {
+          user = auth(req, "p2p:config:write"); const cid = needCompany(body.companyId);
+          schemaGate();
+          const out = p2pLib.createBranch(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/branches\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); schemaGate();
+          const row = store.p2pBranches.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { branch: row });
+        }
+        if ((m = path.match(/^\/api\/p2p\/branches\/([^/]+)$/)) && req.method === "PATCH") {
+          user = auth(req, "p2p:config:write"); schemaGate();
+          const row = store.p2pBranches.find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.updateBranch(store, user, row.companyId, row.id, body));
+        }
         if (path === "/api/p2p/vendors" && req.method === "GET") {
           user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
           schemaGate();
           const q = (url.searchParams.get("q") || "").toLowerCase();
           const status = url.searchParams.get("status");
+          const branchId = url.searchParams.get("branchId");
           const rows = store.p2pVendors.filter((v) => v.companyId === cid && !v.isDeleted
+            && (!branchId || v.branchId === branchId || v.plant === branchId.toUpperCase())
             && (!status || v.approvalStatus === status || v.status === status)
             && (!q || [v.code, v.name, v.gstin, v.pan].join(" ").toLowerCase().includes(q)))
             .map(p2pLib.publicVendor);
-          return send(req, res, 200, { plant: p2pLib.PLANT, ...p2pLib.listPage(rows, Object.fromEntries(url.searchParams)) });
+          return send(req, res, 200, { plants: store.p2pBranches.filter((b) => b.companyId === cid && !b.isDeleted).map((b) => b.code), ...p2pLib.listPage(rows, Object.fromEntries(url.searchParams)) });
         }
         if (path === "/api/p2p/vendors" && req.method === "POST") {
           user = auth(req, "p2p:master:create"); const cid = needCompany(body.companyId);
@@ -370,9 +399,11 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
           schemaGate();
           const q = (url.searchParams.get("q") || "").toLowerCase();
+          const branchId = url.searchParams.get("branchId");
           const rows = store.p2pItems.filter((i) => i.companyId === cid && !i.isDeleted
+            && (!branchId || i.branchId === branchId || i.plant === branchId.toUpperCase())
             && (!q || [i.code, i.name, i.hsnSac, i.materialGroup].join(" ").toLowerCase().includes(q)));
-          return send(req, res, 200, { plant: p2pLib.PLANT, ...p2pLib.listPage(rows, Object.fromEntries(url.searchParams)) });
+          return send(req, res, 200, { plants: store.p2pBranches.filter((b) => b.companyId === cid && !b.isDeleted).map((b) => b.code), ...p2pLib.listPage(rows, Object.fromEntries(url.searchParams)) });
         }
         if (path === "/api/p2p/items" && req.method === "POST") {
           user = auth(req, "p2p:master:create"); const cid = needCompany(body.companyId);
@@ -399,7 +430,8 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         if (path === "/api/p2p/config" && req.method === "GET") {
           user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
           schemaGate();
-          return send(req, res, 200, { plant: p2pLib.PLANT, companyId: cid,
+          return send(req, res, 200, { plants: store.p2pBranches.filter((b) => b.companyId === cid && !b.isDeleted).map((b) => b.code),
+            branches: store.p2pBranches.filter((b) => b.companyId === cid && !b.isDeleted), companyId: cid,
             numbering: store.p2pNumbering.filter((x) => x.companyId === cid),
             tolerances: store.p2pTolerances.filter((x) => x.companyId === cid),
             approvalRules: store.p2pApprovalRules.filter((x) => x.companyId === cid) });

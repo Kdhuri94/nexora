@@ -59,21 +59,22 @@ async function ensureAppRole(pool, pw) {
 
 /* P2 tables: camelCase store objects <-> snake_case columns. */
 const P2P_TABLES = [
-  ["p2pVendors", "p2p_vendors", ["id","companyId","code","name","searchTerm","vendorGroup","status","postingBlock","purchasingBlock","address","city","state","stateCode","pin","country","phone","email","contactPerson","pan","gstin","gstRegistrationType","msme","udyamNumber","msmeType","tdsApplicable","tdsSection","tdsNature","lowerDeductionCertNo","lowerDeductionRatePercent","lowerDeductionValidFrom","lowerDeductionValidTo","lowerDeductionLimitPaise","panMissing","paymentTermsDays","paymentMethod","currency","creditLimitPaise","bankName","beneficiaryName","bankAccountEncrypted","bankAccountMasked","bankAccountLast4","ifsc","reconciliationLedgerId","advanceLedgerId","incoterms","grBasedIv","purchasingGroup","approvedVendor","evaluationScore","plant","approvalStatus","createdBy","approvedBy","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
-  ["p2pItems", "p2p_items", ["id","companyId","code","name","description","type","baseUom","purchaseUom","conversionNumerator","conversionDenominator","materialGroup","hsnSac","gstRatePercent","gstRateEffectiveFrom","taxCode","itcEligibility","itcPercent","valuationMethod","valuationClass","defaultGlLedgerId","defaultCostCentre","defaultProjectId","batchManaged","serialManaged","shelfLifeDays","reorderLevel","plant","storageLocation","leadTimeDays","preferredVendorId","lastPoPricePaise","status","createdBy","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
-  ["p2pNumbering", "p2p_numbering", ["id","companyId","docType","typeCode","fy","prefix","suffix","padding","nextNumber","active","version","createdAt","updatedAt"]],
-  ["p2pTolerances", "p2p_tolerances", ["id","companyId","toleranceKey","percent","amountPaise","days","vendorGroup","itemCategory","role","effectiveFrom","effectiveTo","active","version","createdAt","updatedAt"]],
-  ["p2pApprovalRules", "p2p_approval_rules", ["id","companyId","docType","level","minAmountPaise","maxAmountPaise","approverRole","effectiveFrom","effectiveTo","active","version","createdAt","updatedAt"]],
+  ["p2pBranches", "p2p_branches", ["id","companyId","code","name","address","city","state","stateCode","pin","country","gstin","gstRegistered","defaultStorageLocation","isDefault","active","createdBy","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pVendors", "p2p_vendors", ["id","companyId","code","name","searchTerm","vendorGroup","status","postingBlock","purchasingBlock","address","city","state","stateCode","pin","country","phone","email","contactPerson","pan","gstin","gstRegistrationType","msme","udyamNumber","msmeType","tdsApplicable","tdsSection","tdsNature","lowerDeductionCertNo","lowerDeductionRatePercent","lowerDeductionValidFrom","lowerDeductionValidTo","lowerDeductionLimitPaise","panMissing","paymentTermsDays","paymentMethod","currency","creditLimitPaise","bankName","beneficiaryName","bankAccountEncrypted","bankAccountMasked","bankAccountLast4","ifsc","reconciliationLedgerId","advanceLedgerId","incoterms","grBasedIv","purchasingGroup","approvedVendor","evaluationScore","branchId","plant","approvalStatus","createdBy","approvedBy","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pItems", "p2p_items", ["id","companyId","code","name","description","type","baseUom","purchaseUom","conversionNumerator","conversionDenominator","materialGroup","hsnSac","gstRatePercent","gstRateEffectiveFrom","taxCode","itcEligibility","itcPercent","valuationMethod","valuationClass","defaultGlLedgerId","defaultCostCentre","defaultProjectId","batchManaged","serialManaged","shelfLifeDays","reorderLevel","branchId","plant","storageLocation","leadTimeDays","preferredVendorId","lastPoPricePaise","status","createdBy","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pNumbering", "p2p_numbering", ["id","companyId","branchId","docType","typeCode","fy","prefix","suffix","padding","nextNumber","active","version","createdAt","updatedAt"]],
+  ["p2pTolerances", "p2p_tolerances", ["id","companyId","branchId","toleranceKey","percent","amountPaise","days","vendorGroup","itemCategory","role","effectiveFrom","effectiveTo","active","version","createdAt","updatedAt"]],
+  ["p2pApprovalRules", "p2p_approval_rules", ["id","companyId","branchId","docType","level","minAmountPaise","maxAmountPaise","approverRole","effectiveFrom","effectiveTo","active","version","createdAt","updatedAt"]],
   ["p2pMasterChanges", "p2p_master_changes", ["id","companyId","entity","entityId","changes","bankChange","status","requestedBy","decidedBy","reason","createdAt","decidedAt","version"]],
 ];
 const snake = (k) => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())
   .replace("gstin", "gstin").replace("ifsc", "ifsc");
-const UUID_FIELDS = new Set(["id","companyId","reconciliationLedgerId","advanceLedgerId",
+const UUID_FIELDS = new Set(["id","companyId","branchId","reconciliationLedgerId","advanceLedgerId",
   "createdBy","approvedBy","defaultGlLedgerId","preferredVendorId","entityId",
   "requestedBy","decidedBy"]);
 async function loadP2P(pool, store) {
   const exists = await pool.query(
-    "SELECT to_regclass('public.p2p_vendors') AS t").catch(() => null);
+    "SELECT to_regclass('public.p2p_branches') AS t").catch(() => null);
   store.p2pSchemaReady = !!(exists && exists.rows[0].t);
   for (const [key, table, fields] of P2P_TABLES) {
     if (!store.p2pSchemaReady) { store[key] = []; continue; }
@@ -246,5 +247,5 @@ async function syncOnce(pool, store) {
   } finally { client.release(); }
 }
 
-const EXPECTED_SCHEMA_VERSION = 3;
+const EXPECTED_SCHEMA_VERSION = 4;
 module.exports = { connect, ensureSchema, ensureAppRole, loadState, makeSync, uuidify, EXPECTED_SCHEMA_VERSION };

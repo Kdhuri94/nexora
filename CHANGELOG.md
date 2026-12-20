@@ -1,5 +1,12 @@
 # Nexora Changelog
 
+## P2P P1–P2 update — multiple plants/branches — 2026-12-20
+Schema v4 `p2p_branches` (branch GSTIN/state), branch_id on
+vendors/items/numbering/tolerances/approval rules, branch APIs + Server
+Branches tab, branch select/filter (v9.7). Migration idempotent on deploy
+(MIGRATE env still set); delete MIGRATE_DATABASE_URL + APP_DB_PASSWORD
+after logs show schema_migrations v4.
+
 ## P2P P2 — server Vendor/Item masters + config — 2026-12-20
 Single plant MAIN. Schema v3 tables, numbering/tolerance/approval masters,
 maker-checker vendor approval, bank-change Approver-only, masked encrypted

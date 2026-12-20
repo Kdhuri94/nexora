@@ -1,5 +1,5 @@
 "use strict";
-/* P2 tests: node server/test-p2p.js — in-memory adapter, same rules as PG schema v3. */
+/* P2 tests: node server/test-p2p.js — in-memory adapter, same rules as PG schema v4 (multiple plants). */
 const assert = require("node:assert");
 const { Store, reports, verifyAuditChain } = require("./src/core");
 const { createApp, createUser } = require("./src/http");
@@ -101,13 +101,43 @@ async function main() {
     valuationMethod: "weighted_average", defaultGlLedgerId: "inventory",
     storageLocation: "SITE-STORE", preferredVendorId: vendorId, idempotencyKey: "item-1" } });
   console.log("EVIDENCE item create:", r.status, JSON.stringify(r.json.item));
-  ok("maker creates item ITM-00001 single plant", r.status === 201
+  ok("maker creates item ITM-00001 default branch MAIN", r.status === 201
     && r.json.item.code === "ITM-00001" && r.json.item.plant === "MAIN"
     && r.json.item.itcPercent === "20");
   r = await call("POST", "/api/p2p/items", { cookie: maker.cookie, body: {
     companyId: "co1", name: "Bad", type: "stock", materialGroup: "X",
     hsnSac: "1234", gstRatePercent: "18", itcEligibility: "partial" } });
   ok("partial ITC without percent rejected", r.status === 400);
+
+  /* multiple plants/branches (master spec) */
+  r = await call("POST", "/api/p2p/branches", { cookie: maker.cookie, body: {
+    companyId: "co1", code: "PUNE", name: "Pune Plant", state: "Maharashtra",
+    stateCode: "27", pin: "411001", gstin: "27ABCDE1234F2ZZ" } });
+  ok("maker cannot create branch (config write) 403", r.status === 403);
+  r = await call("POST", "/api/p2p/branches", { cookie: approver.cookie, body: {
+    companyId: "co1", code: "PUNE", name: "Pune Plant", address: "Plot 9, Chakan",
+    city: "Pune", state: "Maharashtra", stateCode: "27", pin: "411001",
+    gstin: "27ABCDE1234F2ZZ", idempotencyKey: "br-pune" } });
+  console.log("EVIDENCE branch create:", r.status, JSON.stringify(r.json.branch));
+  ok("approver creates PUNE branch with own GSTIN", r.status === 201
+    && r.json.branch.code === "PUNE" && r.json.branch.gstin === "27ABCDE1234F2ZZ");
+  const puneId = r.json.branch.id;
+  r = await call("POST", "/api/p2p/branches", { cookie: approver.cookie, body: {
+    companyId: "co1", code: "DELHI", name: "Delhi Plant", state: "Delhi",
+    stateCode: "07", pin: "110001", gstin: "27ABCDE1234F2ZZ" } });
+  ok("branch GSTIN state mismatch rejected", r.status === 400 && /state code/.test(r.json.error));
+  r = await call("POST", "/api/p2p/vendors", { cookie: maker.cookie, body: {
+    ...vendorBody, idempotencyKey: "vend-pune", name: "Pune Vendor", branchId: puneId } });
+  ok("vendor created in PUNE branch", r.status === 201
+    && r.json.vendor.branchId === puneId && r.json.vendor.plant === "PUNE");
+  r = await call("GET", "/api/p2p/vendors?companyId=co1&branchId=" + puneId, { cookie: auditor.cookie });
+  ok("vendor list filtered by branch", r.status === 200 && r.json.total === 1
+    && r.json.plants.includes("PUNE"));
+  r = await call("POST", "/api/p2p/vendors", { cookie: maker.cookie, body: {
+    ...vendorBody, idempotencyKey: "vend-badbranch", branchId: "NOPE" } });
+  ok("unknown branch rejected", r.status === 400 && /Unknown branch/.test(r.json.error));
+  r = await call("GET", "/api/p2p/branches?companyId=co2", { cookie: maker.cookie });
+  ok("branch IDOR other company = 404", r.status === 404);
 
   r = await call("POST", "/api/p2p/config/seed-defaults", { cookie: maker.cookie, body: { companyId: "co1" } });
   ok("maker cannot write config 403", r.status === 403);
@@ -122,6 +152,9 @@ async function main() {
     r.status === 200 && String(priceVar.percent) === "2" && priceVar.amountPaise === 50000
     && r.json.numbering.some((n) => n.docType === "PO")
     && r.json.approvalRules.some((a) => a.docType === "VENDOR_BANK" && a.approverRole === "Approver"));
+  ok("numbering seeded per branch (MAIN + PUNE PO series)",
+    r.json.numbering.filter((n) => n.docType === "PO").length === 2
+    && r.json.branches.length === 2);
   r = await call("POST", "/api/p2p/config/tolerances", { cookie: approver.cookie, body: {
     companyId: "co1", toleranceKey: "PRICE_VAR", percent: "1.5", amountPaise: 25000 } });
   ok("tolerance master editable (not hard-coded)", r.status === 200 && String(r.json.row.percent) === "1.5");
