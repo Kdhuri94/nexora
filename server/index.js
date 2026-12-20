@@ -51,6 +51,14 @@ async function main() {
       password: bootstrapPw, role: "Admin", mustChangePassword: true });
     console.log("Bootstrap admin created; forced password change on first login. Remove ADMIN_BOOTSTRAP_PASSWORD from env after first login.");
   }
+  /* Dummy/UAT multi-role seed (SoD walkthrough): only when explicitly set,
+     e.g. UAT_SEED_USERS="checker@uat.local:Checker:pw,approver@uat.local:Approver:pw".
+     Never set in production. */
+  for (const spec of String(process.env.UAT_SEED_USERS || "").split(",").filter(Boolean)) {
+    const [email, role, password] = spec.split(":");
+    if (email && role && password && !store.users.some((u) => u.email === email))
+      createUser(store, null, { email, name: role + " (UAT)", password, role, companyIds: store.companies.map((c) => c.id) });
+  }
   if (persist) { console.log("Startup stage: initial sync"); await persist(); }
   const port = Number(process.env.PORT || 8080);
   createApp(store, { persist, pool }).listen(port, () =>

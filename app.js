@@ -4096,15 +4096,21 @@ async function renderServerP2P(tab, bodyNode) {
       spField(form, "price", "Net Price ₹ *", "number", "");
       spField(form, "gstRate", "GST % (blank = item rate)", "number", "");
       spField(form, "deliveryDate", "Delivery Date *", "date", "");
+      spField(form, "headerDiscount", "Header Discount ₹", "number", "");
+      spField(form, "freight", "Freight ₹ (vendor)", "number", "");
+      spField(form, "plannedFreight", "Planned Freight ₹ (GTA/FR1)", "number", "");
       spField(form, "projectId", "Project ID (optional)");
       const btn = el("button", "primary", "Create PO (draft)"); btn.type = "button";
       btn.addEventListener("click", async () => {
         const r2 = await api("/api/p2p/po", { method: "POST", quiet: true, body: JSON.stringify({
           companyId, branchId: spVal("branchId") || null, vendorId: spVal("vendorId"),
+          headerDiscountPaise: toPaise(spVal("headerDiscount") || 0),
           projectId: spVal("projectId") || null,
           items: [{ prItemId: spVal("prItemId") || null, itemId: spVal("itemId") || null,
             qty: spVal("qty"), uom: spVal("uom"), deliveryDate: spVal("deliveryDate"),
             netPricePaise: toPaise(spVal("price") || 0),
+            freightPaise: toPaise(spVal("freight") || 0),
+            plannedFreightPaise: toPaise(spVal("plannedFreight") || 0),
             gstRatePercent: spVal("gstRate") || null,
             accountAssignmentCat: spVal("projectId") ? "PROJECT" : "STOCK",
             projectId: spVal("projectId") || null }] }) });
@@ -4278,6 +4284,7 @@ async function renderServerP2P(tab, bodyNode) {
       const t = r2.data.totals;
       simOut.textContent = (r2.data.willBlock ? "WILL BLOCK [" + r2.data.blockReasons.join(",") + "] · " : "Clean · ")
         + "Basic " + money(t.basicPaise) + " · GST " + money(t.gstPaise)
+        + " (CGST " + money(t.cgstPaise||0) + " · SGST " + money(t.sgstPaise||0) + " · IGST " + money(t.igstPaise||0) + ")"
         + " · TDS " + money(t.tdsPaise) + " · Retention " + money(t.retentionPaise)
         + " · Net payable " + money(t.netPayablePaise) + " · Due " + r2.data.dueDate
         + (r2.data.warnings.length ? " · " + r2.data.warnings.join(" ") : "");
@@ -4498,8 +4505,9 @@ async function renderServerP2P(tab, bodyNode) {
     spField(form, "branchId", "Branch / Plant", "text", "", branchOptions);
     spField(form, "vendorGroup", "Vendor Group", "text", "DOMESTIC");
     spField(form, "address", "Address *"); spField(form, "city", "City");
-    spField(form, "state", "State *", "text", "Maharashtra"); spField(form, "stateCode", "State Code *", "text", "27");
-    spField(form, "pin", "PIN *"); spField(form, "pan", "PAN"); spField(form, "gstin", "GSTIN");
+    spField(form, "country", "Country (IN/US…)", "text", "IN");
+    spField(form, "state", "State (IN *)", "text", "Maharashtra"); spField(form, "stateCode", "State Code (IN *)", "text", "27");
+    spField(form, "pin", "PIN / Postal Code (IN *)"); spField(form, "pan", "PAN"); spField(form, "gstin", "GSTIN");
     spField(form, "regType", "GST Registration", "text", "", [["regular","Regular"],["composition","Composition"],["unregistered","Unregistered"],["sez","SEZ"],["import","Import"]]);
     spField(form, "udyam", "Udyam No. (MSME)"); spField(form, "msmeType", "MSME Type", "text", "", [["","Not MSME"],["micro","Micro"],["small","Small"],["medium","Medium"]]);
     spField(form, "tdsSection", "TDS Section"); spField(form, "terms", "Payment Terms (days)", "number", "30");
@@ -4510,7 +4518,7 @@ async function renderServerP2P(tab, bodyNode) {
     btn.addEventListener("click", async () => {
       const r2 = await api("/api/p2p/vendors", { method: "POST", quiet: true, body: JSON.stringify({
         companyId, branchId: spVal("branchId") || null, name: spVal("name"), vendorGroup: spVal("vendorGroup"),
-        address: spVal("address"), city: spVal("city"), state: spVal("state"),
+        address: spVal("address"), city: spVal("city"), country: spVal("country") || "IN", state: spVal("state"),
         stateCode: spVal("stateCode"), pin: spVal("pin"), pan: spVal("pan"), gstin: spVal("gstin"),
         gstRegistrationType: spVal("regType"), msme: !!spVal("msmeType"),
         udyamNumber: spVal("udyam"), msmeType: spVal("msmeType") || null,

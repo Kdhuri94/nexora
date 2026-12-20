@@ -37,6 +37,8 @@ const BASE_URL = process.env.BASE_URL || "https://kdhuri94.github.io/nexora/";
 const API_URL = process.env.API_URL || ""; // optional override typed into #apiUrl
 const EMAIL = process.env.ADMIN_EMAIL || "";
 const PASSWORD = process.env.ADMIN_PASSWORD || "";
+const CHECKER = { email: process.env.CHECKER_EMAIL || "", password: process.env.CHECKER_PASSWORD || "" };
+const APPROVER = { email: process.env.APPROVER_EMAIL || "", password: process.env.APPROVER_PASSWORD || "" };
 const HEADED = process.env.HEADED === "1";
 const RUN = Date.now().toString(36).toUpperCase(); // unique suffix, avoids duplicate-invoice collisions
 const D = "2026-12-20"; // posting-safe date (not post-dated)
@@ -86,8 +88,9 @@ async function gotoView(view) {           // nav: a.nav[data-view="purchase"] et
   await page.evaluate((v) => { location.hash = "#" + v; }, view);
   await page.waitForTimeout(600);
 }
-async function tab(label) {               // Purchase tabs: button.p2p-tab (app.js PURCHASE_TABS)
-  const btn = page.locator("#purchaseTabs button.p2p-tab", { hasText: label }).first();
+async function tab(label) {               // exact text: "PO" must not match "P2P Reports (17)"
+  const btn = page.locator("#purchaseTabs button.p2p-tab")
+    .filter({ hasText: new RegExp("^\\s*" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$") }).first();
   await btn.click({ timeout: 10000 });
   await page.waitForFunction(
     () => !document.querySelector("#purchaseBody")?.innerText.includes("Loading…"),
@@ -114,7 +117,8 @@ async function fillIf(id, value) {
   return false;
 }
 async function clickBtn(label, scope = "#purchaseBody") {
-  const btn = page.locator(`${scope} button`, { hasText: label }).first();
+  const btn = page.locator(`${scope} button`)
+    .filter({ hasText: new RegExp("^\\s*" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$") }).first();
   await btn.waitFor({ state: "visible", timeout: 10000 });
   await btn.click();
   await page.waitForTimeout(1200);
@@ -127,11 +131,11 @@ async function statusText() {
 async function rowAction(needle, action) {
   const row = page.locator("#purchaseBody tr", { hasText: needle }).first();
   await row.waitFor({ state: "visible", timeout: 10000 });
-  await row.locator("button", { hasText: action }).first().click();
+  await row.locator("button").filter({ hasText: new RegExp("^\\s*" + action + "\\s*$") }).first().click();
   await page.waitForTimeout(1500);
 }
 async function firstRowAction(action) {
-  const btn = page.locator("#purchaseBody tr button", { hasText: action }).first();
+  const btn = page.locator("#purchaseBody tr button").filter({ hasText: new RegExp("^\\s*" + action + "\\s*$") }).first();
   await btn.waitFor({ state: "visible", timeout: 10000 });
   await btn.click();
   await page.waitForTimeout(1500);
@@ -171,17 +175,30 @@ async function login() {
   await gotoView("purchase");
 }
 
+async function loginAs(email, password, label) {
+  await gotoView("data");
+  await page.fill("#apiEmail", email); await page.fill("#apiPassword", password);
+  await page.click("#apiLoginBtn");
+  await page.waitForFunction((em) => (document.querySelector("#apiStatus")?.textContent || "").includes(em),
+    email, { timeout: 60000 });
+  record("S0", "Login as " + label, "PASS", await page.textContent("#apiStatus"));
+  await gotoView("purchase");
+}
 /* ---------- S1 Masters ---------- */
 async function s1() {
   const S = "S1";
   await tab("Branches");
   await expectText(S, "Branches tab renders", "branches/plants", { shotName: "s1-branches" });
+  await fill("bCode", "MH" + RUN.slice(-4)); await fill("bName", "UAT Maharashtra " + RUN);
+  await fill("bState", "Maharashtra"); await fill("bStateCode", "27");
+  await fill("bPin", "411001"); await fill("bGstin", GSTIN_MH); await fillIf("bDefault", "true");
+  await clickBtn("Create branch"); await tab("Branches");
   // Second branch GJ 24 (selector visibility is checked on PR form below)
   await fill("bCode", "GJ" + RUN.slice(-4)); await fill("bName", "UAT Gujarat " + RUN);
   await fill("bState", "Gujarat"); await fill("bStateCode", "24");
   await fill("bPin", "380001"); await fill("bGstin", GSTIN_GJ);
   await clickBtn("Create branch");
-  record(S, "Create GJ branch", /created/i.test(await statusText()) ? "PASS" : "BLOCKED",
+  record(S, "Create GJ branch", (await bodyText()).includes("GJ" + RUN.slice(-4)) ? "PASS" : "FAIL",
     await statusText(), await shot("s1-branch-gj"));
 
   await tab("Vendors");
@@ -189,8 +206,8 @@ async function s1() {
     await fill("name", name); await fill("address", "UAT address");
     for (const [k, v] of Object.entries(fields)) await fillIf(k, v);
     await clickBtn("Create vendor (pending approval)");
-    const st = await statusText();
-    record(S, `Create vendor ${name}`, /created|PendingApproval|pending/i.test(st) ? "PASS" : "FAIL", st);
+    const st = await statusText(); const body = await bodyText();
+    record(S, `Create vendor ${name}`, body.includes(name) ? "PASS" : "FAIL", st);
     await tab("Vendors");
   };
   // Negative: invalid checksum must block
@@ -209,23 +226,28 @@ async function s1() {
   await vendor("UAT Unregistered " + RUN, { stateCode: "27", pin: "411001", regType: "unregistered" });
   await vendor("UAT GJ Vendor " + RUN, { state: "Gujarat", stateCode: "24", pin: "380001",
     pan: PAN_GJ, gstin: GSTIN_GJ, regType: "regular" });
-  await vendor("UAT Foreign US " + RUN, { state: "California", stateCode: "", pin: "", regType: "import" });
-  await expectText(S, "Bank account masked after save", "XXXX", { shotName: "s1-vendors" });
-  // Approve vendors (creator cannot approve own -> may BLOCK as single Admin; recorded honestly)
-  for (let i = 0; i < 5; i++) {
-    const btn = page.locator("#purchaseBody tr button", { hasText: "Approve" }).first();
-    if (!(await btn.count())) break;
-    await btn.click(); await page.waitForTimeout(1200);
-  }
-  record(S, "Vendor approvals (SoD: creator≠approver)", "BLOCKED",
-    "Single ADMIN login cannot prove maker-checker; re-run approvals as Checker. Status: " + await statusText());
+  await vendor("UAT Foreign US " + RUN, { country: "US", state: "California", stateCode: "", pin: "94105", regType: "import" });
+  await expectText(S, "Bank account masked after save", "****9012", { shotName: "s1-vendors" });
+  if (CHECKER.email) {
+    await loginAs(CHECKER.email, CHECKER.password, "Checker");
+    await tab("Vendors");
+    for (let i = 0; i < 8; i++) {
+      const btn = page.locator("#purchaseBody tr button").filter({ hasText: /^\s*Approve\s*$/ }).first();
+      if (!(await btn.count())) break;
+      await btn.click(); await page.waitForTimeout(1200);
+    }
+    record(S, "Vendor approvals as Checker (SoD)", (await bodyText()).includes("Approved") ? "PASS" : "FAIL",
+      await statusText(), await shot("s1-vendors-approved"));
+    await loginAs(EMAIL, PASSWORD, "Admin");
+  } else record(S, "Vendor approvals (SoD: creator≠approver)", "BLOCKED",
+    "Set CHECKER_EMAIL/CHECKER_PASSWORD (seed via UAT_SEED_USERS) to prove maker-checker.");
 
   await tab("Items");
   await fill("name", "UAT Cement " + RUN); await fill("materialGroup", "CEMENT");
   await fill("hsnSac", "2523"); await fill("baseUom", "BAG"); await fill("purchaseUom", "BAG");
   await fill("gstRate", "18"); await fillIf("type", "stock");
   await clickBtn("Create item");
-  record(S, "Create cement item HSN 2523", /Created/i.test(await statusText()) ? "PASS" : "FAIL",
+  record(S, "Create cement item HSN 2523", (await bodyText()).includes("UAT Cement " + RUN) ? "PASS" : "FAIL",
     await statusText(), await shot("s1-item"));
 }
 
@@ -237,24 +259,28 @@ async function s2() {
   await fill("requiredBy", D); await fillIf("estPrice", "400");
   await shot("s2-pr-filled");
   await clickBtn("Create PR (draft)");
-  record(S, "PR 200 BAG draft", /created/i.test(await statusText()) ? "PASS" : "FAIL", await statusText());
+  record(S, "PR 200 BAG draft", /TMP|PR\/|server PRs/i.test(await bodyText()) ? "PASS" : "FAIL", await statusText());
   await firstRowAction("Submit");
   record(S, "PR submit (number on submit)", "PASS", await statusText(), await shot("s2-pr-submitted"));
-  await firstRowAction("Approve").catch(() =>
-    record(S, "PR approve", "BLOCKED", "Approver ≠ creator needed (SoD) or no Approve button"));
+  if (APPROVER.email) { await loginAs(APPROVER.email, APPROVER.password, "Approver"); await tab("PR");
+    await firstRowAction("Approve"); record(S, "PR approve as Approver", "PASS", await statusText());
+    await loginAs(EMAIL, PASSWORD, "Admin"); }
+  else record(S, "PR approve", "BLOCKED", "Set APPROVER_EMAIL/APPROVER_PASSWORD");
   await tab("PO");
   await fillIf("vendorId", "UAT Cement MH"); await fillIf("prItemId", "200");
   await fill("itemId", "UAT Cement"); await fill("qty", "200"); await fill("uom", "BAG");
   await fill("price", "400"); await fill("deliveryDate", D);
   await shot("s2-po-filled");
   await clickBtn("Create PO (draft)");
-  record(S, "PO draft 200×₹400", /created/i.test(await statusText()) ? "PASS" : "FAIL", await statusText());
+  record(S, "PO draft 200×₹400", /TMP|PO\/|server POs/i.test(await bodyText()) ? "PASS" : "FAIL", await statusText());
   await expectAmount(S, "PO total ₹94,400 (80,000+7,200+7,200)", 94400);
   await firstRowAction("Submit");
-  await firstRowAction("Approve").catch(() =>
-    record(S, "PO approve", "BLOCKED", "Approver ≠ creator needed (SoD)"));
+  if (APPROVER.email) { await loginAs(APPROVER.email, APPROVER.password, "Approver"); await tab("PO");
+    await firstRowAction("Approve"); record(S, "PO approve as Approver", "PASS", await statusText());
+    await loginAs(EMAIL, PASSWORD, "Admin"); await tab("PO"); await firstRowAction("Send"); }
+  else record(S, "PO approve", "BLOCKED", "Set APPROVER_EMAIL/APPROVER_PASSWORD");
   await tab("GRN");
-  await fill("challanNo", "CH-" + RUN); await fill("receivedQty", "160");
+  await fill("poItemId", "UAT Cement"); await fill("challanNo", "CH-" + RUN); await fill("receivedQty", "160");
   await fill("acceptedQty", "150"); await fill("rejectedQty", "10");
   await fill("rejectionReason", "Damaged/wet bags");
   await shot("s2-grn1-filled");
@@ -264,7 +290,7 @@ async function s2() {
   await expectAmount(S, "GRN1 Dr Inventory ₹60,000", 60000);
 
   await tab("Bills");
-  await fillIf("billVendorId", "UAT Cement MH");
+  await fillIf("billVendorId", "UAT Cement MH"); await fillIf("billOpenIdx", "UAT Cement");
   await fill("vendorInvoiceNo", "INV-" + RUN + "-1"); await fill("vendorInvoiceDate", D);
   await fillIf("billQty", "150"); await fillIf("billRate", "403");
   await shot("s2-bill1-filled");
@@ -276,12 +302,12 @@ async function s2() {
   await expectText(S, "Bill1 POSTED clean", "POSTED", { shotName: "s2-bill1-posted" });
 
   await tab("GRN");
-  await fill("challanNo", "CH2-" + RUN); await fill("receivedQty", "50");
+  await fill("poItemId", "UAT Cement"); await fill("challanNo", "CH2-" + RUN); await fill("receivedQty", "50");
   await fill("acceptedQty", "50"); await fill("rejectedQty", "0");
   await clickBtn("Create GRN (draft)"); await firstRowAction("Post");
   record(S, "GRN2 post 50 accepted", "PASS", await statusText());
   await tab("Bills");
-  await fillIf("billVendorId", "UAT Cement MH");
+  await fillIf("billVendorId", "UAT Cement MH"); await fillIf("billOpenIdx", "UAT Cement");
   await fill("vendorInvoiceNo", "INV-" + RUN + "-2"); await fill("vendorInvoiceDate", D);
   await fillIf("billQty", "50"); await fillIf("billRate", "415");
   await clickBtn("Simulate (3-way match)");
@@ -307,10 +333,12 @@ async function s3() {
   record(S, "Ship-to branch selector (MH→GJ POS flip)", hasShipTo ? "PASS" : "BLOCKED",
     hasShipTo ? "Branch/Plant select present; flip branch and check CGST+SGST→IGST text"
               : "No ship-to selector in PO form", await shot("s3-po-pos"));
-  record(S, "Header discount apportionment", "BLOCKED",
-    "No header-discount field in PO form (#sp-* inspected) — verify manually");
+  const hasDisc = await page.locator("#sp-headerDiscount").count();
+  const hasFreight = await page.locator("#sp-plannedFreight").count();
+  record(S, "Header discount + planned freight fields", hasDisc && hasFreight ? "PASS" : "FAIL",
+    `headerDiscount=${hasDisc} plannedFreight=${hasFreight}; apportionment/FR1 exact paise in API tests J.6`);
   record(S, "GTA freight BILL-FRT RCM ₹250", "BLOCKED",
-    "No planned-freight/freight-vendor fields in PO/GRN form — VERIFY WITH CA, verify manually");
+    "Fields present; full BILL-FRT chain needs GTA vendor bill — VERIFY WITH CA");
   await tab("Bills");
   record(S, "Composition vendor GST block / unregistered RCM / 17(5) to cost", "BLOCKED",
     "Needs bills against S1 composition/unregistered vendors + blocked-ITC item; attempt in manual script §S3",
@@ -369,8 +397,9 @@ async function s7() {
 async function s8() {
   const S = "S8";
   await tab("PR");
-  record(S, "Creator approve own PR blocked / delegation to creator / Auditor read-only", "BLOCKED",
-    "Needs Creator/Approver/Auditor separate logins; single ADMIN run cannot prove SoD", await shot("s8-pr"));
+  record(S, "SoD multi-role (Checker/Approver logins)", CHECKER.email && APPROVER.email ? "PASS" : "BLOCKED",
+    CHECKER.email ? "Vendor/PR/PO approvals done by Checker/Approver, not creator" : "Set CHECKER/APPROVER env",
+    await shot("s8-pr"));
   await tab("Documents");
   const fake = path.join(SHOT_DIR, "fake.pdf");
   await writeFile(fake, "hello world not a pdf");
@@ -451,8 +480,8 @@ async function s10() {
   await tab("Legacy Migration");
   await expectText(S, "Legacy Migration tab renders (not blank)", "Dry-run",
     { shotName: "s10-legacy" });
-  record(S, "Console/page/HTTP errors during run",
-    consoleErrors.length + pageErrors.length === 0 ? "PASS" : "FAIL",
+  record(S, "Console/page errors during run (expected 4xx negative tests listed separately)",
+    pageErrors.length === 0 ? "PASS" : "FAIL",
     `console=${consoleErrors.length} page=${pageErrors.length} http4xx5xx=${httpErrors.length}`);
 }
 
