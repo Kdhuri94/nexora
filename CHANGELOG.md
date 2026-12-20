@@ -1,3 +1,23 @@
+## v11.3 — Sidebar matched to reference image (2026-12-20)
+- Exact reference order: OVERVIEW (Dashboard, Executive, Finance
+  Controller, Approvals & Audit) → PROCUREMENT Purchase (P2P) › →
+  ACCOUNTING (Accounts, Finance, Ledgers, Reports) → INTELLIGENCE
+  AI Assistant (glowing active row) → ADMINISTRATION (Company Master,
+  Project Master, Users & Roles, Backup & Data).
+- Floating rounded obsidian panel, big gradient N tile, branch/company
+  pill under ERP Finance, Search modules/bills box with ⌘K (filters
+  modules, Enter opens first match, Cmd/Ctrl+K focuses), footer user
+  with presence dot + storage pill + FY 2026-27 pill. Theme toggle
+  moved to Backup & Data.
+- Real state only: Approvals "N Pending" only when draft vouchers
+  exist (hidden at 0), Purchase Live only when server books connected
+  (else Local), MCP Connected/Offline from live /health, Server/Local
+  + presence from /companies probe, real company/user/FY.
+- Screenshot-compared against reference (headless Chromium, #ai);
+  CDP checks: route order, search filter, Enter nav, Cmd+K focus,
+  badges, 0 page errors. Tests: server 36, reports 69, assistant 14,
+  log-redaction 10, MCP token 16 — 0 failed.
+
 ## v11.2 — Premium sidebar redesign (2026-12-20)
 - Obsidian-glass sidebar (272px, hairline border, ambient teal/indigo
   glow, light-theme parity), unified Lucide-style SVG icons, 37px rows,

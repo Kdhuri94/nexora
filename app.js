@@ -2667,7 +2667,7 @@ function initAi() {
   aiLoadContext();
 }
 
-/* ---- Sidebar (v11.2): real-state badges only, never hard-coded ---- */
+/* ---- Sidebar (v11.3, reference-matched): real-state badges only, never hard-coded ---- */
 let sbServerCompanies = null;
 function sbInitials(name) {
   const parts = String(name || "").replace(/@.*$/, "").split(/[\s._-]+/).filter(Boolean);
@@ -2678,12 +2678,12 @@ function sbUpdateBadges() {
   if (badge) {
     const drafts = (state.vouchers || []).filter((v) => v.status === "Draft").length;
     badge.hidden = drafts === 0;
-    badge.textContent = drafts ? String(drafts) : "";
+    badge.textContent = drafts ? drafts + " Pending" : "";
     badge.title = drafts + " draft voucher(s) in local books awaiting posting";
     badge.setAttribute("aria-label", badge.title);
   }
   const fy = $("#sbFy");
-  if (fy) fy.textContent = aiFyLabel();
+  if (fy) { const d=new Date(), y=d.getMonth()>=3?d.getFullYear():d.getFullYear()-1; fy.textContent = "FY " + y + "-" + String(y+1).slice(2); }
 }
 function sbFillCompanies(companies, source) {
   const sel = $("#sbCompany");
@@ -2704,6 +2704,8 @@ async function sbRefreshContext() {
   const user = window.NexoraApi && window.NexoraApi.user;
   const nameEl = $("#sbUserName"), roleEl = $("#sbUserRole"), av = $("#sbAvatar");
   const storage = $("#sbStorage"), noteT = $("#sbNoteTitle"), noteX = $("#sbNoteText");
+  const storageText = $("#sbStorageText"), storageDot = $("#sbStorageDot");
+  const purchasePill = $("#sbPurchasePill"), presence = $("#sbPresence");
   let serverOk = false;
   if (window.NexoraApi) {
     try {
@@ -2715,28 +2717,37 @@ async function sbRefreshContext() {
   }
   if (serverOk) {
     sbFillCompanies(sbServerCompanies, "server");
-    if (storage) { storage.textContent = "Server + Local"; storage.title = "Server books connected; local browser books also present"; }
+    if (storageText) storageText.textContent = "Server";
+    if (storageDot) storageDot.className = "sb-dot online";
+    if (storage) storage.title = "Server books connected; local browser books also present";
+    if (purchasePill) { purchasePill.textContent = "Live"; purchasePill.title = "Purchase (P2P) reads server books"; }
+    if (presence) presence.classList.add("online");
     if (noteT) noteT.textContent = "Server books connected";
     if (noteX) noteX.textContent = "Purchase, AI and reports read server books. Accounts/Ledgers stay local until migrated.";
   } else {
     sbFillCompanies(state.companies, "local");
-    if (storage) { storage.textContent = "Local"; storage.title = "Not signed in to server books"; }
+    if (storageText) storageText.textContent = "Local";
+    if (storageDot) storageDot.className = "sb-dot offline";
+    if (storage) storage.title = "Not signed in to server books";
+    if (purchasePill) { purchasePill.textContent = "Local"; purchasePill.title = "Not signed in — Purchase (P2P) needs server books"; }
+    if (presence) presence.classList.remove("online");
     if (noteT) noteT.textContent = "Local books";
     if (noteX) noteX.textContent = "Data stays in this browser. Export a JSON backup regularly.";
   }
   if (user) {
     const label = user.name || user.email || "Signed in";
     if (nameEl) nameEl.textContent = label;
-    if (roleEl) roleEl.textContent = (user.role || "User") + (user.email && user.name ? " · " + user.email : "");
-    if (av) av.textContent = sbInitials(label);
+    if (roleEl) { const sel = $("#sbCompany"); const co = sel && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent.replace(/\s*\([^)]*\)\s*$/, "") : "";
+      roleEl.textContent = (user.role || "User") + (co ? " · " + co : ""); roleEl.title = user.email || ""; }
+    if (av) av.title = label;
   } else if (serverOk) {
     if (nameEl) nameEl.textContent = "Server session";
     if (roleEl) roleEl.textContent = "Signed in (cookie session)";
-    if (av) av.textContent = "S";
+    if (av) av.title = "Server session";
   } else {
     if (nameEl) nameEl.textContent = "Not signed in";
-    if (roleEl) roleEl.textContent = "Local books · login in Backup & Data";
-    if (av) av.textContent = "—";
+    if (roleEl) roleEl.textContent = "Local books";
+    if (av) av.title = "Not signed in";
   }
 }
 async function sbCheckMcp() {
@@ -2749,7 +2760,7 @@ async function sbCheckMcp() {
   const timer = setTimeout(() => ctrl.abort(), 9000);
   try {
     const r = await fetch("https://erp-finance-dashboard.onrender.com/health", { signal: ctrl.signal });
-    if (r.ok) set("online", "MCP Online", "MCP connector online (read-only)");
+    if (r.ok) set("online", "MCP Connected", "MCP connector online (read-only)");
     else set("offline", "MCP Offline", "MCP not responding (HTTP " + r.status + ") — free tier may be waking");
   } catch {
     set("offline", "MCP Offline", "MCP unreachable — free tier may be waking (~1 minute)");
@@ -2779,6 +2790,35 @@ function initSidebar() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") setDrawer(false); });
   sidebar.querySelectorAll(".nav").forEach((a) =>
     a.addEventListener("click", () => setDrawer(false)));
+  const sbSearch = $("#sbSearch");
+  if (sbSearch) {
+    const filterNav = () => {
+      const q = sbSearch.value.trim().toLowerCase();
+      let any = false;
+      sidebar.querySelectorAll(".sb-nav .nav").forEach((a) => {
+        const hit = !q || a.textContent.toLowerCase().includes(q) || (a.dataset.view || "").includes(q);
+        a.style.display = hit ? "" : "none"; if (hit) any = true;
+      });
+      sidebar.querySelectorAll(".sb-nav .nav-label").forEach((l) => {
+        let n = l.nextElementSibling, show = false;
+        while (n && !n.classList.contains("nav-label")) { if (n.classList.contains("nav") && n.style.display !== "none") show = true; n = n.nextElementSibling; }
+        l.style.display = show ? "" : "none";
+      });
+      const none = $("#sbNoResults"); if (none) none.hidden = any;
+    };
+    sbSearch.addEventListener("input", filterNav);
+    sbSearch.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { const first = [...sidebar.querySelectorAll(".sb-nav .nav")].find((a) => a.style.display !== "none");
+        if (first) { window.location.hash = first.getAttribute("href"); sbSearch.value = ""; filterNav(); setDrawer(false); } }
+      if (e.key === "Escape") { sbSearch.value = ""; filterNav(); sbSearch.blur(); }
+    });
+    document.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault();
+        if (window.innerWidth <= 900) setDrawer(true);
+        if (document.body.classList.contains("sb-collapsed")) setCollapsed(false, true);
+        sbSearch.focus(); sbSearch.select(); }
+    });
+  }
   $("#sbCompany")?.addEventListener("change", (e) => {
     const id = e.target.value;
     try { localStorage.setItem("nexora-sidebar-company", id); } catch { /* UI pref only */ }
