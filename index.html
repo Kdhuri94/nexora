@@ -14,7 +14,7 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=10.3">
+  <link rel="stylesheet" href="styles.css?v=10.7">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -444,8 +444,16 @@
     <section class="panel note-panel"><div><h2>About Nexora</h2><p class="muted">A free, open-source ERP finance dashboard for small teams and learners. It records vouchers against a ledger master and summarises GST/TDS, trial balance and profit &amp; loss — entirely in your browser, with no server or sign-up.</p></div><span class="tag">Open source · MIT</span></section>
     </section>
     <footer>NEXORA · ERP Finance Dashboard <span>Data is stored locally in this browser. Not a substitute for statutory accounting advice.</span></footer>
-  <aside id="rightRail"><div class="rail-card"><h3>✦ AI Assistant</h3><p>Ask about cashflow, profit, GST, TDS, trend dashboard.</p><a class="primary" href="#ai">Open AI Assistant</a></div>
-<div class="rail-card"><h3>📚 Knowledge Hub</h3><p>Accounts, Finance, Purchase, Reports, Roles, Backup — complete ERP guide.</p><button class="secondary" onclick="document.getElementById('helpPanel').hidden=false">Open Knowledge Hub</button></div></aside></main>
+  <aside id="rightRail" aria-label="Quick access">
+    <a class="rail-action" href="#ai" aria-label="AI Assistant" data-tooltip="AI Assistant">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="railAiGradient" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs><path d="M12 3.2c.55 3.9 1.75 5.65 5.7 6.35-3.95.7-5.15 2.45-5.7 6.35-.55-3.9-1.75-5.65-5.7-6.35 3.95-.7 5.15-2.45 5.7-6.35Z"/><path d="M18.6 3.4v3M17.1 4.9h3M5.2 16.8v2.6M3.9 18.1h2.6"/></svg>
+      <span class="rail-tooltip" role="tooltip">AI Assistant</span>
+    </a>
+    <button class="rail-action" type="button" aria-label="Knowledge Hub" data-tooltip="Knowledge Hub" onclick="document.getElementById('helpPanel').hidden=false">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="railBookGradient" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs><path d="M12 6.2C10.5 4.7 8.4 4.1 5 4.4v13.2c3.4-.3 5.5.3 7 1.8 1.5-1.5 3.6-2.1 7-1.8V4.4c-3.4-.3-5.5.3-7 1.8Z"/><path d="M12 6.2v13.2"/></svg>
+      <span class="rail-tooltip" role="tooltip">Knowledge Hub</span>
+    </button>
+  </aside></main>
   </div>
 
   <dialog id="voucherDialog" aria-labelledby="voucherDialogTitle">
@@ -535,7 +543,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=10.6"></script>
+  <script src="app.js?v=10.7"></script>
 <div id="helpPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Help & Knowledge Base</h2>
 <h3>Dashboard</h3><p>Income, expenses, profit, cash & bank, receivables, payables. Company/Project/Period filter.</p>
 <h3>Executive / Finance Controller / Approvals</h3><p>KPI, EBITDA, Trial Balance, Balance Sheet, audit chain, NOT AUDIT-READY status.</p>

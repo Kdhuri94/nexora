@@ -1158,3 +1158,14 @@ button.secondary,.secondary{background:#0d1b28;border:1px solid #21405a;border-r
 .rail-card a,.rail-card button{font-size:0;background:none;border:0;padding:14px}
 .rail-card:first-child a::before{content:"✦";font-size:22px;color:#34d399}
 .rail-card:last-child button::before{content:"📚";font-size:20px}
+
+/* Right rail — Design 1: emerald-blue gradient line icons */
+#rightRail{position:fixed;right:16px;top:180px;width:auto;height:auto;display:flex;flex-direction:column;gap:24px;z-index:60;overflow:visible;background:none;border:0}
+.rail-action{position:relative;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;padding:0;color:#e6f4ff;text-decoration:none;cursor:pointer;background:linear-gradient(#07111a,#07111a) padding-box,linear-gradient(135deg,#10b981,#2563eb) border-box;border:1.5px solid transparent;box-shadow:0 0 18px rgba(16,185,129,.28),0 0 22px rgba(37,99,235,.18),inset 0 0 14px rgba(56,189,248,.08);transition:transform .18s ease,box-shadow .18s ease}
+.rail-action:hover,.rail-action:focus-visible{transform:translateY(-1px) scale(1.04);box-shadow:0 0 24px rgba(16,185,129,.42),0 0 30px rgba(37,99,235,.28),inset 0 0 16px rgba(56,189,248,.12);outline:none}
+.rail-action svg{width:25px;height:25px;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rail-action:first-child svg{stroke:url(#railAiGradient)}
+.rail-action:last-child svg{stroke:url(#railBookGradient)}
+.rail-tooltip{position:absolute;right:calc(100% + 12px);top:50%;transform:translate(4px,-50%);white-space:nowrap;padding:7px 11px;border-radius:8px;background:#0d1b28;border:1px solid #21405a;color:#e6f4ff;font-size:13px;font-weight:600;line-height:1;opacity:0;pointer-events:none;transition:opacity .16s ease,transform .16s ease;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.rail-action:hover .rail-tooltip,.rail-action:focus-visible .rail-tooltip{opacity:1;transform:translate(0,-50%)}
+@media(max-width:1200px){#rightRail{display:none}}
