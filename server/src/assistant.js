@@ -12,8 +12,19 @@ function period(q,now=new Date()){
  return {fy:`${y}-${String(y+1).slice(2)}`,label:`FY ${y}-${String(y+1).slice(2)}`};
 }
 function month(d,label){const from=d.toISOString().slice(0,7)+"-01";const to=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).toISOString().slice(0,10);return{from,to,label:`${label} (${from.slice(0,7)})`};}
+function normalize(q){
+ return q.toLowerCase()
+  .replace(/receiv\w*|reciev\w*|receval\w*/g,"receivable")
+  .replace(/payab\w*|payble\w*/g,"payable")
+  .replace(/dashbord|dashbaord|dasboard/g,"dashboard")
+  .replace(/mothly|monthy|montly/g,"monthly")
+  .replace(/cash\s*folw|cashflw/g,"cashflow")
+  .replace(/ageign|agein/g,"ageing")
+  .replace(/\bdebtors?\b/g,"receivable")
+  .replace(/\bcreditors?\b/g,"payable");
+}
 function intent(q){
- const s=q.toLowerCase();
+ const s=normalize(q);
  if(/approve|delete|reverse|run sql|insert|update/.test(s))return"refusal";
  if(/p2p|purchase funnel|procure/.test(s))return"p2p";
  if(/project.*(profit|wise)|profit.*project/.test(s))return"project";
@@ -21,7 +32,11 @@ function intent(q){
  if(/why.*expense|expenses.*(increase|vadhle|badhe)|ka vadhle/.test(s))return"compare";
  if(/top.*expense|sarvadhik kharch/.test(s))return"top-expenses";
  if(/vendor.*outstanding|highest outstanding/.test(s))return"vendors";
- if(/ageing|aging|receivable/.test(s))return"ageing";
+ if(/\bgst\b/.test(s))return"gst";
+ if(/\btds\b/.test(s))return"tds";
+ if(/receivable/.test(s)&&/monthly|month|dashboard|trend|chart/.test(s))return"monthly-receivable";
+ if(/payable/.test(s)&&/monthly|month|dashboard|trend|chart/.test(s))return"monthly-payable";
+ if(/ageing|aging|receivable|payable/.test(s))return"ageing";
  if(/find amount|amount\s*[\d,]+/.test(s)&&/find|shodh|search/.test(s))return"find-amount";
  if(/search|shodh|vouchers? for/.test(s))return"search";
  if(/trial balance|\btb\b/.test(s))return"trial";
@@ -62,6 +77,20 @@ function ask(ds,user,question){
   case"cashflow":meta.source.push("cash-flow");return{...meta,blocks:[block("statement","Cash Flow",{data:R.REPORTS["cash-flow"](ds,f)})]};
   case"gst":meta.source.push("gst-summary");return{...meta,blocks:[block("kpi","GST",{data:R.REPORTS["gst-summary"](ds,f)})]};
   case"tds":meta.source.push("tds-summary");return{...meta,blocks:[block("kpi","TDS",{data:R.REPORTS["tds-summary"](ds,f),note:"TDS section not available yet (F-31)."})]};
+  case"monthly-receivable":case"monthly-payable":{const recv=it==="monthly-receivable";
+    meta.source.push("ageing","trend");
+    const age=R.REPORTS.ageing(ds,f);
+    const fy=per.fy||(()=>{const[y,m]=f.from.split("-").map(Number);return `${m>=4?y:y-1}-${String((m>=4?y:y-1)+1).slice(2)}`;})();
+    const tr=R.trend(ds,{...f,fy,metric:recv?"receivables":"payables"});
+    const buckets=recv?age.totals.receivableBuckets:age.totals.payableBuckets;
+    const total=recv?age.totals.receivablesPaise:age.totals.payablesPaise;
+    const fmt=R.formatINR;
+    const items=[{key:"total",label:recv?"Total receivable":"Total payable",valuePaise:total,formatted:fmt(total)},
+      ...Object.entries(buckets).map(([b,v])=>({key:b,label:`${b} days`,valuePaise:v,formatted:fmt(v)}))];
+    return{...meta,blocks:[block("dashboard",recv?"Monthly receivable dashboard":"Monthly payable dashboard",
+      {data:{kind:it,available:true,items,series:tr.series,
+        rows:recv?age.receivables:age.payables,buckets:age.buckets,asOf:age.asOf,
+        note:"Month-end closing balance per month (FY trend). Ageing buckets are FIFO open items; opening balances are undated and shown separately. "+age.note}})] };}
   case"ageing":meta.source.push("ageing");return{...meta,blocks:[block("table","Ageing",{data:R.REPORTS.ageing(ds,f)})]};
   case"trend":meta.source.push("trend");return{...meta,blocks:[block("chart","Revenue trend",{data:R.trend(ds,{...f,metric:"revenue"})})]};
   case"dashboard":meta.source.push("dashboard");return{...meta,blocks:[block("dashboard","Executive dashboard",{data:R.dashboard(ds,{...f,kind:"executive"})})]};
@@ -76,4 +105,4 @@ function ask(ds,user,question){
  }
  return{...meta,blocks:[]};
 }
-module.exports={ask,intent,period,CHIPS};
+module.exports={ask,intent,period,CHIPS,normalize};

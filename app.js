@@ -2352,6 +2352,172 @@ async function checkAiStatus() {
     if (badge) badge.textContent = "MCP: …";
   }
 }
+/* AI Ask answer renderer: KPI cards / tables / bar charts — never raw JSON. */
+function aiEl(tag, cls, text) { const e = document.createElement(tag);
+  if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }
+function aiMoney(p) { if (p === null || p === undefined || isNaN(p)) return "—";
+  const sign = p < 0 ? "-" : ""; return sign + "₹" +
+    (Math.abs(p) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function aiLabel(k) { return String(k).replace(/Paise$/, "").replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+  .replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()); }
+function aiVal(k, v) { if (v === null || v === undefined) return "—";
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (typeof v === "number" && /Paise$/.test(k)) return aiMoney(v);
+  if (typeof v === "number" && /Percent$/.test(k)) return v + "%";
+  if (typeof v === "object") { if (v.formatted) return v.formatted;
+    if (v.amountPaise !== undefined) return aiMoney(v.amountPaise) + (v.type ? " " + v.type : "");
+    return Object.entries(v).filter(([, x]) => x === null || typeof x !== "object")
+      .map(([a, x]) => aiLabel(a) + ": " + aiVal(a, x)).join(" · ") || "—"; }
+  return String(v); }
+function aiCards(items) { const grid = aiEl("div", "ai-kpi-grid");
+  items.forEach((k) => { const c = aiEl("div", "ai-kpi-card");
+    c.append(aiEl("span", "ai-kpi-label", k.label || aiLabel(k.key || "")));
+    c.append(aiEl("strong", "ai-kpi-value",
+      k.formatted || (k.valuePaise !== null && k.valuePaise !== undefined ? aiMoney(k.valuePaise)
+        : k.value !== null && k.value !== undefined ? String(k.value) : "—")));
+    if (k.formula) c.append(aiEl("small", "muted", k.formula));
+    (k.warnings || []).forEach((w) => c.append(aiEl("small", "ai-warn", w)));
+    grid.append(c); });
+  return grid; }
+function aiTotalsCards(totals, skip) { const items = Object.entries(totals || {})
+  .filter(([k, v]) => typeof v === "number" && !(skip || []).includes(k))
+  .map(([k, v]) => ({ key: k, label: aiLabel(k), formatted: aiVal(k, v) }));
+  return items.length ? aiCards(items) : null; }
+function aiTable(cols, rows) { const wrap = aiEl("div", "ai-table-wrap");
+  const t = aiEl("table", "ai-table"), thead = aiEl("thead"), htr = aiEl("tr");
+  cols.forEach((c) => htr.append(aiEl("th", typeof c === "object" && c.num ? "right" : "", typeof c === "object" ? c.label : c)));
+  thead.append(htr); t.append(thead);
+  const tb = aiEl("tbody");
+  if (!rows.length) { const tr = aiEl("tr"), td = aiEl("td", "muted", "No rows — nothing outstanding / no data for this period.");
+    td.colSpan = cols.length; tr.append(td); tb.append(tr); }
+  rows.forEach((r) => { const tr = aiEl("tr");
+    r.forEach((v, i) => tr.append(aiEl("td", cols[i] && cols[i].num ? "right" : "", v)));
+    tb.append(tr); });
+  t.append(tb); wrap.append(t); return wrap; }
+function aiGenericTable(rows, limit) { rows = (rows || []).slice(0, limit || 25);
+  if (!rows.length) return aiTable(["—"], []);
+  const skip = /^(id|ledgerId|voucherId|companyId|createdBy|included|mappedLedgers|ledgers|lines|buckets|components)$/;
+  const keys = [...new Set(rows.flatMap((r) => Object.keys(r || {})))]
+    .filter((k) => !skip.test(k) && rows.some((r) => r[k] === null || typeof r[k] !== "object" ||
+      (r[k] && r[k].amountPaise !== undefined))).slice(0, 8);
+  return aiTable(keys.map((k) => ({ label: aiLabel(k), num: /Paise$|amount|total|balance/i.test(k) })),
+    rows.map((r) => keys.map((k) => aiVal(k, r[k])))); }
+function aiBars(series, labelKey, valKey) { const box = aiEl("div", "ai-chart");
+  const vals = series.map((s) => Math.abs(s[valKey] || 0)), max = Math.max(...vals, 1);
+  series.forEach((s) => { const row = aiEl("div", "ai-bar-row");
+    row.append(aiEl("span", "ai-bar-label", s[labelKey]));
+    const track = aiEl("div", "ai-bar-track"), bar = aiEl("div", "ai-bar");
+    bar.style.width = Math.max(1, Math.round(Math.abs(s[valKey] || 0) / max * 100)) + "%";
+    if ((s[valKey] || 0) < 0) bar.classList.add("neg");
+    track.append(bar); row.append(track);
+    row.append(aiEl("span", "ai-bar-value", s.formatted || aiMoney(s[valKey])));
+    box.append(row); });
+  return box; }
+function aiAgeingTable(rows, buckets) { buckets = buckets || ["0-30", "31-60", "61-90", "91-180", "180+"];
+  return aiTable([{ label: "Party / Ledger" }, ...buckets.map((b) => ({ label: b + " d", num: 1 })),
+      { label: "Total", num: 1 }, { label: "Opening (undated)", num: 1 }],
+    (rows || []).map((r) => [r.ledger, ...buckets.map((b) => aiMoney((r.buckets || {})[b] || 0)),
+      aiMoney(r.totalPaise), aiMoney(r.undatedOpeningPaise)])); }
+function aiRenderData(div, d) {
+  if (!d || typeof d !== "object") { if (d !== undefined) div.append(aiEl("p", "", String(d))); return; }
+  const add = (node) => { if (node) div.append(node); };
+  const note = (n) => { if (n) div.append(aiEl("p", "muted", n)); };
+  if (d.available === false && d.reason) note(d.reason);
+  if (Array.isArray(d.items) && d.items.length) add(aiCards(d.items));
+  if (Array.isArray(d.kpis) && d.kpis.length) add(aiCards(d.kpis));
+  else if (d.kpis && typeof d.kpis === "object") add(aiTotalsCards(d.kpis));
+  if (d.ageingBuckets) { div.append(aiEl("h4", "ai-subhead", "Payable ageing buckets"));
+    add(aiCards(Object.entries(d.ageingBuckets).map(([b, v]) =>
+      ({ label: b + " days", formatted: aiMoney(v) })))); }
+  if (Array.isArray(d.topVendors) && d.topVendors.length) {
+    div.append(aiEl("h4", "ai-subhead", "Top vendors")); add(aiGenericTable(d.topVendors)); }
+  if (Array.isArray(d.series) && d.series.length) {
+    div.append(aiEl("h4", "ai-subhead", "Monthly trend"));
+    add(aiBars(d.series, "month", "valuePaise"));
+    add(aiTable([{ label: "Month" }, { label: "Amount", num: 1 }],
+      d.series.map((s) => [s.month, s.formatted || aiMoney(s.valuePaise)]))); }
+  if (d.kind === "monthly-receivable" || d.kind === "monthly-payable") {
+    div.append(aiEl("h4", "ai-subhead", "Ageing by party" + (d.asOf ? " (as of " + d.asOf + ")" : "")));
+    add(aiAgeingTable(d.rows, d.buckets)); note(d.note); return; }
+  if (Array.isArray(d.receivables) || Array.isArray(d.payables)) {
+    if (d.totals) add(aiTotalsCards({ receivablesPaise: d.totals.receivablesPaise,
+      payablesPaise: d.totals.payablesPaise }));
+    div.append(aiEl("h4", "ai-subhead", "Receivables ageing"));
+    add(aiAgeingTable(d.receivables, d.buckets));
+    div.append(aiEl("h4", "ai-subhead", "Payables ageing"));
+    add(aiAgeingTable(d.payables, d.buckets)); note(d.note); return; }
+  if (d.ageingTotals) { div.append(aiEl("h4", "ai-subhead", "Ageing"));
+    add(aiTotalsCards({ receivablesPaise: d.ageingTotals.receivablesPaise,
+      payablesPaise: d.ageingTotals.payablesPaise })); }
+  if (d.gst) { div.append(aiEl("h4", "ai-subhead", "GST")); add(aiTotalsCards(d.gst)); }
+  if (d.tds) { div.append(aiEl("h4", "ai-subhead", "TDS")); add(aiTotalsCards(d.tds)); }
+  if (Array.isArray(d.lines) && d.lines.length)
+    add(aiTable([{ label: "Line" }, { label: "Amount", num: 1 }],
+      d.lines.map((l) => [l.label, aiMoney(l.amountPaise)])));
+  if (d.sections && typeof d.sections === "object")
+    Object.entries(d.sections).forEach(([name, rows]) => { if (!rows || !rows.length) return;
+      div.append(aiEl("h4", "ai-subhead", aiLabel(name)));
+      add(aiTable([{ label: "Ledger" }, { label: "Group" }, { label: "Amount", num: 1 }],
+        rows.map((r) => [r.ledger, r.group || "", aiMoney(
+          r.amountPaise !== undefined ? r.amountPaise : r.cashEffectPaise)]))); });
+  if (Array.isArray(d.rows) && d.rows.length) add(aiGenericTable(d.rows));
+  else if (Array.isArray(d.rows)) add(aiGenericTable(d.rows));
+  if (Array.isArray(d.vouchers)) add(aiGenericTable(d.vouchers));
+  if (Array.isArray(d.parties)) add(aiGenericTable(d.parties));
+  if (Array.isArray(d.matches)) add(aiGenericTable(d.matches));
+  if (Array.isArray(d.ledgers) && d.ledgers.length) add(aiGenericTable(d.ledgers));
+  if (Array.isArray(d.months) && d.months.length) add(aiGenericTable(d.months));
+  if (Array.isArray(d.topMovers) && d.topMovers.length) {
+    div.append(aiEl("h4", "ai-subhead", "Top movers"));
+    add(aiTable([{ label: "Ledger" }, { label: "Group" }, { label: "Change", num: 1 }],
+      d.topMovers.map((r) => [r.ledger, r.group, aiMoney(r.changePaise)]))); }
+  if (d.periodA && d.periodB) add(aiCards([
+    { label: "Previous (" + d.periodA.from + ")", formatted: d.periodA.formatted || aiMoney(d.periodA.valuePaise) },
+    { label: "Current (" + d.periodB.from + ")", formatted: d.periodB.formatted || aiMoney(d.periodB.valuePaise) },
+    { label: "Change", formatted: (d.changeFormatted || aiMoney(d.change)) +
+      (d.changePercent !== null && d.changePercent !== undefined ? " (" + d.changePercent + "%)" : "") }]));
+  if (d.funnel) { const rows = Array.isArray(d.funnel) ? d.funnel
+      : Object.entries(d.funnel).map(([k, v]) => ({ stage: aiLabel(k), count: typeof v === "object" ? (v.count ?? v.total ?? "") : v,
+          amountPaise: typeof v === "object" ? v.amountPaise : undefined }));
+    div.append(aiEl("h4", "ai-subhead", "P2P funnel")); add(aiGenericTable(rows)); }
+  if (Array.isArray(d.alerts) && d.alerts.length) {
+    div.append(aiEl("h4", "ai-subhead", "Alerts"));
+    const ul = aiEl("ul", "ai-alerts");
+    d.alerts.forEach((a) => ul.append(aiEl("li", "", typeof a === "string" ? a
+      : [a.title, a.message, a.label].filter(Boolean).join(" — ") || aiVal("alert", a))));
+    div.append(ul); }
+  if (d.glBalances) { div.append(aiEl("h4", "ai-subhead", "GL balances")); add(aiTotalsCards(d.glBalances)); }
+  if (d.wholeDb || d.trialBalance || d.balanceSheet || d.auditChain) {
+    const items = [];
+    if (d.wholeDb) items.push({ label: "Books balanced (Dr = Cr)", formatted: d.wholeDb.balanced ? "Yes ✓" : "No ✗" },
+      { label: "Gross debit", formatted: aiMoney(d.wholeDb.grossDebitPaise) },
+      { label: "Gross credit", formatted: aiMoney(d.wholeDb.grossCreditPaise) });
+    if (d.trialBalance) items.push({ label: "Trial balance", formatted: d.trialBalance.balanced ? "Balanced ✓" : "Not balanced ✗" });
+    if (d.balanceSheet) items.push({ label: "Balance sheet", formatted: d.balanceSheet.balanced ? "Balanced ✓" : "Not balanced ✗" },
+      { label: "Assets", formatted: aiMoney(d.balanceSheet.assetsPaise) });
+    if (d.controlReconciliation) items.push({ label: "Control checks pass / fail / not verifiable",
+      formatted: [d.controlReconciliation.pass, d.controlReconciliation.fail,
+        d.controlReconciliation.notVerifiable].join(" / ") });
+    if (d.auditChain) items.push({ label: "Audit chain", formatted: aiVal("auditChain", d.auditChain) });
+    add(aiCards(items));
+    if (d.booksStatus && d.booksStatus.note) note(d.booksStatus.note);
+    if (d.booksStatus && d.booksStatus.openFindings) note("Open findings: " +
+      (Array.isArray(d.booksStatus.openFindings) ? d.booksStatus.openFindings.join(", ")
+        : d.booksStatus.openFindings));
+  }
+  if (d.totals && !d.receivables && !d.payables) add(aiTotalsCards(d.totals));
+  if (d.check) note("Check: " + Object.entries(d.check)
+    .map(([k, v]) => aiLabel(k) + " = " + aiVal(k, v)).join(" · "));
+  (d.warnings || []).forEach((w) => div.append(aiEl("p", "ai-warn", "⚠ " + w)));
+  if (d.method) note("Method: " + d.method);
+  if (d.policy) note(Object.values(d.policy).join(" · "));
+  note(d.note);
+  if (div.childElementCount <= 1 && !d.items && !d.kpis) {
+    const flat = Object.entries(d).filter(([, v]) => v === null || typeof v !== "object");
+    if (flat.length) add(aiCards(flat.map(([k, v]) => ({ label: aiLabel(k), formatted: aiVal(k, v) }))));
+    else note("No data returned for this question."); }
+}
+
 async function aiAnswer(q) {
   const out = $("#aiAnswer"), tools = $("#aiAnswerTools"),
     cancel = $("#aiCancel"), msg = $("#aiAnswerMsg");
@@ -2383,13 +2549,11 @@ async function aiAnswer(q) {
       const h = document.createElement("h3"); h.textContent = b.title; div.append(h);
       if (b.message) { const p = document.createElement("p"); p.textContent = b.message; div.append(p); }
       if (b.note) { const p = document.createElement("p"); p.className = "muted"; p.textContent = b.note; div.append(p); }
-      if (b.items) b.items.forEach((k) => { const p = document.createElement("p");
-        p.textContent = `${k.label}: ${k.formatted || k.valuePaise || k.value} ${k.formula ? "(" + k.formula + ")" : ""}`; div.append(p); });
+      if (b.items && b.items.length) div.append(aiCards(b.items));
       if (b.chips) b.chips.forEach((chip) => { const btn = document.createElement("button");
         btn.className = "secondary"; btn.textContent = chip;
         btn.onclick = () => { $("#aiQuestion").value = chip; aiAnswer(chip); }; div.append(btn); });
-      if (b.data) { const pre = document.createElement("pre");
-        pre.textContent = JSON.stringify(b.data, null, 1).slice(0, 6000); div.append(pre); }
+      if (b.data) aiRenderData(div, b.data);
       out.append(div);
     });
     if (!res.ok && !(data.blocks || []).length) out.textContent = data.error || ("Error " + res.status);

@@ -12,6 +12,8 @@ async function main(){
  const admin=createUser(store,null,{email:"a@t.in",name:"A",password:"Admin@12345",role:"Admin",companyIds:[co.id]});
  const maker=createUser(store,null,{email:"m@t.in",name:"M",password:"Maker@12345",role:"Maker",companyIds:[co.id]});
  postJournal(store,admin,{companyId:co.id,date:"2026-04-10",series:"SAL",source:"system",lines:[{ledgerId:bank.id,debitPaise:10000000,creditPaise:0},{ledgerId:sales.id,debitPaise:0,creditPaise:10000000}]});
+ const debt=L("Customer A","Sundry Debtors","Assets");
+ postJournal(store,admin,{companyId:co.id,date:"2026-05-15",series:"SAL",source:"system",lines:[{ledgerId:debt.id,debitPaise:5000000,creditPaise:0},{ledgerId:sales.id,debitPaise:0,creditPaise:5000000}]});
  const R=require("./src/reports");const ds=R.datasetFromStore(store,co.id);ds.viewer={id:admin.id,role:"Admin"};
  ok("ebitda both",A.ask(ds,admin,"EBITDA this month").blocks[0].items.length>=2);
  ok("unknown chips",A.ask(ds,admin,"xyzzy").blocks[0].chips.length===3);
@@ -19,6 +21,11 @@ async function main(){
  ok("project F-30",/F-30/.test(A.ask(ds,admin,"project-wise profit").blocks[0].message));
  ok("refusal",/read-only/.test(A.ask(ds,admin,"approve voucher").blocks[0].message));
  ok("maker ebitda 403",A.ask(ds,maker,"EBITDA").status===403);
+ ok("typo receivalbe intent",A.intent("create dashboard for monthly receivalbe")==="monthly-receivable");
+ ok("typo variants",A.intent("monthly recievable chart")==="monthly-receivable"&&A.intent("debtors dashbord")==="monthly-receivable"&&A.intent("monthly payble")==="monthly-payable");
+ const mr=A.ask(ds,admin,"create dashboard for monthly receivalbe");
+ ok("monthly receivable block",mr.intent==="monthly-receivable"&&mr.blocks[0].data.kind==="monthly-receivable"&&mr.blocks[0].data.series.length===12&&mr.blocks[0].data.items[0].valuePaise===5000000&&mr.blocks[0].data.rows.length===1);
+ ok("executive still dashboard",A.intent("executive dashboard")==="dashboard");
  ok("marathi period",A.period("gelya mahinyat cash").label.includes("Last"));
  const app=createApp(store,{secret:"test-secret"});await new Promise(r=>app.listen(0,r));
  const port=app.address().port;

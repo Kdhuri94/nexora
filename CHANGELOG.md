@@ -1,3 +1,17 @@
+## v11.1 — AI Ask structured answers (2026-12-20)
+- Fix: Ask answers no longer dump raw JSON. Executive/dashboard,
+  cashflow, trend, ageing, trial balance, GST/TDS, books status and
+  P2P blocks render as KPI cards, tables and monthly bar charts.
+- New typo-tolerant monthly receivable/payable intent:
+  "create dashboard for monthly receivalbe" (also recievable,
+  debtors, dashbord, mothly) returns total + ageing-bucket cards,
+  12-month trend chart/table and party ageing table.
+- GST/TDS intent checked before payable ageing ("GST payable" chip).
+- Tests: assistant 14 (incl. typo + monthly receivable), server 36,
+  reports 69, log-redaction 10, MCP token 16 — 0 failed. Playwright
+  smoke of 8 questions: cards/tables/bars present, 0 <pre>, no raw
+  JSON keys, 0 page errors.
+
 ## v11.0 — Help & Knowledge Hub (2026-12-20)
 - Floating book icon / ? button open a wide two-pane searchable
   Knowledge Hub (1120px, 85vh; mobile drawer at 360px), context-aware
