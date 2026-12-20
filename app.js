@@ -106,7 +106,7 @@ const PURCHASE_TABS = [
   ["payments", "Payments"], ["outstanding", "Outstanding / Ageing"],
   ["serverBranches", "Server Branches"], ["serverVendors", "Server Vendors"], ["serverItems", "Server Items"],
   ["serverPr", "Server PR"], ["serverPo", "Server PO"],
-  ["serverGrn", "Server GRN"], ["serverSes", "Server SES / RA"],
+  ["serverGrn", "Server GRN"], ["serverSes", "Server SES / RA"], ["serverBills", "Server Bills"],
   ["p2pConfig", "P2P Config"]
 ];
 
@@ -4124,7 +4124,7 @@ function renderPurchase() {
   }
   head.append(actions);
   bodyNode.append(head);
-  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "p2pConfig"].includes(purchaseTab)) {
+  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "p2pConfig"].includes(purchaseTab)) {
     renderServerP2P(purchaseTab, bodyNode); return;
   }
   const vendorName = (id) => vendorByIdIn(state, id)?.name || "—";
@@ -4731,6 +4731,89 @@ async function renderServerP2P(tab, bodyNode) {
       });
       form.append(btn); bodyNode.append(form);
     }
+    return;
+  }
+
+  if (tab === "serverBills") {
+    const [listR, openR, vendR] = await Promise.all([
+      api("/api/p2p/bills?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/bills/open-items?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/vendors?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true })]);
+    if (!listR.res.ok) return showErr(listR.data, listR.res);
+    const docs = listR.data.rows || [], open = openR.data.rows || [];
+    const act = (path, body) => async () => {
+      const r2 = await api(path, { method: "POST", quiet: true, body: JSON.stringify(body || {}) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      renderPurchase();
+    };
+    status.textContent = docs.length + " server bills · open GRN/SES items: " + open.length +
+      " · blocked bills need Approver release (not poster)";
+    bodyNode.append(p2pTable(
+      [{ label: "BILL" }, { label: "VENDOR / INV" }, { label: "BASIC" }, { label: "GST (ITC ok/blocked)" },
+       { label: "TDS" }, { label: "RETENTION" }, { label: "NET PAYABLE" }, { label: "DUE" }, { label: "STATUS" }, { label: "" }],
+      docs.map((d) => [d.number || d.tmpNumber, (d.vendorName || "") + " · " + d.vendorInvoiceNo,
+        money(d.basicPaise), money(d.gstPaise) + " (" + money(d.eligibleGstPaise) + "/" + money(d.blockedGstPaise) + ")",
+        money(d.tdsPaise), money(d.retentionPaise), money(d.netPayablePaise), d.dueDate || "—",
+        d.status + (d.blockReasons && d.blockReasons.length ? " [" + d.blockReasons.join(",") + "]" : "")
+          + (d.paymentHold ? " HOLD" : ""),
+        actionCell([d.status === "DRAFT" ? smallBtn("Post", act(`/api/p2p/bills/${d.id}/post`)) : null,
+          d.status === "POSTED_BLOCKED" ? smallBtn("Release", act(`/api/p2p/bills/${d.id}/release`,
+            { reason: "Released from UI after review" })) : null,
+          ["POSTED", "RELEASED"].includes(d.status) && !d.paymentHold
+            ? smallBtn("Hold", act(`/api/p2p/bills/${d.id}/hold`)) : null,
+          d.paymentHold ? smallBtn("Unhold", act(`/api/p2p/bills/${d.id}/unhold`)) : null,
+          ["POSTED", "POSTED_BLOCKED", "RELEASED"].includes(d.status)
+            ? smallBtn("Reverse", act(`/api/p2p/bills/${d.id}/reverse`, { reason: "Reversed from UI" })) : null
+        ].filter(Boolean))]),
+      "No server bills yet. Pick an open GRN/SES item below, Simulate (3-way match), then create + Post."));
+    const form = el("div", "form-row");
+    const vendOpts = (vendR.data.rows || []).map((v) => [v.id, v.code + " · " + v.name]);
+    spField(form, "billVendorId", "Vendor *", "text", "", vendOpts.length ? vendOpts : [["", "Create Server Vendor first"]]);
+    const openOpts = open.map((o, i) => [String(i),
+      o.source + " " + (o.grnNumber || o.sesNumber || "") + " · " + o.shortText +
+      " · open " + o.openQty + " " + o.uom]);
+    spField(form, "billOpenIdx", "Open GRN / SES Item *", "text", "",
+      openOpts.length ? openOpts : [["", "Post a GRN/SES first"]]);
+    spField(form, "vendorInvoiceNo", "Vendor Invoice No *");
+    spField(form, "vendorInvoiceDate", "Vendor Invoice Date *", "date", "");
+    spField(form, "billQty", "Qty (blank = full open)", "number", "");
+    spField(form, "billRate", "Rate ₹/unit (blank = PO rate)", "number", "");
+    spField(form, "retentionPercent", "Retention %", "number", "");
+    spField(form, "advanceRecovery", "Advance Recovery ₹", "number", "");
+    const simOut = el("div", ""); simOut.id = "billSimOut";
+    const billBody = () => {
+      const o = open[Number(spVal("billOpenIdx"))] || {};
+      return { companyId, vendorId: spVal("billVendorId"),
+        vendorInvoiceNo: spVal("vendorInvoiceNo"), vendorInvoiceDate: spVal("vendorInvoiceDate"),
+        retentionPercent: spVal("retentionPercent") || null,
+        advanceRecoveryPaise: toPaise(spVal("advanceRecovery") || 0),
+        items: [{ grnItemId: o.grnItemId || null, sesItemId: o.sesItemId || null,
+          qty: spVal("billQty") || undefined,
+          unitPricePaise: spVal("billRate") ? toPaise(spVal("billRate")) : undefined }] };
+    };
+    const simBtn = el("button", "", "Simulate (3-way match)"); simBtn.type = "button";
+    simBtn.addEventListener("click", async () => {
+      const r2 = await api("/api/p2p/bills/simulate", { method: "POST", quiet: true,
+        body: JSON.stringify(billBody()) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      const t = r2.data.totals;
+      simOut.textContent = (r2.data.willBlock ? "WILL BLOCK [" + r2.data.blockReasons.join(",") + "] · " : "Clean · ")
+        + "Basic " + money(t.basicPaise) + " · GST " + money(t.gstPaise)
+        + " · TDS " + money(t.tdsPaise) + " · Retention " + money(t.retentionPaise)
+        + " · Net payable " + money(t.netPayablePaise) + " · Due " + r2.data.dueDate
+        + (r2.data.warnings.length ? " · " + r2.data.warnings.join(" ") : "");
+    });
+    const btn = el("button", "primary", "Create Bill (draft)"); btn.type = "button";
+    btn.addEventListener("click", async () => {
+      const r2 = await api("/api/p2p/bills", { method: "POST", quiet: true,
+        body: JSON.stringify(billBody()) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = "Bill draft " + r2.data.bill.tmpNumber + " created"
+        + (r2.data.willBlock ? " (will BLOCK: " + r2.data.bill.blockReasons.join(",") + ")" : "")
+        + ". Post it from the table.";
+      renderPurchase();
+    });
+    form.append(simBtn, btn); bodyNode.append(form, simOut);
     return;
   }
 

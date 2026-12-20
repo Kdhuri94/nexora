@@ -48,7 +48,7 @@ const CONTROL_NAMES = new Set(["Trade Payables", "Vendor Payable",
   "GRNI - Goods Received Not Invoiced", "Input GST", "Input CGST", "Input SGST",
   "Input IGST", "Output CGST", "Output SGST", "Output IGST", "GST Payable",
   "TDS Payable", "TDS Receivable", "TCS Payable", "Inventory - Stock in Hand",
-  "Inventory / WIP", "Vendor Advance", "Customer Advance"]);
+  "Inventory / WIP", "Vendor Advance", "Customer Advance", "Retention Payable"]);
 const GROUP_ROOT = { "Cash-in-Hand": "Assets", "Bank Accounts": "Assets",
   "Sundry Debtors": "Assets", "Current Assets": "Assets", "Fixed Assets": "Assets",
   "Loans & Advances": "Assets", "Sundry Creditors": "Liabilities",
@@ -124,6 +124,8 @@ class Store {
     this.p2pPos = []; this.p2pPoItems = []; this.p2pPoVersions = [];
     this.p2pGrns = []; this.p2pGrnItems = []; this.p2pSes = []; this.p2pSesItems = [];
     this.p2pSesMeasurements = []; this.p2pInventory = []; this.p2pInventoryLedger = [];
+    this.p2pBills = []; this.p2pBillItems = []; this.p2pBillTdsBreakup = [];
+    this.p2pRetentionLedger = []; this.p2pTdsSections = [];
     this.p2pSchemaReady = true;
   }
   addCompany(company) {
@@ -143,7 +145,9 @@ class Store {
       p2pPoVersions: this.p2pPoVersions, p2pGrns: this.p2pGrns, p2pGrnItems: this.p2pGrnItems,
       p2pSes: this.p2pSes, p2pSesItems: this.p2pSesItems,
       p2pSesMeasurements: this.p2pSesMeasurements, p2pInventory: this.p2pInventory,
-      p2pInventoryLedger: this.p2pInventoryLedger });
+      p2pInventoryLedger: this.p2pInventoryLedger, p2pBills: this.p2pBills,
+      p2pBillItems: this.p2pBillItems, p2pBillTdsBreakup: this.p2pBillTdsBreakup,
+      p2pRetentionLedger: this.p2pRetentionLedger, p2pTdsSections: this.p2pTdsSections });
     try { return fn(); } catch (e) { Object.assign(this, snapshot); throw e; }
   }
   audit(user, action, entity, entityId, oldValue, newValue) {

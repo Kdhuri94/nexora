@@ -98,6 +98,10 @@ function ensureP2P(store) {
   store.p2pSesMeasurements = store.p2pSesMeasurements || [];
   store.p2pInventory = store.p2pInventory || [];
   store.p2pInventoryLedger = store.p2pInventoryLedger || [];
+  store.p2pBills = store.p2pBills || []; store.p2pBillItems = store.p2pBillItems || [];
+  store.p2pBillTdsBreakup = store.p2pBillTdsBreakup || [];
+  store.p2pRetentionLedger = store.p2pRetentionLedger || [];
+  store.p2pTdsSections = store.p2pTdsSections || [];
   return store;
 }
 
@@ -1149,7 +1153,11 @@ function transitionPO(store, actor, poId, action, data = {}) {
       if (poItemsOf(store, po.id).some((i) => Number(i.receivedQty) > 0 || Number(i.invoicedQty) > 0))
         throw new HttpError(409, "PO has received/invoiced quantity; short-close open part instead");
       po.status = "CANCELLED"; po.rejectReason = str(data.reason, 500) || null;
-      for (const it of poItemsOf(store, po.id)) if (it.prItemId) {
+      for (const b of (store.p2pBills||[]).filter((x)=>x.companyId===companyId && !x.isDeleted
+        && (store.p2pBillItems||[]).some((bi)=>bi.billId===x.id && poItemsOf(store,po.id).some((pi)=>pi.id===bi.poItemId)))) {
+      nodes.push({type:"BILL",id:b.id,number:b.number||b.tmpNumber,status:b.status,totalPaise:b.grossPaise});
+      edges.push({from:"PO:"+po.id,to:"BILL:"+b.id}); }
+    for (const it of poItemsOf(store, po.id)) if (it.prItemId) {
         const prItem = store.p2pPrItems.find((x) => x.id === it.prItemId);
         const pr = prItem && store.p2pPrs.find((x) => x.id === prItem.prId);
         if (pr) { if (pr.status === "FULLY_ORDERED") pr.status = "APPROVED"; refreshPrStatus(store, pr); }
@@ -1214,13 +1222,35 @@ function docFlow(store, companyId, type, id) {
     for (const x of store.p2pSes.filter((y)=>y.poId===po.id && !y.isDeleted)) {
       nodes.push({type:"SES",id:x.id,number:x.number||x.tmpNumber,status:x.status,totalPaise:x.totalValuePaise});
       edges.push({from:"PO:"+po.id,to:"SES:"+x.id}); }
+    for (const b of (store.p2pBills||[]).filter((x)=>x.companyId===companyId && !x.isDeleted
+        && (store.p2pBillItems||[]).some((bi)=>bi.billId===x.id && poItemsOf(store,po.id).some((pi)=>pi.id===bi.poItemId)))) {
+      nodes.push({type:"BILL",id:b.id,number:b.number||b.tmpNumber,status:b.status,totalPaise:b.grossPaise});
+      edges.push({from:"PO:"+po.id,to:"BILL:"+b.id}); }
     for (const it of poItemsOf(store, po.id)) if (it.prItemId) {
       const prItem = store.p2pPrItems.find((x) => x.id === it.prItemId);
       const pr = prItem && store.p2pPrs.find((x) => x.id === prItem.prId);
       addPr(pr);
       if (pr) edges.push({ from: "PR:" + pr.id, to: "PO:" + po.id, qty: it.qty, uom: it.uom });
     }
-  } else throw new HttpError(404, "Document flow type must be PR or PO in P3");
+  } else if (type === "BILL") {
+    ensureP2P(store);
+    const b = store.p2pBills.find((x)=>x.id===id && x.companyId===companyId && !x.isDeleted);
+    if (!b) throw new HttpError(404, "Not found");
+    nodes.push({type:"BILL",id:b.id,number:b.number||b.tmpNumber,status:b.status,totalPaise:b.grossPaise});
+    for (const bi of store.p2pBillItems.filter((x)=>x.billId===b.id && !x.isDeleted)) {
+      if (bi.grnItemId) { const gi=store.p2pGrnItems.find((x)=>x.id===bi.grnItemId);
+        const g=gi&&store.p2pGrns.find((x)=>x.id===gi.grnId);
+        if (g && !nodes.some((n)=>n.id===g.id)) { nodes.push({type:"GRN",id:g.id,number:g.number||g.tmpNumber,status:g.status,totalPaise:g.totalValuePaise});
+          edges.push({from:"GRN:"+g.id,to:"BILL:"+b.id,qty:bi.qty,uom:bi.uom}); } }
+      if (bi.sesItemId) { const si=store.p2pSesItems.find((x)=>x.id===bi.sesItemId);
+        const x=si&&store.p2pSes.find((y)=>y.id===si.sesId);
+        if (x && !nodes.some((n)=>n.id===x.id)) { nodes.push({type:"SES",id:x.id,number:x.number||x.tmpNumber,status:x.status,totalPaise:x.totalValuePaise});
+          edges.push({from:"SES:"+x.id,to:"BILL:"+b.id,qty:bi.qty,uom:bi.uom}); } }
+      if (bi.poItemId) { const pi=store.p2pPoItems.find((x)=>x.id===bi.poItemId);
+        const po=pi&&store.p2pPos.find((x)=>x.id===pi.poId); addPo(po);
+        if (po) edges.push({from:"PO:"+po.id,to:"BILL:"+b.id,qty:bi.qty,uom:bi.uom}); }
+    }
+  } else throw new HttpError(404, "Document flow type must be PR, PO or BILL");
   return { nodes, edges };
 }
 
@@ -1546,7 +1576,7 @@ function createSES(store, actor, companyId, data) {
         fimIssuedQty: fmtQty(qtyMilliAllowZero(l.raw.fimIssuedQty)),
         fimReturnedQty: fmtQty(qtyMilliAllowZero(l.raw.fimReturnedQty)),
         fimWastageQty: fmtQty(qtyMilliAllowZero(l.raw.fimWastageQty)),
-        fimRecoveryPaise: intPaise(l.raw.fimRecoveryPaise,"fimRecoveryPaise")||0,
+        fimRecoveryPaise: intPaise(l.raw.fimRecoveryPaise,"fimRecoveryPaise")||0, invoicedQty:"0",
         isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() };
       store.p2pSesItems.push(item);
       for (const mm of l.mb) store.p2pSesMeasurements.push({ id:uid(), companyId,
@@ -1602,6 +1632,8 @@ function transitionSES(store, actor, sesId, action, data={}) {
     } else if (action==="reverse") {
       if (ses.status!=="POSTED") throw new HttpError(409,`Cannot reverse SES in ${ses.status}`);
       const items=sesItemsOf(store,ses.id);
+      if (items.some((i)=>qtyMilliAllowZero(i.invoicedQty)>0))
+        throw new HttpError(409,"SES already invoiced; use debit/credit note instead");
       const rev={ ...ses, id:uid(),
         number:allocateNumber(store,ses.companyId,"SES",ses.postingDate,ses.branchId).formatted,
         tmpNumber:"TMP-SES-"+uid().slice(0,8).toUpperCase(), status:"POSTED",
@@ -1642,10 +1674,557 @@ function fimReconciliation(store, companyId, poId) {
     note:"FIM basic (P4): issued/returned/wastage/recovery from posted SES/RA; GST on FIM recovery VERIFY WITH CA" };
 }
 
+/* ===== P5: Vendor Bill / 3-way match (master spec §7.7, §8.2, §9 B01-B16,
+   §12 fixtures J.1/J.2, §13 TDS/MSME) =====
+   Bill linked to GRN/SES items (or PO item if gr_based_iv=false, or
+   BILL-NPO free). Simulate = same computation, no persistence.
+   Post: Dr GRNI (PO value) + Dr/Cr Price Difference (variance) +
+   Dr Input GST (eligible ITC; blocked 17(5) portion to cost) ;
+   Cr Trade Payables (net) + TDS + Retention + SD + Vendor Advance
+   recovery + other recoveries (+ GST RCM Payable when RCM).
+   Tolerance breach -> POSTED_BLOCKED, release by Approver with reason.
+   TDS: section master (effective-dated, editable) retroactive vs
+   incremental threshold, LDC split-rate, no-PAN rate, advance base
+   already taxed excluded from base (J.2 no double TDS). */
+const billItemsOf = (store,id)=>store.p2pBillItems.filter((i)=>i.billId===id && !i.isDeleted)
+  .sort((a,b)=>a.itemNo-b.itemNo);
+function billView(store,b){ const vendor=store.p2pVendors.find((x)=>x.id===b.vendorId);
+  return { ...b, vendorCode:vendor&&vendor.code, vendorName:vendor&&vendor.name,
+    items:billItemsOf(store,b.id),
+    tdsBreakup:store.p2pBillTdsBreakup.filter((x)=>x.billId===b.id && !x.isDeleted),
+    openPaise:["POSTED","RELEASED","PARTIALLY_PAID"].includes(b.status) && !b.paymentHold
+      ? Math.max(0,(b.netPayablePaise||0)-(b.paidAmountPaise||0)) : 0 }; }
+function toleranceFor(store,companyId,key,branchId){
+  ensureP2P(store);
+  const rows=store.p2pTolerances.filter((t)=>t.companyId===companyId
+    && t.toleranceKey===key && t.active!==false && !t.vendorGroup && !t.itemCategory && !t.role);
+  const hit=rows.find((t)=>t.branchId===branchId) || rows.find((t)=>!t.branchId);
+  if (hit) return hit;
+  const d=DEFAULT_TOLERANCES.find(([k])=>k===key);
+  return d ? { toleranceKey:key, percent:d[1], amountPaise:d[2], days:d[3] } : null;
+}
+const pctOfPaise=(amt,percent)=>percent===null||percent===undefined?0:
+  roundHalfUpDiv(amt*Math.round(Number(percent)*10000),1000000);
+function upsertTdsSection(store,actor,companyId,data){
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const section=upper(data.section,20);
+    if (!section) throw new HttpError(400,"section is required");
+    const fields={ section, nature:str(data.nature,100)||null,
+      ratePercent:decimal(data.ratePercent,"ratePercent",{max:100}),
+      thresholdPaise:intPaise(data.thresholdPaise,"thresholdPaise")||0,
+      singleThresholdPaise:intPaise(data.singleThresholdPaise,"singleThresholdPaise"),
+      thresholdMode:oneOf(data.thresholdMode,["RETROACTIVE","INCREMENTAL"],"thresholdMode","RETROACTIVE"),
+      noPanRatePercent:decimal(data.noPanRatePercent,"noPanRatePercent",{max:100}),
+      effectiveFrom:dateOrNull(data.effectiveFrom,"effectiveFrom")||nowISO().slice(0,10),
+      effectiveTo:dateOrNull(data.effectiveTo,"effectiveTo"),
+      active:data.active===undefined?true:bool(data.active) };
+    if (fields.ratePercent===null) throw new HttpError(400,"ratePercent is required (VERIFY WITH CA master)");
+    let row=store.p2pTdsSections.find((x)=>x.companyId===companyId && x.section===section
+      && x.effectiveFrom===fields.effectiveFrom && !x.isDeleted);
+    if (row) Object.assign(row,fields,{version:(row.version||1)+1,updatedAt:nowISO()});
+    else { row={id:uid(),companyId,...fields,createdBy:actor.id,isDeleted:false,version:1,
+      createdAt:nowISO(),updatedAt:nowISO()}; store.p2pTdsSections.push(row); }
+    store.audit(actor,"p2p.tds_section.upsert","p2p_tds_section",row.id,null,fields);
+    return row;
+  });
+}
+function tdsSectionFor(store,companyId,section,date){
+  ensureP2P(store);
+  return store.p2pTdsSections.filter((x)=>x.companyId===companyId && x.section===section
+    && x.active!==false && !x.isDeleted && x.effectiveFrom<=date
+    && (!x.effectiveTo || x.effectiveTo>=date))
+    .sort((a,b)=>b.effectiveFrom.localeCompare(a.effectiveFrom))[0]||null;
+}
+const POSTED_BILL_STATUSES=["POSTED","POSTED_BLOCKED","RELEASED","PARTIALLY_PAID","PAID"];
+function computeTds(store,{companyId,vendor,section,data,postingDate,basicPaise,advanceRecoveryPaise,excludeBillId}){
+  const applicable = data.tdsApplicable!==undefined ? bool(data.tdsApplicable)
+    : vendor.tdsApplicable;
+  if (!applicable || !section) return { tdsPaise:0, tdsBasePaise:0, breakup:[], warnings:[] };
+  const master=tdsSectionFor(store,companyId,section,postingDate);
+  const ratePercent = data.tdsRatePercent!==undefined&&data.tdsRatePercent!==null
+    ? decimal(data.tdsRatePercent,"tdsRatePercent",{max:100})
+    : master ? String(master.ratePercent) : null;
+  if (ratePercent===null)
+    throw new HttpError(400,`TDS section ${section} has no rate master; create p2p tds-section (VERIFY WITH CA) or pass tdsRatePercent`);
+  const thresholdPaise = data.tdsThresholdPaise!==undefined&&data.tdsThresholdPaise!==null
+    ? intPaise(data.tdsThresholdPaise,"tdsThresholdPaise")
+    : master ? (master.thresholdPaise||0) : 0;
+  const mode = data.tdsThresholdMode || (master&&master.thresholdMode) || "RETROACTIVE";
+  if (!["RETROACTIVE","INCREMENTAL"].includes(mode)) throw new HttpError(400,"tdsThresholdMode invalid");
+  /* Base excludes advance recovery already taxed at advance stage (J.2). */
+  const basePaise = data.tdsBasePaise!==undefined&&data.tdsBasePaise!==null
+    ? intPaise(data.tdsBasePaise,"tdsBasePaise")
+    : Math.max(0,basicPaise-(advanceRecoveryPaise||0));
+  const fy=fyOf(postingDate);
+  const prior=store.p2pBills.filter((b)=>b.companyId===companyId && b.vendorId===vendor.id
+    && b.tdsSection===section && b.id!==excludeBillId && !b.isDeleted
+    && POSTED_BILL_STATUSES.includes(b.status) && fyOf(b.postingDate)===fy);
+  const priorBase=prior.reduce((s,b)=>s+(b.tdsBasePaise||0),0);
+  const cum=priorBase+basePaise;
+  let taxableBase=0;
+  if (cum>thresholdPaise) {
+    taxableBase = mode==="RETROACTIVE"
+      ? (priorBase>thresholdPaise ? basePaise : cum)
+      : Math.max(0,cum-thresholdPaise)-Math.max(0,priorBase-thresholdPaise);
+  }
+  const warnings=[]; const breakup=[];
+  if (taxableBase>0) {
+    let remaining=taxableBase;
+    const ldcRate=vendor.lowerDeductionRatePercent;
+    const ldcValid=ldcRate!==null&&ldcRate!==undefined&&vendor.lowerDeductionCertNo
+      && (!vendor.lowerDeductionValidFrom||vendor.lowerDeductionValidFrom<=postingDate)
+      && (!vendor.lowerDeductionValidTo||vendor.lowerDeductionValidTo>=postingDate);
+    if (ldcValid && vendor.lowerDeductionLimitPaise) {
+      const consumed=store.p2pBillTdsBreakup.filter((x)=>x.companyId===companyId
+        && x.vendorId===vendor.id && x.rateType==="LDC" && !x.isDeleted
+        && x.billId!==excludeBillId
+        && POSTED_BILL_STATUSES.includes((store.p2pBills.find((b)=>b.id===x.billId)||{}).status))
+        .reduce((s,x)=>s+(x.basePaise||0),0);
+      const ldcBase=Math.min(remaining,Math.max(0,vendor.lowerDeductionLimitPaise-consumed));
+      if (ldcBase>0) { breakup.push({rateType:"LDC",basePaise:ldcBase,
+        ratePercent:String(ldcRate),taxPaise:pctOfPaise(ldcBase,ldcRate),
+        certNo:vendor.lowerDeductionCertNo}); remaining-=ldcBase; }
+    } else if (vendor.lowerDeductionCertNo && !ldcValid)
+      warnings.push("Lower-deduction certificate expired/not valid on posting date; normal rate applied (V10)");
+    if (remaining>0) {
+      const noPan=!vendor.pan;
+      const noPanRate=data.tdsNoPanRatePercent!==undefined&&data.tdsNoPanRatePercent!==null
+        ? decimal(data.tdsNoPanRatePercent,"tdsNoPanRatePercent",{max:100})
+        : master&&master.noPanRatePercent!==null&&master.noPanRatePercent!==undefined
+          ? String(master.noPanRatePercent) : null;
+      const effRate=noPan&&noPanRate!==null&&Number(noPanRate)>Number(ratePercent)?noPanRate:ratePercent;
+      if (noPan) warnings.push(noPanRate===null
+        ? "Vendor PAN missing; no-PAN higher rate not in master (VERIFY WITH CA), normal rate applied"
+        : "Vendor PAN missing; higher no-PAN rate applied");
+      breakup.push({rateType:noPan&&effRate!==ratePercent?"NO_PAN":"NORMAL",
+        basePaise:remaining,ratePercent:String(effRate),taxPaise:pctOfPaise(remaining,effRate),
+        certNo:null});
+    }
+  }
+  return { tdsPaise:breakup.reduce((s,x)=>s+x.taxPaise,0), tdsBasePaise:basePaise,
+    taxableBasePaise:taxableBase, priorBasePaise:priorBase, thresholdPaise,
+    thresholdMode:mode, ratePercent:String(ratePercent), breakup, warnings };
+}
+function computeBill(store,companyId,data,excludeBillId=null){
+  ensureP2P(store);
+  const vendor=store.p2pVendors.find((x)=>x.id===data.vendorId && x.companyId===companyId && !x.isDeleted);
+  if (!vendor) throw new HttpError(400,"vendorId unknown for this company");
+  if (vendor.approvalStatus!=="Approved") throw new HttpError(409,"Vendor is not approved");
+  if (vendor.status!=="Active"||vendor.postingBlock)
+    throw new HttpError(409,"Vendor is blocked for posting (V09)");
+  const branch=resolveBranch(store,companyId,data.branchId||data.branchCode);
+  const docType=oneOf(data.docType,["BILL-PO","BILL-NPO","BILL-RCM","BILL-FRT"],"docType","BILL-PO");
+  const isRcm=docType==="BILL-RCM"||bool(data.isRcm);
+  const vendorInvoiceNo=str(data.vendorInvoiceNo,100);
+  if (!vendorInvoiceNo) throw new HttpError(400,"vendorInvoiceNo is required (B01)");
+  const vendorInvoiceDate=dateOrNull(data.vendorInvoiceDate,"vendorInvoiceDate");
+  if (!vendorInvoiceDate) throw new HttpError(400,"vendorInvoiceDate is required");
+  const postingDate=dateOrNull(data.postingDate,"postingDate")||nowISO().slice(0,10);
+  if (vendorInvoiceDate>postingDate) throw new HttpError(400,"vendorInvoiceDate cannot be after postingDate (B02)");
+  if (postingDate>nowISO().slice(0,10)) throw new HttpError(400,"postingDate cannot be in future (B02)");
+  const vendorInvoiceFy=fyOf(vendorInvoiceDate);
+  const dup=store.p2pBills.find((b)=>b.companyId===companyId && b.vendorId===vendor.id
+    && b.id!==excludeBillId && !b.isDeleted && b.status!=="REVERSED" && b.status!=="CANCELLED"
+    && String(b.vendorInvoiceNo).trim().toUpperCase()===vendorInvoiceNo.toUpperCase()
+    && b.vendorInvoiceFy===vendorInvoiceFy);
+  if (dup) throw new HttpError(409,`Duplicate vendor invoice ${vendorInvoiceNo} in FY ${vendorInvoiceFy} (B01a)`);
+  const irn=upper(data.irn,64)||null;
+  if (irn && !/^[0-9A-F]{64}$/.test(irn)) throw new HttpError(400,"irn must be 64 hex characters (B07)");
+  if (irn && store.p2pBills.some((b)=>b.companyId===companyId && b.irn===irn
+      && b.id!==excludeBillId && b.status!=="REVERSED" && !b.isDeleted))
+    throw new HttpError(409,"Duplicate IRN (B07)");
+  if (!Array.isArray(data.items)||!data.items.length) throw new HttpError(400,"Bill needs at least 1 item");
+  const warnings=[], blockReasons=[];
+  if (store.p2pBills.some((b)=>b.companyId===companyId && b.vendorId===vendor.id
+      && b.id!==excludeBillId && b.status!=="REVERSED" && !b.isDeleted
+      && b.vendorInvoiceDate===vendorInvoiceDate
+      && String(b.vendorInvoiceNo).trim().toUpperCase()!==vendorInvoiceNo.toUpperCase()))
+    warnings.push("Same vendor + invoice date exists with different invoice no; verify duplicate (B01b)");
+  const intra=vendor.stateCode&&branch.stateCode&&vendor.stateCode===branch.stateCode
+    && !["sez","import"].includes(vendor.gstRegistrationType);
+  const noGst=!isRcm&&["composition","unregistered"].includes(vendor.gstRegistrationType);
+  if (vendor.gstRegistrationType==="unregistered"&&!isRcm)
+    warnings.push("Unregistered vendor: consider RCM bill (B08, VERIFY WITH CA)");
+  const priceTol=toleranceFor(store,companyId,"PRICE_VAR",branch.id);
+  let acceptanceDate=vendorInvoiceDate;
+  const lines=data.items.map((raw,idx)=>{
+    let poItem=null,grnItem=null,sesItem=null,item=null,poSharePaise=0,openMilli=null,shortText=str(raw.shortText,200);
+    if (raw.grnItemId) {
+      grnItem=store.p2pGrnItems.find((x)=>x.id===raw.grnItemId && x.companyId===companyId && !x.isDeleted);
+      if (!grnItem) throw new HttpError(400,`items[${idx}].grnItemId unknown for this company`);
+      const grn=store.p2pGrns.find((x)=>x.id===grnItem.grnId);
+      if (!grn||grn.status!=="POSTED") throw new HttpError(409,"GRN is not POSTED; bill needs posted GRN (B03)");
+      if (grn.vendorId!==vendor.id) throw new HttpError(400,"GRN vendor does not match bill vendor");
+      acceptanceDate=grn.postingDate>acceptanceDate?grn.postingDate:acceptanceDate;
+      poItem=store.p2pPoItems.find((x)=>x.id===grnItem.poItemId);
+      openMilli=qtyMilliAllowZero(grnItem.acceptedQty)-qtyMilliAllowZero(grnItem.invoicedQty);
+    } else if (raw.sesItemId) {
+      sesItem=store.p2pSesItems.find((x)=>x.id===raw.sesItemId && x.companyId===companyId && !x.isDeleted);
+      if (!sesItem) throw new HttpError(400,`items[${idx}].sesItemId unknown for this company`);
+      const ses=store.p2pSes.find((x)=>x.id===sesItem.sesId);
+      if (!ses||ses.status!=="POSTED") throw new HttpError(409,"SES is not POSTED; bill needs posted SES/RA (B03)");
+      if (ses.vendorId!==vendor.id) throw new HttpError(400,"SES vendor does not match bill vendor");
+      acceptanceDate=ses.postingDate>acceptanceDate?ses.postingDate:acceptanceDate;
+      poItem=store.p2pPoItems.find((x)=>x.id===sesItem.poItemId);
+      openMilli=qtyMilliAllowZero(sesItem.thisQty)-qtyMilliAllowZero(sesItem.invoicedQty);
+    } else if (raw.poItemId) {
+      poItem=store.p2pPoItems.find((x)=>x.id===raw.poItemId && x.companyId===companyId && !x.isDeleted);
+      if (!poItem) throw new HttpError(400,`items[${idx}].poItemId unknown for this company`);
+      const po=store.p2pPos.find((x)=>x.id===poItem.poId);
+      if (!po||po.vendorId!==vendor.id) throw new HttpError(400,"PO vendor does not match bill vendor");
+      if (poItem.grBasedIv!==false && docType!=="BILL-NPO")
+        throw new HttpError(422,"PO item is GR-based IV; bill must reference GRN/SES item (B03)");
+      openMilli=qtyMilli(poItem.qty)-qtyMilliAllowZero(poItem.invoicedQty);
+    } else if (docType!=="BILL-NPO"&&docType!=="BILL-RCM")
+      throw new HttpError(400,`items[${idx}] needs grnItemId/sesItemId/poItemId reference (B03); use BILL-NPO for no-PO`);
+    if (poItem&&poItem.itemId) item=store.p2pItems.find((x)=>x.id===poItem.itemId);
+    if (raw.itemId) item=store.p2pItems.find((x)=>x.id===raw.itemId && x.companyId===companyId && !x.isDeleted)
+      ||(()=>{throw new HttpError(400,`items[${idx}].itemId unknown`);})();
+    shortText=shortText||(poItem&&poItem.shortText)||(item&&item.name);
+    if (!shortText) throw new HttpError(400,`items[${idx}].shortText is required`);
+    const qtyMilliVal=raw.qty===undefined&&openMilli!==null?openMilli:qtyMilli(raw.qty,`items[${idx}].qty`);
+    if (qtyMilliVal<=0) throw new HttpError(422,"Nothing open to invoice on referenced item (B03)");
+    if (openMilli!==null&&qtyMilliVal>openMilli)
+      throw new HttpError(422,`Invoice qty ${fmtQty(qtyMilliVal)} exceeds open qty ${fmtQty(openMilli)} (B03)`);
+    const unitPricePaise=intPaise(raw.unitPricePaise,"unitPricePaise")
+      ?? (poItem?poItem.netPricePaise:null);
+    if (unitPricePaise===null) throw new HttpError(400,`items[${idx}].unitPricePaise is required`);
+    const priceUnit=Number(raw.priceUnit||(poItem&&poItem.priceUnit)||1);
+    const basicPaise=roundHalfUpDiv(qtyMilliVal*unitPricePaise,1000*priceUnit);
+    if (grnItem) poSharePaise=roundHalfUpDiv(grnItem.valuePaise*qtyMilliVal,qtyMilliAllowZero(grnItem.acceptedQty));
+    else if (sesItem) poSharePaise=roundHalfUpDiv(sesItem.valuePaise*qtyMilliVal,qtyMilliAllowZero(sesItem.thisQty));
+    else if (poItem) poSharePaise=lineValuePaise(poItem,qtyMilliVal);
+    else poSharePaise=0;
+    const variancePaise=(grnItem||sesItem||poItem)?basicPaise-poSharePaise:0;
+    if ((grnItem||sesItem||poItem)&&priceTol) {
+      const byPct=priceTol.percent!==null&&priceTol.percent!==undefined?pctOfPaise(poSharePaise,priceTol.percent):null;
+      const byAmt=priceTol.amountPaise!==null&&priceTol.amountPaise!==undefined?priceTol.amountPaise:null;
+      const allowed=byPct!==null&&byAmt!==null?Math.min(byPct,byAmt):byPct!==null?byPct:byAmt;
+      if (allowed!==null&&Math.abs(variancePaise)>allowed&&!blockReasons.includes("PRICE"))
+        blockReasons.push("PRICE");
+    }
+    const amtTol=toleranceFor(store,companyId,(grnItem||sesItem||poItem)?"ITEM_AMT_REF":"ITEM_AMT_NOREF",branch.id);
+    if (amtTol&&amtTol.amountPaise&&basicPaise>amtTol.amountPaise&&!blockReasons.includes("AMOUNT"))
+      blockReasons.push("AMOUNT");
+    const dateTol=toleranceFor(store,companyId,"DATE_VAR",branch.id);
+    if (poItem&&dateTol&&dateTol.days!==null&&dateTol.days!==undefined&&poItem.deliveryDate) {
+      const diff=Math.round((Date.parse(vendorInvoiceDate)-Date.parse(poItem.deliveryDate))/86400000); // only late invoice vs delivery date blocks; RA/early bills are normal
+      if (diff>dateTol.days&&!blockReasons.includes("DATE")) blockReasons.push("DATE");
+    }
+    const gstRatePercent=noGst?"0":(decimal(raw.gstRatePercent,"gstRatePercent",{max:100})
+      ??(poItem?String(poItem.gstRatePercent):item?String(item.gstRatePercent):null));
+    if (gstRatePercent===null) throw new HttpError(400,`items[${idx}].gstRatePercent required`);
+    const gstPaise=pctOfPaise(basicPaise,gstRatePercent);
+    const cgstPaise=intra?Math.ceil(gstPaise/2):0, sgstPaise=intra?gstPaise-cgstPaise:0;
+    const igstPaise=intra?0:gstPaise;
+    const itcEligibility=oneOf(raw.itcEligibility,["eligible","blocked_17_5","partial"],
+      "itcEligibility",item?item.itcEligibility:"eligible");
+    const itcPercent=itcEligibility==="partial"
+      ? (decimal(raw.itcPercent,"itcPercent",{max:100})??(item?String(item.itcPercent):null))
+      : itcEligibility==="eligible"?"100":"0";
+    if (itcPercent===null) throw new HttpError(400,"itcPercent required for partial ITC");
+    const elig=(comp)=>pctOfPaise(comp,itcPercent);
+    const eligibleCgstPaise=elig(cgstPaise),eligibleSgstPaise=elig(sgstPaise),eligibleIgstPaise=elig(igstPaise);
+    const eligibleGstPaise=eligibleCgstPaise+eligibleSgstPaise+eligibleIgstPaise;
+    return { raw,poItem,grnItem,sesItem,item,shortText,qty:fmtQty(qtyMilliVal),qtyMilli:qtyMilliVal,
+      uom:upper(raw.uom,10)||(poItem&&poItem.uom)||"NOS",unitPricePaise,priceUnit,basicPaise,
+      poValuePaise:poSharePaise,variancePaise,gstRatePercent,cgstPaise,sgstPaise,igstPaise,gstPaise,
+      itcEligibility,itcPercent,eligibleCgstPaise,eligibleSgstPaise,eligibleIgstPaise,
+      eligibleGstPaise,blockedGstPaise:gstPaise-eligibleGstPaise,
+      hsnSac:str(raw.hsnSac,10)||(poItem&&poItem.hsnSac)||(item&&item.hsnSac)||null,
+      accountAssignmentCat:oneOf(raw.accountAssignmentCat,["STOCK","COST_CENTRE","PROJECT","ASSET","ORDER"],
+        "accountAssignmentCat",poItem?poItem.accountAssignmentCat:"COST_CENTRE"),
+      glLedgerId:str(raw.glLedgerId,80)||(poItem&&poItem.glLedgerId)||(item&&item.defaultGlLedgerId)||null,
+      costCentre:str(raw.costCentre,80)||(poItem&&poItem.costCentre)||null,
+      projectId:str(raw.projectId,80)||(poItem&&poItem.projectId)||null,
+      itemText:str(raw.itemText,1000)||null };
+  });
+  const sum=(k)=>lines.reduce((s,l)=>s+l[k],0);
+  const basicPaise=sum("basicPaise"),gstPaise=sum("gstPaise");
+  const grossPaise=basicPaise+(isRcm?0:gstPaise);
+  const retentionPercent=decimal(data.retentionPercent,"retentionPercent",{max:100});
+  const retentionPaise=intPaise(data.retentionPaise,"retentionPaise")
+    ??(retentionPercent!==null?pctOfPaise(basicPaise,retentionPercent):0);
+  const securityDepositPaise=intPaise(data.securityDepositPaise,"securityDepositPaise")||0;
+  const advanceRecoveryPaise=intPaise(data.advanceRecoveryPaise,"advanceRecoveryPaise")||0;
+  const fimRecoveryPaise=intPaise(data.fimRecoveryPaise,"fimRecoveryPaise")||0;
+  const otherRecoveriesPaise=(intPaise(data.otherRecoveriesPaise,"otherRecoveriesPaise")||0)
+    +(intPaise(data.penaltyPaise,"penaltyPaise")||0);
+  const section=upper(data.tdsSection||vendor.tdsSection||"",20)||null;
+  const tds=computeTds(store,{companyId,vendor,section,data,postingDate,basicPaise,
+    advanceRecoveryPaise,excludeBillId});
+  warnings.push(...tds.warnings);
+  const netPayablePaise=grossPaise-retentionPaise-securityDepositPaise-advanceRecoveryPaise
+    -fimRecoveryPaise-otherRecoveriesPaise-tds.tdsPaise;
+  if (netPayablePaise<0) throw new HttpError(422,"Deductions exceed bill gross; net payable negative");
+  const enteredGrossPaise=intPaise(data.enteredGrossPaise,"enteredGrossPaise");
+  const smallDiff=toleranceFor(store,companyId,"SMALL_DIFF",branch.id);
+  const smallLimit=smallDiff&&smallDiff.amountPaise!==null&&smallDiff.amountPaise!==undefined
+    ? smallDiff.amountPaise:100;
+  const enteredDiffPaise=enteredGrossPaise===null?0:enteredGrossPaise-grossPaise;
+  if (enteredGrossPaise!==null&&Math.abs(enteredDiffPaise)>smallLimit)
+    warnings.push(`Entered gross differs from calculated by ${enteredDiffPaise} paise, above SMALL_DIFF ${smallLimit} (B05)`);
+  const paymentTermsDays=data.paymentTermsDays===undefined?vendor.paymentTermsDays:Number(data.paymentTermsDays);
+  if (!Number.isInteger(paymentTermsDays)||paymentTermsDays<0) throw new HttpError(400,"paymentTermsDays invalid");
+  const addDays=(d,n)=>new Date(Date.parse(d+"T00:00:00Z")+n*86400000).toISOString().slice(0,10);
+  let dueDate=addDays(vendorInvoiceDate,paymentTermsDays), msmeDueDate=null;
+  if (vendor.msme&&["micro","small"].includes(vendor.msmeType)) {
+    const cap=data.hasWrittenAgreement===false?15:45;
+    msmeDueDate=addDays(acceptanceDate,cap);
+    if (msmeDueDate<dueDate) { warnings.push(`MSME due date capped at ${cap} days from acceptance: ${msmeDueDate} (VERIFY WITH CA)`);
+      dueDate=msmeDueDate; }
+  }
+  const totals={ basicPaise,poValuePaise:sum("poValuePaise"),variancePaise:sum("variancePaise"),
+    cgstPaise:sum("cgstPaise"),sgstPaise:sum("sgstPaise"),igstPaise:sum("igstPaise"),gstPaise,
+    eligibleGstPaise:sum("eligibleGstPaise"),blockedGstPaise:sum("blockedGstPaise"),
+    grossPaise,retentionPaise,securityDepositPaise,advanceRecoveryPaise,fimRecoveryPaise,
+    otherRecoveriesPaise,tdsPaise:tds.tdsPaise,netPayablePaise,
+    rcmGstPaise:isRcm?gstPaise:0 };
+  const journalPreview=[];
+  const jp=(glKey,dr,cr)=>{ if(dr||cr) journalPreview.push({glKey,drPaise:dr,crPaise:cr}); };
+  jp("WRX (GRNI)",totals.poValuePaise,0);
+  if (!lines.some((l)=>l.grnItem||l.sesItem||l.poItem)) jp("Expense/Asset (NPO)",basicPaise,0);
+  if (totals.variancePaise>0) jp("PRD (Price Difference)",totals.variancePaise,0);
+  if (totals.variancePaise<0) jp("PRD (Price Difference)",0,-totals.variancePaise);
+  jp("TXI Input CGST",sum("eligibleCgstPaise"),0); jp("TXI Input SGST",sum("eligibleSgstPaise"),0);
+  jp("TXI Input IGST",sum("eligibleIgstPaise"),0);
+  jp("Blocked ITC to cost (17(5))",totals.blockedGstPaise,0);
+  jp("REC (Trade Payables)",0,netPayablePaise); jp("TDS Payable",0,tds.tdsPaise);
+  jp("RET (Retention Payable)",0,retentionPaise); jp("SD (Security Deposit)",0,securityDepositPaise);
+  jp("ADV (Vendor Advance recovery)",0,advanceRecoveryPaise);
+  jp("FIM/Other recoveries",0,fimRecoveryPaise+otherRecoveriesPaise);
+  jp("TXR (GST RCM Payable)",0,totals.rcmGstPaise);
+  return { vendor,branch,docType,isRcm,vendorInvoiceNo,vendorInvoiceDate,vendorInvoiceFy,
+    postingDate,irn,lines,totals,tds,blockReasons,warnings,enteredGrossPaise,enteredDiffPaise,
+    smallLimit,paymentTermsDays,dueDate,msmeDueDate,acceptanceDate,retentionPercent,
+    placeOfSupplyStateCode:branch.stateCode||null,
+    posRuleUsed:noGst?"vendor composition/unregistered: no GST charged"
+      :["sez","import"].includes(vendor.gstRegistrationType)?"SEZ/import: IGST"
+      :intra?"vendor state = ship-to branch state: CGST+SGST":"vendor state != ship-to branch state: IGST",
+    journalPreview };
+}
+function simulateBill(store,companyId,data,excludeBillId=null){
+  const c=computeBill(store,companyId,data,excludeBillId);
+  return { willBlock:c.blockReasons.length>0,blockReasons:c.blockReasons,warnings:c.warnings,
+    totals:c.totals,tdsBreakup:c.tds.breakup,tdsBasePaise:c.tds.tdsBasePaise,
+    dueDate:c.dueDate,msmeDueDate:c.msmeDueDate,posRuleUsed:c.posRuleUsed,
+    enteredDiffPaise:c.enteredDiffPaise,journalPreview:c.journalPreview,
+    items:c.lines.map((l)=>({shortText:l.shortText,qty:l.qty,uom:l.uom,basicPaise:l.basicPaise,
+      poValuePaise:l.poValuePaise,variancePaise:l.variancePaise,gstPaise:l.gstPaise,
+      eligibleGstPaise:l.eligibleGstPaise,blockedGstPaise:l.blockedGstPaise})) };
+}
+function billFieldsFromComputed(c,data){
+  return { docType:c.docType,isRcm:c.isRcm,vendorInvoiceNo:c.vendorInvoiceNo,
+    vendorInvoiceDate:c.vendorInvoiceDate,vendorInvoiceFy:c.vendorInvoiceFy,
+    postingDate:c.postingDate,irn:c.irn,irnDate:dateOrNull(data.irnDate,"irnDate"),
+    currency:upper(data.currency,3)||"INR",paymentTermsDays:c.paymentTermsDays,
+    dueDate:c.dueDate,msmeDueDate:c.msmeDueDate,
+    placeOfSupplyStateCode:c.placeOfSupplyStateCode,posRuleUsed:c.posRuleUsed,
+    enteredGrossPaise:c.enteredGrossPaise,...c.totals,
+    retentionPercent:c.retentionPercent,tdsSection:upper(data.tdsSection||c.vendor.tdsSection||"",20)||null,
+    tdsBasePaise:c.tds.tdsBasePaise,blockReasons:c.blockReasons,warnings:c.warnings,
+    headerText:str(data.headerText,500)||null };
+}
+function storeBillLines(store,companyId,bill,c){
+  store.p2pBillItems.forEach((i)=>{ if(i.billId===bill.id) i.isDeleted=true; });
+  c.lines.forEach((l,idx)=>store.p2pBillItems.push({ id:uid(),companyId,billId:bill.id,
+    itemNo:idx+1,poItemId:l.poItem?l.poItem.id:null,
+    grnItemId:l.grnItem?l.grnItem.id:null,sesItemId:l.sesItem?l.sesItem.id:null,
+    itemId:l.item?l.item.id:(l.poItem&&l.poItem.itemId)||null,shortText:l.shortText,
+    qty:l.qty,uom:l.uom,unitPricePaise:l.unitPricePaise,priceUnit:l.priceUnit,
+    basicPaise:l.basicPaise,poValuePaise:l.poValuePaise,variancePaise:l.variancePaise,
+    gstRatePercent:l.gstRatePercent,cgstPaise:l.cgstPaise,sgstPaise:l.sgstPaise,
+    igstPaise:l.igstPaise,gstPaise:l.gstPaise,itcEligibility:l.itcEligibility,
+    itcPercent:l.itcPercent,eligibleGstPaise:l.eligibleGstPaise,
+    blockedGstPaise:l.blockedGstPaise,hsnSac:l.hsnSac,
+    accountAssignmentCat:l.accountAssignmentCat,glLedgerId:l.glLedgerId,
+    costCentre:l.costCentre,projectId:l.projectId,itemText:l.itemText,
+    isDeleted:false,version:1,createdAt:nowISO(),updatedAt:nowISO() }));
+  store.p2pBillTdsBreakup.forEach((x)=>{ if(x.billId===bill.id) x.isDeleted=true; });
+  c.tds.breakup.forEach((x)=>store.p2pBillTdsBreakup.push({ id:uid(),companyId,
+    billId:bill.id,vendorId:bill.vendorId,section:bill.tdsSection,...x,
+    isDeleted:false,version:1,createdAt:nowISO(),updatedAt:nowISO() }));
+}
+function createBill(store,actor,companyId,data){
+  ensureP2P(store);
+  return store.transaction(()=>{
+    if (data.idempotencyKey) { const dup=store.p2pBills.find((x)=>x.companyId===companyId
+      && x.idempotencyKey===data.idempotencyKey);
+      if (dup) return { bill:billView(store,dup),idempotent:true }; }
+    const c=computeBill(store,companyId,data);
+    const bill={ id:uid(),companyId,branchId:c.branch.id,vendorId:c.vendor.id,
+      number:null,tmpNumber:"TMP-BILL-"+uid().slice(0,8).toUpperCase(),
+      ...billFieldsFromComputed(c,data),status:"DRAFT",paymentHold:bool(data.paymentHold),
+      paidAmountPaise:0,voucherId:null,reversalOfId:null,reversedById:null,
+      createdBy:actor.id,postedBy:null,releasedBy:null,releaseReason:null,
+      input:data,idempotencyKey:str(data.idempotencyKey,100)||null,
+      isDeleted:false,version:1,createdAt:nowISO(),updatedAt:nowISO() };
+    store.p2pBills.push(bill); storeBillLines(store,companyId,bill,c);
+    store.audit(actor,"p2p.bill.create","p2p_bill",bill.id,null,
+      {tmpNumber:bill.tmpNumber,vendorInvoiceNo:bill.vendorInvoiceNo,grossPaise:bill.grossPaise,
+       netPayablePaise:bill.netPayablePaise,blockReasons:bill.blockReasons,warnings:bill.warnings});
+    return { bill:billView(store,bill),warnings:c.warnings,willBlock:c.blockReasons.length>0 };
+  });
+}
+function refreshPoItemInvoiced(it){
+  const ordered=qtyMilli(it.qty),received=qtyMilliAllowZero(it.receivedQty),
+    invoiced=qtyMilliAllowZero(it.invoicedQty);
+  it.status=invoiced>=ordered?"FULLY_INVOICED":invoiced>0?"PARTIALLY_INVOICED"
+    :received>=ordered?"FULLY_RECEIVED":received>0?"PARTIALLY_RECEIVED":"OPEN";
+}
+function postBill(store,actor,billId){
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const bill=store.p2pBills.find((x)=>x.id===billId && !x.isDeleted);
+    if (!bill) throw new HttpError(404,"Not found");
+    if (bill.status!=="DRAFT") throw new HttpError(409,`Cannot post bill in ${bill.status}`);
+    const data=bill.input||{};
+    const c=computeBill(store,bill.companyId,{...data,vendorId:bill.vendorId,
+      branchId:bill.branchId},bill.id);
+    if (c.enteredGrossPaise!==null&&Math.abs(c.enteredDiffPaise)>c.smallLimit)
+      throw new HttpError(422,`Entered gross differs by ${c.enteredDiffPaise} paise, above SMALL_DIFF ${c.smallLimit} (B05)`);
+    Object.assign(bill,billFieldsFromComputed(c,data));
+    storeBillLines(store,bill.companyId,bill,c);
+    if (!bill.number) bill.number=allocateNumber(store,bill.companyId,"BILL",bill.postingDate,bill.branchId).formatted;
+    const cid=bill.companyId,t=c.totals;
+    const led=(name,group,root,control=true)=>ensureLedger(store,cid,name,group,root,control);
+    const dr=new Map(),cr=new Map();
+    const add=(map,ledger,amt)=>{ if(amt) map.set(ledger.id,(map.get(ledger.id)||0)+amt); };
+    if (t.poValuePaise) add(dr,grniLedger(store,cid),t.poValuePaise);
+    if (!c.lines.some((l)=>l.grnItem||l.sesItem||l.poItem))
+      for (const l of c.lines) add(dr,l.glLedgerId
+        ? store.ledgers.find((x)=>x.id===l.glLedgerId&&x.companyId===cid)
+          || led("Purchases","Direct Expenses","Expenses",false)
+        : debitLedgerFor(store,cid,{accountAssignmentCat:l.accountAssignmentCat,glLedgerId:l.glLedgerId}),
+        l.basicPaise);
+    const prd=led("Purchase Price Variance","Indirect Expenses","Expenses",false);
+    if (t.variancePaise>0) add(dr,prd,t.variancePaise);
+    if (t.variancePaise<0) add(cr,prd,-t.variancePaise);
+    add(dr,led("Input CGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleCgstPaise,0));
+    add(dr,led("Input SGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleSgstPaise,0));
+    add(dr,led("Input IGST","Current Assets","Assets"),c.lines.reduce((s,l)=>s+l.eligibleIgstPaise,0));
+    add(dr,prd,t.blockedGstPaise);
+    const recLedger=c.vendor.reconciliationLedgerId
+      ? store.ledgers.find((x)=>x.id===c.vendor.reconciliationLedgerId&&x.companyId===cid) : null;
+    add(cr,recLedger||led("Trade Payables","Sundry Creditors","Liabilities"),t.netPayablePaise);
+    add(cr,led("TDS Payable","Duties & Taxes","Liabilities"),t.tdsPaise);
+    add(cr,led("Retention Payable","Current Liabilities","Liabilities"),t.retentionPaise);
+    add(cr,led("Security Deposit Payable","Current Liabilities","Liabilities"),t.securityDepositPaise);
+    add(cr,led("Vendor Advance","Loans & Advances","Assets"),t.advanceRecoveryPaise);
+    add(cr,led("Other Recoveries Payable","Current Liabilities","Liabilities"),
+      t.fimRecoveryPaise+t.otherRecoveriesPaise);
+    add(cr,led("GST RCM Payable","Duties & Taxes","Liabilities"),t.rcmGstPaise);
+    const lines=[...dr.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:amt,creditPaise:0}))
+      .concat([...cr.entries()].map(([ledgerId,amt])=>({ledgerId,debitPaise:0,creditPaise:amt})));
+    const voucher=postJournal(store,actor,{companyId:cid,date:bill.postingDate,series:"PB",
+      type:"Vendor Bill",source:"p2p",
+      narration:`Bill ${bill.number} vendor inv ${bill.vendorInvoiceNo}`,lines,
+      idempotencyKey:"bill:"+bill.id});
+    bill.voucherId=voucher.id;
+    for (const l of c.lines) {
+      if (l.grnItem) { l.grnItem.invoicedQty=fmtQty(qtyMilliAllowZero(l.grnItem.invoicedQty)+l.qtyMilli);
+        l.grnItem.version=(l.grnItem.version||1)+1; l.grnItem.updatedAt=nowISO(); }
+      if (l.sesItem) { l.sesItem.invoicedQty=fmtQty(qtyMilliAllowZero(l.sesItem.invoicedQty)+l.qtyMilli);
+        l.sesItem.version=(l.sesItem.version||1)+1; l.sesItem.updatedAt=nowISO(); }
+      if (l.poItem) { l.poItem.invoicedQty=fmtQty(qtyMilliAllowZero(l.poItem.invoicedQty)+l.qtyMilli);
+        refreshPoItemInvoiced(l.poItem); l.poItem.version=(l.poItem.version||1)+1;
+        l.poItem.updatedAt=nowISO(); }
+    }
+    if (t.retentionPaise) store.p2pRetentionLedger.push({ id:uid(),companyId:cid,
+      billId:bill.id,vendorId:bill.vendorId,docType:"RETENTION",amountPaise:t.retentionPaise,
+      balancePaise:t.retentionPaise,status:"HELD",date:bill.postingDate,
+      isDeleted:false,version:1,createdAt:nowISO(),updatedAt:nowISO() });
+    bill.status=c.blockReasons.length?"POSTED_BLOCKED":"POSTED";
+    bill.postedBy=actor.id; bill.version=(bill.version||1)+1; bill.updatedAt=nowISO();
+    store.audit(actor,"p2p.bill.post","p2p_bill",bill.id,{status:"DRAFT"},
+      {status:bill.status,number:bill.number,grossPaise:bill.grossPaise,
+       netPayablePaise:bill.netPayablePaise,tdsPaise:bill.tdsPaise,
+       blockReasons:bill.blockReasons,voucherId:bill.voucherId});
+    return { bill:billView(store,bill),voucher,warnings:c.warnings };
+  });
+}
+function transitionBill(store,actor,billId,action,data={}){
+  ensureP2P(store);
+  return store.transaction(()=>{
+    const bill=store.p2pBills.find((x)=>x.id===billId && !x.isDeleted);
+    if (!bill) throw new HttpError(404,"Not found");
+    const old=bill.status; let voucher=null;
+    if (action==="release") {
+      if (bill.status!=="POSTED_BLOCKED") throw new HttpError(409,`Cannot release bill in ${bill.status}`);
+      if (!["Approver","Admin"].includes(actor.role))
+        throw new HttpError(403,"Blocked bill release needs Approver/Admin (B12)");
+      if (bill.postedBy===actor.id) throw new HttpError(403,"SoD: poster cannot release own blocked bill (B12)");
+      if (!str(data.reason,500)) throw new HttpError(400,"release reason is required");
+      bill.status="RELEASED"; bill.releasedBy=actor.id; bill.releaseReason=str(data.reason,500);
+    } else if (action==="hold"||action==="unhold") {
+      if (!POSTED_BILL_STATUSES.includes(bill.status)) throw new HttpError(409,`Cannot ${action} bill in ${bill.status}`);
+      bill.paymentHold=action==="hold";
+    } else if (action==="reverse") {
+      if (!["POSTED","POSTED_BLOCKED","RELEASED"].includes(bill.status))
+        throw new HttpError(409,`Cannot reverse bill in ${bill.status}`);
+      if ((bill.paidAmountPaise||0)>0) throw new HttpError(409,"Bill has payments; use credit/debit note (P6)");
+      if (!["Approver","Admin"].includes(actor.role)) throw new HttpError(403,"Bill reversal needs Approver/Admin");
+      for (const bi of billItemsOf(store,bill.id)) {
+        const q=qtyMilliAllowZero(bi.qty);
+        const gi=bi.grnItemId&&store.p2pGrnItems.find((x)=>x.id===bi.grnItemId);
+        if (gi) gi.invoicedQty=fmtQty(Math.max(0,qtyMilliAllowZero(gi.invoicedQty)-q));
+        const si=bi.sesItemId&&store.p2pSesItems.find((x)=>x.id===bi.sesItemId);
+        if (si) si.invoicedQty=fmtQty(Math.max(0,qtyMilliAllowZero(si.invoicedQty)-q));
+        const pi=bi.poItemId&&store.p2pPoItems.find((x)=>x.id===bi.poItemId);
+        if (pi) { pi.invoicedQty=fmtQty(Math.max(0,qtyMilliAllowZero(pi.invoicedQty)-q));
+          refreshPoItemInvoiced(pi); }
+      }
+      if (bill.voucherId) voucher=reverseVoucher(store,actor,bill.voucherId,
+        dateOrNull(data.date,"date")||bill.postingDate);
+      if (bill.retentionPaise) store.p2pRetentionLedger.push({ id:uid(),companyId:bill.companyId,
+        billId:bill.id,vendorId:bill.vendorId,docType:"RETENTION_REVERSAL",
+        amountPaise:-bill.retentionPaise,balancePaise:0,status:"REVERSED",
+        date:bill.postingDate,isDeleted:false,version:1,createdAt:nowISO(),updatedAt:nowISO() });
+      bill.status="REVERSED"; bill.reversedById=voucher?voucher.id:null;
+    } else throw new HttpError(404,"Unknown bill action");
+    bill.version=(bill.version||1)+1; bill.updatedAt=nowISO();
+    store.audit(actor,"p2p.bill."+action,"p2p_bill",bill.id,{status:old},
+      {status:bill.status,paymentHold:bill.paymentHold,reason:str(data.reason,500)||null});
+    return { bill:billView(store,bill),voucher };
+  });
+}
+function openBillableItems(store,companyId,q={}){
+  ensureP2P(store); const rows=[];
+  for (const g of store.p2pGrns) {
+    if (g.companyId!==companyId||g.isDeleted||g.status!=="POSTED") continue;
+    if (q.vendorId&&g.vendorId!==q.vendorId) continue;
+    for (const gi of grnItemsOf(store,g.id)) {
+      const open=qtyMilliAllowZero(gi.acceptedQty)-qtyMilliAllowZero(gi.invoicedQty);
+      if (open<=0) continue;
+      const pi=store.p2pPoItems.find((x)=>x.id===gi.poItemId);
+      rows.push({source:"GRN",grnId:g.id,grnNumber:g.number,grnItemId:gi.id,
+        poItemId:gi.poItemId,vendorId:g.vendorId,branchId:g.branchId,shortText:gi.shortText,
+        openQty:fmtQty(open),uom:gi.uom,unitPricePaise:pi?pi.netPricePaise:gi.unitCostPaise,
+        gstRatePercent:pi?pi.gstRatePercent:null});
+    }
+  }
+  for (const s of store.p2pSes) {
+    if (s.companyId!==companyId||s.isDeleted||s.status!=="POSTED") continue;
+    if (q.vendorId&&s.vendorId!==q.vendorId) continue;
+    for (const si of sesItemsOf(store,s.id)) {
+      const open=qtyMilliAllowZero(si.thisQty)-qtyMilliAllowZero(si.invoicedQty);
+      if (open<=0) continue;
+      const pi=store.p2pPoItems.find((x)=>x.id===si.poItemId);
+      rows.push({source:"SES",sesId:s.id,sesNumber:s.number,raSeq:s.raSeq,sesItemId:si.id,
+        poItemId:si.poItemId,vendorId:s.vendorId,branchId:s.branchId,shortText:si.shortText,
+        openQty:fmtQty(open),uom:si.uom,unitPricePaise:si.ratePaise,
+        gstRatePercent:pi?pi.gstRatePercent:null});
+    }
+  }
+  return rows;
+}
+
 module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   createBranch, updateBranch, resolveBranch,
   createVendor, createItem, requestChange, decideChange, approveVendor,
   upsertConfig, publicVendor, listPage, gstinChecksumOk,
   upsertBudget, createPR, transitionPR, prView, openPrItems,
   createPO, updatePO, transitionPO, poView, openPoItems, docFlow, pricePo,
-  createGRN, postGRN, reverseGRN, grnView, createSES, transitionSES, sesView, fimReconciliation };
+  createGRN, postGRN, reverseGRN, grnView, createSES, transitionSES, sesView, fimReconciliation,
+  upsertTdsSection, simulateBill, createBill, postBill, transitionBill, billView, openBillableItems };

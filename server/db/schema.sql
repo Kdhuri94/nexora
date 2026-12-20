@@ -598,3 +598,88 @@ CREATE TABLE IF NOT EXISTS inventory_ledger (
 );
 CREATE INDEX IF NOT EXISTS idx_inventory_ledger_item ON inventory_ledger(company_id, item_key);
 COMMIT;
+
+-- ===== P5 Vendor Bill (schema v7) =====
+BEGIN;
+ALTER TABLE ses_item ADD COLUMN IF NOT EXISTS invoiced_qty numeric(18,3) NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS p2p_tds_sections (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  section text NOT NULL, nature text, rate_percent numeric(7,4) NOT NULL,
+  threshold_paise bigint NOT NULL DEFAULT 0, single_threshold_paise bigint,
+  threshold_mode text NOT NULL DEFAULT 'RETROACTIVE'
+    CHECK (threshold_mode IN ('RETROACTIVE','INCREMENTAL')),
+  no_pan_rate_percent numeric(7,4), effective_from date NOT NULL, effective_to date,
+  active boolean NOT NULL DEFAULT true, created_by uuid, is_deleted boolean NOT NULL DEFAULT false,
+  version integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS p2p_tds_sections_uniq
+  ON p2p_tds_sections(company_id, section, effective_from) WHERE NOT is_deleted;
+CREATE TABLE IF NOT EXISTS bill_header (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid REFERENCES p2p_branches(id), vendor_id uuid NOT NULL REFERENCES p2p_vendors(id),
+  number text, tmp_number text, doc_type text NOT NULL DEFAULT 'BILL-PO',
+  is_rcm boolean NOT NULL DEFAULT false, vendor_invoice_no text NOT NULL,
+  vendor_invoice_date date NOT NULL, vendor_invoice_fy text NOT NULL, posting_date date NOT NULL,
+  irn text, irn_date date, currency text NOT NULL DEFAULT 'INR',
+  payment_terms_days integer NOT NULL DEFAULT 30, due_date date, msme_due_date date,
+  place_of_supply_state_code text, pos_rule_used text, entered_gross_paise bigint,
+  basic_paise bigint NOT NULL DEFAULT 0, po_value_paise bigint NOT NULL DEFAULT 0,
+  variance_paise bigint NOT NULL DEFAULT 0, cgst_paise bigint NOT NULL DEFAULT 0,
+  sgst_paise bigint NOT NULL DEFAULT 0, igst_paise bigint NOT NULL DEFAULT 0,
+  gst_paise bigint NOT NULL DEFAULT 0, eligible_gst_paise bigint NOT NULL DEFAULT 0,
+  blocked_gst_paise bigint NOT NULL DEFAULT 0, gross_paise bigint NOT NULL DEFAULT 0,
+  retention_paise bigint NOT NULL DEFAULT 0, retention_percent numeric(7,4),
+  security_deposit_paise bigint NOT NULL DEFAULT 0,
+  advance_recovery_paise bigint NOT NULL DEFAULT 0,
+  fim_recovery_paise bigint NOT NULL DEFAULT 0,
+  other_recoveries_paise bigint NOT NULL DEFAULT 0,
+  tds_section text, tds_base_paise bigint NOT NULL DEFAULT 0, tds_paise bigint NOT NULL DEFAULT 0,
+  rcm_gst_paise bigint NOT NULL DEFAULT 0, net_payable_paise bigint NOT NULL DEFAULT 0,
+  paid_amount_paise bigint NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'DRAFT',
+  payment_hold boolean NOT NULL DEFAULT false, block_reasons jsonb NOT NULL DEFAULT '[]'::jsonb,
+  warnings jsonb NOT NULL DEFAULT '[]'::jsonb, voucher_id uuid REFERENCES vouchers(id),
+  reversal_of_id uuid, reversed_by_id uuid, created_by uuid, posted_by uuid,
+  released_by uuid, release_reason text, header_text text, input jsonb,
+  idempotency_key text, is_deleted boolean NOT NULL DEFAULT false,
+  version integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS bill_header_number_uniq
+  ON bill_header(company_id, branch_id, number) WHERE number IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS bill_header_dup_invoice
+  ON bill_header(company_id, vendor_id, upper(btrim(vendor_invoice_no)), vendor_invoice_fy)
+  WHERE NOT is_deleted AND status NOT IN ('REVERSED','CANCELLED');
+CREATE UNIQUE INDEX IF NOT EXISTS bill_header_irn_uniq
+  ON bill_header(company_id, irn) WHERE irn IS NOT NULL AND status <> 'REVERSED';
+CREATE TABLE IF NOT EXISTS bill_item (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  bill_id uuid NOT NULL REFERENCES bill_header(id), item_no integer NOT NULL,
+  po_item_id uuid REFERENCES po_item(id), grn_item_id uuid REFERENCES grn_item(id),
+  ses_item_id uuid REFERENCES ses_item(id), item_id uuid REFERENCES p2p_items(id),
+  short_text text NOT NULL, qty numeric(18,3) NOT NULL, uom text NOT NULL DEFAULT 'NOS',
+  unit_price_paise bigint NOT NULL, price_unit integer NOT NULL DEFAULT 1,
+  basic_paise bigint NOT NULL, po_value_paise bigint NOT NULL DEFAULT 0,
+  variance_paise bigint NOT NULL DEFAULT 0, gst_rate_percent numeric(7,4) NOT NULL DEFAULT 0,
+  cgst_paise bigint NOT NULL DEFAULT 0, sgst_paise bigint NOT NULL DEFAULT 0,
+  igst_paise bigint NOT NULL DEFAULT 0, gst_paise bigint NOT NULL DEFAULT 0,
+  itc_eligibility text NOT NULL DEFAULT 'eligible', itc_percent numeric(7,4) NOT NULL DEFAULT 100,
+  eligible_gst_paise bigint NOT NULL DEFAULT 0, blocked_gst_paise bigint NOT NULL DEFAULT 0,
+  hsn_sac text, account_assignment_cat text, gl_ledger_id uuid, cost_centre text,
+  project_id text, item_text text, is_deleted boolean NOT NULL DEFAULT false,
+  version integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS bill_tds_breakup (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  bill_id uuid NOT NULL REFERENCES bill_header(id), vendor_id uuid NOT NULL,
+  section text, rate_type text NOT NULL, base_paise bigint NOT NULL,
+  rate_percent numeric(7,4) NOT NULL, tax_paise bigint NOT NULL, cert_no text,
+  is_deleted boolean NOT NULL DEFAULT false, version integer NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS retention_ledger (
+  id uuid PRIMARY KEY, company_id uuid NOT NULL REFERENCES companies(id),
+  bill_id uuid REFERENCES bill_header(id), vendor_id uuid NOT NULL, doc_type text NOT NULL,
+  amount_paise bigint NOT NULL, balance_paise bigint NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'HELD', date date NOT NULL,
+  is_deleted boolean NOT NULL DEFAULT false, version integer NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO schema_migrations(version) VALUES (7) ON CONFLICT (version) DO NOTHING;
+COMMIT;

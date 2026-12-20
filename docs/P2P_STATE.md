@@ -54,3 +54,59 @@
   quality inspection lot, subcontracting, planned delivery cost split,
   SES debit-note for FIM recovery, print forms — later steps.
 - Next: P5 Bill (3-way match) — NOT started, awaiting approval.
+
+## P5 completed (2026-12-20) — STOP before P6
+- Vendor Bill linked GRN item / SES item / PO item (gr_based_iv=false)
+  / BILL-NPO free / BILL-RCM. Qty <= accepted/certified - invoiced
+  (B03 422). Duplicate vendor invoice (company+vendor+normalised no+
+  vendor-invoice FY) 409 B01a; duplicate IRN 409; same vendor+date
+  fuzzy warning B01b. Entered gross vs calculated > SMALL_DIFF blocks
+  post (B05). Simulate endpoint = same computation, no persistence.
+- 3-way match tolerances from editable p2p_tolerances: PRICE_VAR
+  stricter of % and absolute cap; ITEM_AMT_REF/NOREF; DATE_VAR (late
+  invoice vs delivery date). Breach -> POSTED_BLOCKED with reasons
+  [PRICE/AMOUNT/DATE]; release Approver/Admin + reason + SoD
+  (poster != releaser, B12); hold/unhold; reverse only if paid=0,
+  restores GRN/SES/PO invoiced qty + reversal voucher.
+- GST: POS vendor state vs ship-to branch state CGST+SGST else IGST;
+  SEZ/import IGST; composition/unregistered no vendor GST; RCM bill
+  Cr GST RCM Payable, gross excludes GST. ITC eligible/partial/
+  blocked_17_5 per item: eligible -> Input CGST/SGST/IGST, blocked
+  -> Purchase Price Variance (cost). Variance Dr/Cr Price Difference
+  (J.1a rule; MAP stock-coverage split J.1c NOT built — disclosed gap).
+- TDS: editable effective-dated p2p_tds_sections master (rate,
+  threshold, RETROACTIVE/INCREMENTAL, no-PAN rate) — never hard-coded;
+  missing master = 400 telling operator to create it. Base excludes
+  advance recovery already taxed (J.2 no double TDS). LDC split-rate
+  with limit consumption; expired LDC warning; breakup rows stored.
+- Retention %/amount, security deposit, advance recovery, FIM/other
+  recoveries, penalty; retention_ledger HELD row on post. MSME
+  micro/small due-date cap 45d (15d no written agreement) from
+  acceptance, VERIFY WITH CA. open-items (GRN/SES) + open-for-payment
+  (excludes blocked/held) endpoints. Doc flow BILL->GRN/SES/PO.
+- GL central postJournal only: Dr GRNI (PO value) + Dr/Cr Price
+  Difference + Dr Input GST eligible + Dr blocked-ITC cost;
+  Cr Trade Payables (net) + TDS + Retention + SD + Vendor Advance +
+  other recoveries + GST RCM Payable. PB/YYYY-YY/00001 numbering.
+- Schema v7: bill_header, bill_item, bill_tds_breakup,
+  retention_ledger, p2p_tds_sections, ses_item.invoiced_qty;
+  app_user SELECT/INSERT/UPDATE no DELETE. Server starts on v2-v6
+  with Bills gated 503 until owner migration.
+- Frontend v10.0: Purchase -> Server Bills (open GRN/SES picker,
+  Simulate, create/post/release/hold/unhold/reverse).
+- Fixtures verified in tests: J.1a clean (variance 450 <= 500 cap,
+  total 71,331), J.1b POSTED_BLOCKED PRICE (750 > 500, gross 71,685)
+  + SoD release, J.2 RA bill (gross 2,36,000 retention 10,000
+  advance recovery 20,000 TDS base 1,80,000 TDS 3,600 net 2,02,400),
+  J.5a retroactive+LDC (200+1,400=1,600), J.5b incremental (1,000),
+  RCM+blocked 17(5).
+- Tests: P2P 115/115 (30 new P5), server 36, reports 69, assistant 10,
+  log-redaction 10 — failing: none. Whole-DB Dr=Cr after Bill postings.
+- Gaps (honest): advance payment doc itself is P6 (recovery is bill
+  deduction only); MAP variance split J.1c not built; Rule 37 180-day
+  ITC reversal, GSTR-2B match, subsequent DN/CN, retention release —
+  P6/Phase-2; logged-in live flow + real-PG v7 NOT VERIFIED locally.
+- Next: P6 (returns/notes/advances/payments) — NOT started,
+  awaiting Kiran approval. After deploy logs show schema_migrations
+  v7: delete MIGRATE_DATABASE_URL + APP_DB_PASSWORD; owner credential
+  rotation still pending (deferred by Kiran).

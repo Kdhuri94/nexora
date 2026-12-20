@@ -1,3 +1,6 @@
+## v10.0 — P5 Vendor Bill / 3-way match (2026-12-20)
+- Server Bills: GRN/SES-linked bill, tolerance block/release, GST ITC/RCM, TDS retro/incremental + LDC, retention, simulate, schema v7. Fixtures J.1a/J.1b/J.2 verified. Tests P2P 115/115. STOP before P6.
+
 ## v9.9 — P4 GRN / SES-RA / inventory MAP (2026-12-20)
 - Server GRN linked PO (accepted/rejected, tolerance, reversal), inventory MAP, SES/RA with MB + FIM basic, GL Dr Inventory/WIP Cr GRNI via central engine, schema v6, Server GRN + Server SES/RA tabs.
 

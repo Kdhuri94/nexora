@@ -75,16 +75,21 @@ const P2P_TABLES = [
   ["p2pGrns", "grn_header", ["id","companyId","branchId","poId","vendorId","docType","number","tmpNumber","docDate","postingDate","challanNo","challanDate","vehicleNo","transporter","lrNo","ewayBillNo","gateEntryNo","headerText","status","totalValuePaise","voucherId","reversalOfId","reversedById","createdBy","postedBy","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pGrnItems", "grn_item", ["id","companyId","grnId","itemNo","poItemId","originalGrnItemId","itemId","shortText","uom","poQty","receivedQty","acceptedQty","rejectedQty","rejectionReason","storageLocation","batchNo","serialNo","stockType","unitCostPaise","valuePaise","invoicedQty","overDeliveryOverrideApproved","overrideReason","remarks","isDeleted","version","createdAt","updatedAt"]],
   ["p2pSes", "ses_header", ["id","companyId","branchId","poId","vendorId","docType","number","tmpNumber","raSeq","periodFrom","periodTo","docDate","postingDate","measurementRef","isFinalBill","status","totalValuePaise","voucherId","reversalOfId","reversedById","createdBy","submittedBy","certifiedBy","acceptedBy","postedBy","remarks","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
-  ["p2pSesItems", "ses_item", ["id","companyId","sesId","itemNo","poItemId","itemId","shortText","uom","contractQty","upToPrevQty","thisQty","upToDateQty","balanceQty","ratePaise","valuePaise","completionPercent","fimIssuedQty","fimReturnedQty","fimWastageQty","fimRecoveryPaise","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pSesItems", "ses_item", ["id","companyId","sesId","itemNo","poItemId","itemId","shortText","uom","contractQty","upToPrevQty","thisQty","upToDateQty","balanceQty","ratePaise","valuePaise","completionPercent","fimIssuedQty","fimReturnedQty","fimWastageQty","fimRecoveryPaise","invoicedQty","isDeleted","version","createdAt","updatedAt"]],
   ["p2pSesMeasurements", "ses_measurements", ["id","companyId","sesId","sesItemId","location","nos","length","breadth","height","computedQty","unit","measuredBy","checkedBy","date","isDeleted","version","createdAt","updatedAt"]],
   ["p2pInventory", "inventory_stock_summary", ["id","companyId","branchId","storageLocation","itemId","itemKey","shortText","uom","qtyOnHand","valuePaise","mapPaisePerUnit","isDeleted","version","createdAt","updatedAt"]],
   ["p2pInventoryLedger", "inventory_ledger", ["id","companyId","branchId","storageLocation","itemId","itemKey","docType","docId","date","qtyDelta","valuePaiseDelta","qtyOnHandAfter","valuePaiseAfter","mapPaisePerUnitAfter","createdBy","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pTdsSections", "p2p_tds_sections", ["id","companyId","section","nature","ratePercent","thresholdPaise","singleThresholdPaise","thresholdMode","noPanRatePercent","effectiveFrom","effectiveTo","active","createdBy","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pBills", "bill_header", ["id","companyId","branchId","vendorId","number","tmpNumber","docType","isRcm","vendorInvoiceNo","vendorInvoiceDate","vendorInvoiceFy","postingDate","irn","irnDate","currency","paymentTermsDays","dueDate","msmeDueDate","placeOfSupplyStateCode","posRuleUsed","enteredGrossPaise","basicPaise","poValuePaise","variancePaise","cgstPaise","sgstPaise","igstPaise","gstPaise","eligibleGstPaise","blockedGstPaise","grossPaise","retentionPaise","retentionPercent","securityDepositPaise","advanceRecoveryPaise","fimRecoveryPaise","otherRecoveriesPaise","tdsSection","tdsBasePaise","tdsPaise","rcmGstPaise","netPayablePaise","paidAmountPaise","status","paymentHold","blockReasons","warnings","voucherId","reversalOfId","reversedById","createdBy","postedBy","releasedBy","releaseReason","headerText","input","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pBillItems", "bill_item", ["id","companyId","billId","itemNo","poItemId","grnItemId","sesItemId","itemId","shortText","qty","uom","unitPricePaise","priceUnit","basicPaise","poValuePaise","variancePaise","gstRatePercent","cgstPaise","sgstPaise","igstPaise","gstPaise","itcEligibility","itcPercent","eligibleGstPaise","blockedGstPaise","hsnSac","accountAssignmentCat","glLedgerId","costCentre","projectId","itemText","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pBillTdsBreakup", "bill_tds_breakup", ["id","companyId","billId","vendorId","section","rateType","basePaise","ratePercent","taxPaise","certNo","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pRetentionLedger", "retention_ledger", ["id","companyId","billId","vendorId","docType","amountPaise","balancePaise","status","date","isDeleted","version","createdAt","updatedAt"]],
 ];
 const snake = (k) => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())
   .replace("gstin", "gstin").replace("ifsc", "ifsc");
 const UUID_FIELDS = new Set(["id","companyId","branchId","reconciliationLedgerId","advanceLedgerId",
   "createdBy","approvedBy","defaultGlLedgerId","preferredVendorId","entityId",
-  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId","grnId","originalGrnItemId","sesId","sesItemId","voucherId","reversalOfId","reversedById","certifiedBy","acceptedBy","postedBy","docId"]);
+  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId","grnId","originalGrnItemId","sesId","sesItemId","voucherId","reversalOfId","reversedById","certifiedBy","acceptedBy","postedBy","docId","billId","grnItemId","releasedBy"]);
 async function loadP2P(pool, store) {
   const exists = await pool.query(
     "SELECT to_regclass('public.p2p_branches') AS t").catch(() => null);
@@ -95,6 +100,9 @@ async function loadP2P(pool, store) {
   const grnExists = await pool.query(
     "SELECT to_regclass('public.grn_header') AS t").catch(() => null);
   store.p2pGrnSchemaReady = !!(grnExists && grnExists.rows[0].t);
+  const billExists = await pool.query(
+    "SELECT to_regclass('public.bill_header') AS t").catch(() => null);
+  store.p2pBillSchemaReady = !!(billExists && billExists.rows[0].t);
   const existing = new Set((await pool.query(
     "SELECT table_name FROM information_schema.tables WHERE table_schema='public'"))
     .rows.map((r) => r.table_name));
@@ -118,13 +126,16 @@ async function syncP2P(client, store) {
     if (store.p2pGrnSchemaReady === false
       && ["grn_header","grn_item","ses_header","ses_item","ses_measurements","inventory_stock_summary","inventory_ledger"].includes(table)
       && !(store[key] || []).length) continue;
+    if (store.p2pBillSchemaReady === false
+      && ["p2p_tds_sections","bill_header","bill_item","bill_tds_breakup","retention_ledger"].includes(table)
+      && !(store[key] || []).length) continue;
     const cols = fields.map(snake);
     const updates = cols.slice(1).map((c) => `${c}=EXCLUDED.${c}`).join(",");
     for (const row of store[key] || []) {
       const vals = fields.map((f) => {
         let v = row[f] === undefined ? null : row[f];
         if (UUID_FIELDS.has(f)) v = uuidify(v);
-        if (f === "changes" || f === "snapshot") v = typeof v === "string" ? v : JSON.stringify(v || {});
+        if (["changes","snapshot","input","blockReasons","warnings"].includes(f)) v = v===null||v===undefined ? null : typeof v === "string" ? v : JSON.stringify(v);
         return v;
       });
       await client.query(
@@ -275,5 +286,5 @@ async function syncOnce(pool, store) {
   } finally { client.release(); }
 }
 
-const EXPECTED_SCHEMA_VERSION = 6;
+const EXPECTED_SCHEMA_VERSION = 7;
 module.exports = { connect, ensureSchema, ensureAppRole, loadState, makeSync, uuidify, EXPECTED_SCHEMA_VERSION };

@@ -399,11 +399,236 @@ async function main() {
     items: [{ poItemId: woItemId, thisQty: "1" }] } });
   ok("RA without MB ref blocked (S04)", r.status === 400 && /measurementRef/.test(r.json.error));
 
+
+  /* ===== P5 Vendor Bill: fixtures J.1a/J.1b/J.2 + TDS J.5 ===== */
+  await call("POST", "/api/p2p/config/tolerances", { cookie: approver.cookie, body: {
+    companyId: "co1", toleranceKey: "PRICE_VAR", percent: "2", amountPaise: 50000 } });
+  await call("POST", "/api/p2p/config/tolerances", { cookie: approver.cookie, body: {
+    companyId: "co1", toleranceKey: "DATE_VAR", days: 30 } });
+  r = await call("POST", "/api/p2p/config/tds-sections", { cookie: approver.cookie, body: {
+    companyId: "co1", section: "194C", nature: "Contractor", ratePercent: "2",
+    thresholdPaise: 0, thresholdMode: "RETROACTIVE", effectiveFrom: "2026-04-01" } });
+  ok("TDS section master created (editable, not hard-coded)", r.status === 200
+    && r.json.row.ratePercent === "2");
+  const mkPoGrn = async (tag, qty, pricePaise, grnQty) => {
+    let x = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+      companyId: "co1", vendorId, branchId: puneId, idempotencyKey: "po-" + tag,
+      items: [{ itemId: steelId, qty: String(qty), uom: "KG", deliveryDate: "2026-12-10",
+        netPricePaise: pricePaise, gstRatePercent: "18", accountAssignmentCat: "STOCK",
+        storageLocation: "SITE-STORE" }] } });
+    const poId = x.json.po.id, poItemId = x.json.po.items[0].id;
+    await call("POST", `/api/p2p/po/${poId}/submit`, { cookie: maker.cookie, body: {} });
+    await call("POST", `/api/p2p/po/${poId}/approve`, { cookie: approver.cookie, body: {} });
+    x = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: { companyId: "co1",
+      branchId: puneId, challanNo: "CH-" + tag, docDate: "2026-12-10", postingDate: "2026-12-10",
+      idempotencyKey: "grn-" + tag,
+      items: [{ poItemId, receivedQty: String(grnQty), acceptedQty: String(grnQty), rejectedQty: "0" }] } });
+    const grnId2 = x.json.grn.id, grnItemId = x.json.grn.items[0].id;
+    await call("POST", `/api/p2p/grn/${grnId2}/post`, { cookie: maker.cookie, body: {} });
+    return { poId, poItemId, grnId: grnId2, grnItemId };
+  };
+  // J.1a: PO 200x400, GRN 150, bill 150x403 variance 450 <= min(2% ,500) clean
+  const j1 = await mkPoGrn("j1a", 200, 40000, 150);
+  r = await call("GET", `/api/p2p/bills/open-items?companyId=co1&vendorId=${vendorId}`,
+    { cookie: auditor.cookie });
+  ok("open billable GRN item qty 150", r.status === 200
+    && r.json.rows.some((x) => x.grnItemId === j1.grnItemId && x.openQty === "150"));
+  const j1Body = { companyId: "co1", vendorId, branchId: puneId, vendorInvoiceNo: "INV-J1A",
+    vendorInvoiceDate: "2026-12-10", postingDate: "2026-12-12", tdsApplicable: false,
+    enteredGrossPaise: 7133100, idempotencyKey: "bill-j1a",
+    items: [{ grnItemId: j1.grnItemId, qty: "150", unitPricePaise: 40300 }] };
+  r = await call("POST", "/api/p2p/bills/simulate", { cookie: maker.cookie, body: j1Body });
+  console.log("EVIDENCE J.1a simulate:", r.status, JSON.stringify(r.json.totals));
+  ok("J.1a simulate clean, taxable 60450 CGST/SGST 5440.50 total 71331",
+    r.status === 200 && r.json.willBlock === false && r.json.totals.basicPaise === 6045000
+    && r.json.totals.cgstPaise === 544050 && r.json.totals.sgstPaise === 544050
+    && r.json.totals.grossPaise === 7133100 && r.json.totals.variancePaise === 45000);
+  ok("simulate does not persist bill", !store.p2pBills.some((b) => b.vendorInvoiceNo === "INV-J1A"));
+  r = await call("POST", "/api/p2p/bills", { cookie: maker.cookie, body: j1Body });
+  const j1BillId = r.json.bill.id;
+  ok("J.1a bill draft created", r.status === 201 && r.json.bill.status === "DRAFT");
+  r = await call("POST", "/api/p2p/bills", { cookie: maker.cookie,
+    body: { ...j1Body, idempotencyKey: "bill-j1a-dup" } });
+  ok("duplicate vendor invoice blocked B01a 409", r.status === 409 && /Duplicate/.test(r.json.error));
+  r = await call("POST", `/api/p2p/bills/${j1BillId}/post`, { cookie: maker.cookie, body: {} });
+  console.log("EVIDENCE J.1a post:", r.status, JSON.stringify(r.json.bill));
+  const j1Lines = store.journalLines.filter((l) => l.voucherId === r.json.bill.voucherId);
+  const j1Name = (id) => (store.ledgers.find((l) => l.id === id) || {}).name;
+  ok("J.1a posted clean PB number, Dr GRNI 60000 + PriceDiff 450 + Input GST, Cr Payables 71331",
+    r.status === 200 && r.json.bill.status === "POSTED" && /^PB\//.test(r.json.bill.number)
+    && j1Lines.some((l) => /GRNI/.test(j1Name(l.ledgerId)) && l.debitPaise === 6000000)
+    && j1Lines.some((l) => /Price Variance/.test(j1Name(l.ledgerId)) && l.debitPaise === 45000)
+    && j1Lines.some((l) => j1Name(l.ledgerId) === "Input CGST" && l.debitPaise === 544050)
+    && j1Lines.some((l) => j1Name(l.ledgerId) === "Trade Payables" && l.creditPaise === 7133100));
+  ok("J.1a GRN/PO invoiced qty updated 150",
+    store.p2pGrnItems.find((i) => i.id === j1.grnItemId).invoicedQty === "150"
+    && store.p2pPoItems.find((i) => i.id === j1.poItemId).invoicedQty === "150");
+  r = await call("POST", "/api/p2p/bills", { cookie: maker.cookie, body: { ...j1Body,
+    vendorInvoiceNo: "INV-J1A-2", idempotencyKey: "bill-j1a-2" } });
+  ok("bill qty beyond open GRN qty blocked B03 422", r.status === 422 && /open qty/.test(r.json.error));
+  r = await call("GET", "/api/p2p/bills?companyId=co2", { cookie: maker.cookie });
+  ok("bill IDOR other company 404", r.status === 404);
+  r = await call("GET", "/api/p2p/bills/open-for-payment?companyId=co1", { cookie: auditor.cookie });
+  ok("open-for-payment includes J.1a net 71331", r.status === 200
+    && r.json.rows.some((x) => x.id === j1BillId && x.openPaise === 7133100));
+  r = await call("GET", `/api/p2p/documents/BILL/${j1BillId}/flow?companyId=co1`, { cookie: auditor.cookie });
+  ok("document flow BILL->GRN/PO nodes", r.status === 200
+    && r.json.nodes.some((n) => n.type === "GRN") && r.json.nodes.some((n) => n.type === "PO"));
+
+  // J.1b: bill 150x405 variance 750 > 500 cap -> POSTED_BLOCKED PRICE, release SoD
+  const j1b = await mkPoGrn("j1b", 200, 40000, 150);
+  r = await call("POST", "/api/p2p/bills", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, vendorInvoiceNo: "INV-J1B",
+    vendorInvoiceDate: "2026-12-10", postingDate: "2026-12-12", tdsApplicable: false,
+    idempotencyKey: "bill-j1b",
+    items: [{ grnItemId: j1b.grnItemId, qty: "150", unitPricePaise: 40500 }] } });
+  const j1bBillId = r.json.bill.id;
+  ok("J.1b draft willBlock PRICE variance 750 gross 71685", r.status === 201
+    && r.json.willBlock === true && r.json.bill.variancePaise === 75000
+    && r.json.bill.grossPaise === 7168500);
+  r = await call("POST", `/api/p2p/bills/${j1bBillId}/post`, { cookie: approver.cookie, body: {} });
+  ok("J.1b POSTED_BLOCKED with PRICE reason", r.status === 200
+    && r.json.bill.status === "POSTED_BLOCKED" && r.json.bill.blockReasons.includes("PRICE"));
+  r = await call("GET", "/api/p2p/bills/open-for-payment?companyId=co1", { cookie: auditor.cookie });
+  ok("blocked bill excluded from open-for-payment", !r.json.rows.some((x) => x.id === j1bBillId));
+  r = await call("POST", `/api/p2p/bills/${j1bBillId}/release`,
+    { cookie: approver.cookie, body: { reason: "rate approved" } });
+  ok("poster cannot release own blocked bill SoD 403", r.status === 403);
+  r = await call("POST", `/api/p2p/bills/${j1bBillId}/release`,
+    { cookie: maker.cookie, body: { reason: "x" } });
+  ok("maker cannot release blocked bill 403", r.status === 403);
+  // second approver via admin login
+  const adm = await login("admin@x.in");
+  r = await call("POST", `/api/p2p/bills/${j1bBillId}/release`,
+    { cookie: adm.cookie, body: { reason: "Rate revision approved by purchase head" } });
+  ok("admin releases blocked bill with reason", r.status === 200 && r.json.bill.status === "RELEASED"
+    && !!r.json.bill.releaseReason);
+
+  // J.2: WO 10,00,000, RA SES 2,00,000, retention 5%, advance recovery 20,000,
+  // TDS 2% on base 1,80,000 = 3,600, net 2,02,400
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, docType: "PO-PRJ", projectId: "proj-j2",
+    idempotencyKey: "po-j2",
+    items: [{ qty: "1", uom: "JOB", deliveryDate: "2027-03-31", netPricePaise: 100000000,
+      gstRatePercent: "18", accountAssignmentCat: "PROJECT", projectId: "proj-j2",
+      shortText: "RCC work order J2" }] } });
+  console.log("EVIDENCE J.2 PO:", r.status, JSON.stringify(r.json));
+  const j2PoId = r.json.po.id, j2PoItemId = r.json.po.items[0].id;
+  await call("POST", `/api/p2p/po/${j2PoId}/submit`, { cookie: maker.cookie, body: {} });
+  await call("POST", `/api/p2p/po/${j2PoId}/approve`, { cookie: approver.cookie, body: {} });
+  r = await call("POST", "/api/p2p/ses", { cookie: maker.cookie, body: { companyId: "co1",
+    branchId: puneId, docType: "SES-RA", periodFrom: "2026-12-01", periodTo: "2026-12-15",
+    measurementRef: "MB-J2", docDate: "2026-12-15", postingDate: "2026-12-15",
+    idempotencyKey: "ses-j2",
+    items: [{ poItemId: j2PoItemId, thisQty: "0.2", ratePaise: 100000000 }] } });
+  const j2SesId = r.json.ses.id, j2SesItemId = r.json.ses.items[0].id;
+  ok("J.2 RA SES value Rs2,00,000", r.status === 201 && r.json.ses.totalValuePaise === 20000000);
+  await call("POST", `/api/p2p/ses/${j2SesId}/submit`, { cookie: maker.cookie, body: {} });
+  await call("POST", `/api/p2p/ses/${j2SesId}/certify`, { cookie: checker.cookie, body: {} });
+  await call("POST", `/api/p2p/ses/${j2SesId}/accept`, { cookie: approver.cookie, body: {} });
+  r = await call("POST", `/api/p2p/ses/${j2SesId}/post`, { cookie: maker.cookie, body: {} });
+  ok("J.2 SES posted", r.status === 200 && r.json.ses.status === "POSTED");
+  r = await call("POST", "/api/p2p/bills", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, vendorInvoiceNo: "RA-J2-1",
+    vendorInvoiceDate: "2026-12-15", postingDate: "2026-12-16",
+    retentionPercent: "5", advanceRecoveryPaise: 2000000, idempotencyKey: "bill-j2",
+    items: [{ sesItemId: j2SesItemId, qty: "0.2", unitPricePaise: 100000000 }] } });
+  console.log("EVIDENCE J.2 bill draft:", r.status, JSON.stringify(r.json.bill));
+  const j2BillId = r.json.bill.id;
+  ok("J.2 bill gross 236000 retention 10000 TDS base 180000 TDS 3600 net 202400",
+    r.status === 201 && r.json.bill.grossPaise === 23600000
+    && r.json.bill.retentionPaise === 1000000 && r.json.bill.tdsBasePaise === 18000000
+    && r.json.bill.tdsPaise === 360000 && r.json.bill.netPayablePaise === 20240000);
+  r = await call("POST", `/api/p2p/bills/${j2BillId}/post`, { cookie: maker.cookie, body: {} });
+  const j2Lines = store.journalLines.filter((l) => l.voucherId === r.json.bill.voucherId);
+  ok("J.2 posted journal Dr GRNI 200000 Input GST 36000 Cr Payables 202400 Retention 10000 Advance 20000 TDS 3600",
+    r.status === 200 && r.json.bill.status === "POSTED"
+    && j2Lines.some((l) => /GRNI/.test(j1Name(l.ledgerId)) && l.debitPaise === 20000000)
+    && j2Lines.some((l) => j1Name(l.ledgerId) === "Input CGST" && l.debitPaise === 1800000)
+    && j2Lines.some((l) => j1Name(l.ledgerId) === "Trade Payables" && l.creditPaise === 20240000)
+    && j2Lines.some((l) => j1Name(l.ledgerId) === "Retention Payable" && l.creditPaise === 1000000)
+    && j2Lines.some((l) => j1Name(l.ledgerId) === "Vendor Advance" && l.creditPaise === 2000000)
+    && j2Lines.some((l) => j1Name(l.ledgerId) === "TDS Payable" && l.creditPaise === 360000));
+  r = await call("GET", "/api/p2p/retention?companyId=co1", { cookie: auditor.cookie });
+  ok("retention ledger HELD Rs10,000", r.status === 200
+    && r.json.rows.some((x) => x.billId === j2BillId && x.amountPaise === 1000000 && x.status === "HELD"));
+
+  // RCM + blocked ITC 17(5): NPO bill, GST to RCM payable, blocked to cost
+  r = await call("POST", "/api/p2p/bills", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, docType: "BILL-RCM",
+    vendorInvoiceNo: "RCM-1", vendorInvoiceDate: "2026-12-10", postingDate: "2026-12-12",
+    tdsApplicable: false, idempotencyKey: "bill-rcm",
+    items: [{ shortText: "GTA freight", qty: "1", unitPricePaise: 10000000,
+      gstRatePercent: "18", itcEligibility: "blocked_17_5",
+      accountAssignmentCat: "COST_CENTRE" }] } });
+  const rcmBillId = r.json.bill.id;
+  ok("RCM bill gross excludes GST, rcmGst 18000 blocked 18000", r.status === 201
+    && r.json.bill.grossPaise === 10000000 && r.json.bill.rcmGstPaise === 1800000
+    && r.json.bill.blockedGstPaise === 1800000 && r.json.bill.eligibleGstPaise === 0);
+  r = await call("POST", `/api/p2p/bills/${rcmBillId}/post`, { cookie: maker.cookie, body: {} });
+  const rcmLines = store.journalLines.filter((l) => l.voucherId === r.json.bill.voucherId);
+  ok("RCM journal Cr GST RCM Payable 18000, blocked ITC Dr cost, Cr Payables 100000",
+    r.status === 200
+    && rcmLines.some((l) => j1Name(l.ledgerId) === "GST RCM Payable" && l.creditPaise === 1800000)
+    && rcmLines.some((l) => /Price Variance/.test(j1Name(l.ledgerId)) && l.debitPaise === 1800000)
+    && rcmLines.some((l) => j1Name(l.ledgerId) === "Trade Payables" && l.creditPaise === 10000000));
+
+  // J.5a retroactive + LDC split; J.5b incremental (NPO bills, GST 0)
+  const mkVendor = async (tag, extra) => {
+    let x = await call("POST", "/api/p2p/vendors", { cookie: maker.cookie, body: {
+      ...vendorBody, idempotencyKey: "vend-" + tag, name: "Vendor " + tag,
+      gstRegistrationType: "unregistered", gstin: undefined, ...extra } });
+    const id = x.json.vendor.id;
+    await call("POST", `/api/p2p/vendors/${id}/approve`, { cookie: checker.cookie, body: {} });
+    return id;
+  };
+  const ldcVendorId = await mkVendor("ldc", { lowerDeductionCertNo: "LDC-2026-1",
+    lowerDeductionRatePercent: "0.5", lowerDeductionLimitPaise: 4000000,
+    lowerDeductionValidFrom: "2026-04-01", lowerDeductionValidTo: "2027-03-31" });
+  await call("POST", "/api/p2p/config/tds-sections", { cookie: approver.cookie, body: {
+    companyId: "co1", section: "194J", ratePercent: "2", thresholdPaise: 10000000,
+    thresholdMode: "RETROACTIVE", effectiveFrom: "2026-04-01" } });
+  const npoBill = async (vid, inv, basicPaise, extra = {}) => {
+    let x = await call("POST", "/api/p2p/bills", { cookie: maker.cookie, body: {
+      companyId: "co1", vendorId: vid, branchId: puneId, docType: "BILL-NPO",
+      vendorInvoiceNo: inv, vendorInvoiceDate: "2026-12-10", postingDate: "2026-12-12",
+      idempotencyKey: "bill-" + inv,
+      items: [{ shortText: "Professional service", qty: "1", unitPricePaise: basicPaise,
+        gstRatePercent: "0", accountAssignmentCat: "COST_CENTRE" }], ...extra } });
+    const id = x.json.bill.id;
+    x = await call("POST", `/api/p2p/bills/${id}/post`, { cookie: maker.cookie, body: {} });
+    return x;
+  };
+  r = await npoBill(ldcVendorId, "LDC-1", 6000000, { tdsSection: "194J" });
+  ok("J.5a first bill 60000 below threshold TDS 0", r.status === 200 && r.json.bill.tdsPaise === 0);
+  r = await npoBill(ldcVendorId, "LDC-2", 5000000, { tdsSection: "194J" });
+  console.log("EVIDENCE J.5a second bill:", r.status, JSON.stringify(r.json.bill.tdsBreakup));
+  ok("J.5a retroactive cum 110000: LDC 40000x0.5%=200 + 70000x2%=1400 total 1600, 2 breakup rows",
+    r.status === 200 && r.json.bill.tdsPaise === 160000
+    && r.json.bill.tdsBreakup.length === 2
+    && r.json.bill.tdsBreakup.some((x) => x.rateType === "LDC" && x.taxPaise === 20000)
+    && r.json.bill.tdsBreakup.some((x) => x.rateType === "NORMAL" && x.taxPaise === 140000));
+  const incVendorId = await mkVendor("inc", {});
+  await call("POST", "/api/p2p/config/tds-sections", { cookie: approver.cookie, body: {
+    companyId: "co1", section: "194Q", ratePercent: "0.1", thresholdPaise: 500000000,
+    thresholdMode: "INCREMENTAL", effectiveFrom: "2026-04-01" } });
+  r = await npoBill(incVendorId, "INC-1", 400000000, { tdsSection: "194Q" });
+  ok("J.5b first bill 40,00,000 below threshold TDS 0", r.status === 200 && r.json.bill.tdsPaise === 0);
+  r = await npoBill(incVendorId, "INC-2", 200000000, { tdsSection: "194Q" });
+  ok("J.5b incremental excess 10,00,000 x 0.1% = 1000", r.status === 200
+    && r.json.bill.tdsPaise === 100000);
+  // reverse restores invoiced qty
+  r = await call("POST", `/api/p2p/bills/${j1BillId}/reverse`,
+    { cookie: approver.cookie, body: { reason: "wrong invoice" } });
+  ok("bill reverse restores GRN invoiced qty 0", r.status === 200
+    && r.json.bill.status === "REVERSED"
+    && store.p2pGrnItems.find((i) => i.id === j1.grnItemId).invoicedQty === "0");
+
   ok("audit chain verifies incl. P2P events", verifyAuditChain(store.auditLog).ok
     && store.auditLog.some((a) => a.action === "p2p.vendor.create")
     && !JSON.stringify(store.auditLog).includes("50100123456789"));
   const rep = reports(store, "co1");
-  ok("whole-DB Dr = Cr after GRN/SES GL postings",
+  ok("whole-DB Dr = Cr after GRN/SES/Bill GL postings",
     rep.trialBalance.totalDebitPaise === rep.trialBalance.totalCreditPaise);
   server.close();
   console.log(`\n${pass} passed, ${failures.length} failed`);

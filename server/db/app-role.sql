@@ -62,3 +62,7 @@ GRANT SELECT, INSERT, UPDATE ON grn_header, grn_item, ses_header, ses_item,
   ses_measurements, inventory_stock_summary, inventory_ledger TO app_user;
 REVOKE DELETE ON grn_header, grn_item, ses_header, ses_item,
   ses_measurements, inventory_stock_summary, inventory_ledger FROM app_user;
+
+-- P5 tables (schema v7)
+GRANT SELECT,INSERT,UPDATE ON p2p_tds_sections, bill_header, bill_item, bill_tds_breakup, retention_ledger TO app_user;
+REVOKE DELETE ON p2p_tds_sections, bill_header, bill_item, bill_tds_breakup, retention_ledger FROM app_user;
