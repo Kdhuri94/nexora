@@ -2774,9 +2774,9 @@ function initSidebar() {
     const btn = $("#sbCollapse");
     if (btn) { btn.setAttribute("aria-expanded", String(!on));
       btn.setAttribute("aria-label", on ? "Expand sidebar" : "Collapse sidebar"); }
-    if (savePref) { try { localStorage.setItem("nexora-sidebar-collapsed", on ? "1" : "0"); } catch { /* UI pref only */ } }
+    if (savePref) { try { localStorage.setItem("nexora-sidebar-rail-v116", on ? "1" : "0"); } catch { /* UI pref only */ } }
   };
-  try { setCollapsed(localStorage.getItem("nexora-sidebar-collapsed") === "1", false); } catch { /* ignore */ }
+  try { setCollapsed(localStorage.getItem("nexora-sidebar-rail-v116") !== "0", false); } catch { setCollapsed(true, false); } /* v11.6: Muse icon rail is the default */
   $("#sbCollapse")?.addEventListener("click", () =>
     setCollapsed(!document.body.classList.contains("sb-collapsed"), true));
   const backdrop = $("#sbBackdrop"), menuBtn = $("#sbMenuBtn");

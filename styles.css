@@ -1612,3 +1612,111 @@ body.sb-collapsed .brand-tile{width:36px;height:36px;flex-basis:36px}
 /* v11.5 fix: no dark legacy tiles inside cream sidebar */
 .shell .sidebar .nav-icon{background:none;border:0;box-shadow:none}
 .shell .sidebar #sbCompany{background-color:#edeae0!important;color:#3f3e3a!important;border-color:#ddd8c9!important}
+
+/* ===== v11.6 Muse dark interface: flat black bg + narrow icon rail ===== */
+/* Full background: flat near-black, full-bleed shell (no inset frame) */
+html,body{background:#0a0a0a!important}
+body{padding:0!important}
+.shell{max-width:none!important;margin:0!important;border:0!important;border-radius:0!important;
+  background:#0a0a0a!important;box-shadow:none!important;min-height:100dvh}
+.main{background:#0a0a0a!important;border-radius:0!important;min-height:100dvh}
+/* Sidebar base (expanded): flat black, hairline right border, white text */
+.shell .sidebar{
+  --sb-bg1:#0a0a0a;--sb-bg2:#0a0a0a;--sb-border:#262626;
+  --sb-text:#e5e5e5;--sb-text-strong:#fafafa;--sb-muted:#737373;
+  --sb-hover:#1c1c1c;--sb-active:#262626;
+  width:240px;min-width:240px;margin:0;top:0;height:100dvh;border-radius:0;
+  background:#0a0a0a!important;border:0;border-right:1px solid #262626;
+  color:#e5e5e5;box-shadow:none;padding:16px 12px 12px}
+[data-theme="light"] .shell .sidebar{background:#0a0a0a!important;border-right-color:#262626}
+.shell .sidebar .brand{border-bottom:1px solid #262626}
+.brand-tile{background:#262626;border:0;box-shadow:none;border-radius:50%}
+.brand-tile stop{stop-color:#fafafa}
+.shell .sidebar .brand-text strong{color:#fafafa}
+.shell .sidebar .brand-text small{color:#a3a3a3}
+.shell .sidebar #sbCompany{background-color:#171717!important;color:#e5e5e5!important;border-color:#262626!important}
+.sb-collapse{border:0;color:#e5e5e5;background:transparent}
+.sb-collapse:hover{background:#1c1c1c;color:#fafafa}
+.sb-search{background:#171717;border-color:#262626}
+.sb-search:focus-within{border-color:#404040;box-shadow:none}
+.sb-search .nav-icon{color:#a3a3a3}
+.sb-search input{color:#fafafa}
+.sb-search input::placeholder{color:#737373}
+.sb-search kbd{color:#a3a3a3;border-color:#333;background:#262626}
+.shell .sidebar .nav-label{color:#737373}
+.shell .sidebar .nav{color:#e5e5e5;border-color:transparent}
+.shell .sidebar .nav .nav-icon{color:#e5e5e5;background:none;border:0;box-shadow:none}
+.shell .sidebar .nav:hover{background:#1c1c1c;color:#fafafa}
+.shell .sidebar .nav:hover .nav-icon{color:#fafafa}
+.shell .sidebar .nav.active{background:#262626;border-color:transparent;color:#fafafa;box-shadow:none}
+.shell .sidebar .nav.active .nav-icon{color:#fafafa}
+.nav-chev{color:#737373}
+.shell .sidebar .nav>.nav-pill{background:#262626;border-color:#333;color:#d4d4d4}
+.shell .sidebar .nav>.nav-pill-pending{background:#262626;border-color:#333;color:#a3e635}
+.shell .sidebar .nav>.sb-mcp{background:#262626;border-color:#333;color:#a3e635}
+.sb-no-results{color:#737373}
+.sb-nav:hover{scrollbar-color:#333 transparent}
+.sb-nav:hover::-webkit-scrollbar-thumb{background:#333}
+.sidebar-foot{border-top:1px solid #262626}
+.sb-user{color:#e5e5e5}
+.sb-user:hover{background:#1c1c1c}
+.shell .sidebar .avatar{background:#262626;border:0;color:#fafafa}
+.sb-presence{border-color:#0a0a0a}
+.sb-user-text strong{color:#fafafa}
+.sb-user-text small{color:#a3a3a3}
+.sb-pill{background:#262626;border-color:#333;color:#d4d4d4}
+/* Collapsed = Muse icon rail: 72px, white outline icons, grey circle active */
+body.sb-collapsed .shell .sidebar{width:72px;min-width:72px;padding:18px 0 14px}
+body.sb-collapsed .shell .sidebar .brand{flex-direction:column;align-items:center;gap:14px;
+  padding:0 0 14px;border-bottom:0}
+body.sb-collapsed .brand-tile{width:46px;height:46px;flex-basis:46px}
+body.sb-collapsed .brand-tile svg{width:24px;height:24px}
+body.sb-collapsed .sb-collapse{width:40px;height:40px;flex-basis:40px;border-radius:50%}
+body.sb-collapsed .sb-collapse svg{width:20px;height:20px}
+body.sb-collapsed .shell .sidebar .sb-nav{padding:4px 0}
+body.sb-collapsed .shell .sidebar .nav-label{display:block!important;font-size:0;line-height:0;
+  height:1px;background:#262626;margin:12px 18px;padding:0}
+body.sb-collapsed .shell .sidebar .sb-nav .nav-label:first-child{margin-top:6px}
+body.sb-collapsed .shell .sidebar .nav{width:48px;height:48px;margin:3px auto;padding:0;
+  border-radius:50%;justify-content:center;overflow:visible}
+body.sb-collapsed .shell .sidebar .nav .nav-icon{width:23px;height:23px;flex-basis:23px;
+  color:#fafafa;stroke-width:1.7}
+body.sb-collapsed .shell .sidebar .nav:hover{background:#1c1c1c}
+body.sb-collapsed .shell .sidebar .nav.active{background:#262626}
+body.sb-collapsed .shell .sidebar .nav:hover::after,body.sb-collapsed .sb-user:hover::after{
+  background:#262626;color:#fafafa;border:0;border-radius:8px;padding:7px 11px;
+  font-size:13px;font-weight:500;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+body.sb-collapsed .sidebar-foot{border-top:0;padding-top:6px}
+body.sb-collapsed .shell .sidebar .sidebar-bottom{justify-content:center}
+body.sb-collapsed .sb-user{flex:0 0 auto;padding:0;border-radius:50%}
+body.sb-collapsed .shell .sidebar .avatar{width:42px;height:42px;flex-basis:42px}
+body.sb-collapsed .shell .sidebar .avatar .nav-icon{width:21px;height:21px;color:#fafafa}
+/* Right floating AI / book icons: same flat black + white outline */
+.rail-action{background:#0a0a0a;border:1px solid #262626;color:#fafafa;box-shadow:none}
+.rail-action:hover,.rail-action:focus-visible{background:#1c1c1c;box-shadow:none;transform:none}
+.rail-action svg{stroke:#fafafa!important}
+.rail-tooltip{background:#262626;border:0;color:#fafafa}
+/* Mobile drawer stays expanded-label dark panel */
+@media(max-width:900px){
+  .shell .sidebar{width:min(260px,86vw);min-width:0;height:100dvh;border-radius:0 16px 16px 0}
+  body.sb-collapsed .shell .sidebar{width:min(260px,86vw);min-width:0;padding:16px 12px 12px}
+  body.sb-collapsed .shell .sidebar .nav-label{display:block!important;font-size:10px;line-height:normal;
+    height:auto;background:none;margin:11px 4px 4px}
+  body.sb-collapsed .shell .sidebar .nav{width:auto;height:34px;margin:0 0 1px;padding:0 7px;
+    border-radius:9px;justify-content:flex-start}
+  body.sb-collapsed .shell .sidebar .nav .nav-icon{width:16px;height:16px;flex-basis:16px}
+  .sb-menu-btn{background:#171717;border:1px solid #333;color:#fafafa;box-shadow:0 10px 28px rgba(0,0,0,.5)}
+}
+/* v11.6b: hide footer pills in rail; flatten content surfaces to Muse greys */
+body.sb-collapsed .sb-pill{display:none!important}
+.metric,.stat,.panel,.card,.module-card,.dash-note-card,.filter-card{
+  background:#111111!important;border:1px solid #262626!important;box-shadow:none!important}
+input,select,textarea,.search-input{background:#171717!important;border-color:#333333!important;color:#fafafa!important}
+thead th{background:#171717!important;color:#d4d4d4!important;border-bottom-color:#262626!important}
+tbody td{border-bottom-color:#1f1f1f!important}
+tbody tr:hover{background:#171717!important}
+.secondary,.icon-btn{background:#171717!important;border-color:#333333!important;color:#fafafa!important}
+tbody tr,tbody tr:nth-child(even){background:transparent!important}
+table{background:transparent!important}
+.kpi-card,.d3-card,.ai-kpi-card,.ai-tools li,.ai-snippet,.overlay-panel{
+  background:#111111!important;border-color:#262626!important;box-shadow:none!important}

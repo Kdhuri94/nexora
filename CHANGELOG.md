@@ -1,3 +1,18 @@
+## v11.6 — Muse dark interface: black bg + icon rail (2026-12-20)
+- Full background flat near-black (#0a0a0a), full-bleed shell (inset
+  frame removed); content surfaces flattened to Muse greys
+  (#111 panels, #171717 inputs, #262626 borders, no navy gradients).
+- Left menu is now the Muse-style narrow icon rail by default:
+  72px black rail, white outline icons, active item in a #262626
+  circle, hairline dividers between groups, N in a grey circle,
+  account avatar at the bottom, hover tooltips. Expand button (or
+  Ctrl/Cmd+K) opens the labelled 240px dark sidebar with search,
+  company selector and real-state badges; choice persists.
+- Right floating AI / Knowledge icons restyled flat black + white.
+- All 14 routes unchanged. Tests: server 36, reports 69, assistant
+  14, log-redaction 10, MCP token 16 — 0 failed. Screenshot-verified
+  headless Chromium (#vouchers, 1366x900).
+
 ## v11.5 — Muse-interface sidebar colours (2026-12-20)
 - Sidebar recoloured like the Muse interface at Kiran's request:
   warm cream panel (#faf9f5 → #f0eee6), warm-grey text, soft
