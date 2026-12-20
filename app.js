@@ -861,6 +861,17 @@ function renderKpis() {
   $("#tdsPayable2").textContent = money(tax.tdsPayable);
   $("#tdsReceivable2").textContent = money(tax.tdsReceivable);
 }
+/* Cash/bank movement of a voucher from its actual Dr/Cr entries, so a
+   Receipt debited to a debtor (or Payment credited to a payable) is not
+   counted as cash flow, and multi-line vouchers are handled. */
+function cashMovement(v) {
+  let inflow = 0, outflow = 0;
+  voucherEntries(v).forEach((e) => {
+    const l = ledgerById(e.ledgerId);
+    if (l && CASH_BANK_GROUPS.has(l.group)) { inflow += e.debit; outflow += e.credit; }
+  });
+  return { inflow: round2(inflow), outflow: round2(outflow), net: round2(inflow - outflow) };
+}
 /* v12.0 bento dashboard: every figure from real local books. */
 function renderBento() {
   const esc = (x)=>String(x).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -874,11 +885,12 @@ function renderBento() {
     months.push({ key: `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`,
       label: d.toLocaleDateString("en-IN",{month:"short"}), net: 0 });
   }
-  dashBaseVouchers().forEach((v) => {
+  /* Respect the period filter like every other bento card (v12.2 audit:
+     previously the trend ignored it and could disagree with the bar
+     chart below). Company/project filter is already in dashVouchers(). */
+  vouchers.forEach((v) => {
     const m = months.find((x) => x.key === String(v.date).slice(0,7));
-    if (!m) return;
-    if (v.type === "Receipt") m.net += netOf(v);
-    if (v.type === "Payment") m.net -= netOf(v);
+    if (m) m.net += cashMovement(v).net;
   });
   const vals = months.map((m)=>m.net);
   const max = Math.max(1,...vals), min = Math.min(0,...vals), span=(max-min)||1;
@@ -910,11 +922,20 @@ function renderBento() {
   };
   const byProject = new Map(), byLedger = new Map();
   vouchers.forEach((v)=>{
-    const val = Math.abs(netOf(v));
+    /* Project value = net voucher value; multi-line vouchers use total
+       debit (their amount field alone understates the entry). */
+    const entries = voucherEntries(v);
+    const val = (Array.isArray(v.lines) && v.lines.length)
+      ? entries.reduce((s,e)=>s+e.debit,0) : Math.abs(netOf(v));
     const pn = projectById(v.projectId)?.name || "No project";
     byProject.set(pn,(byProject.get(pn)||0)+val);
-    [v.debitLedgerId,v.creditLedgerId].forEach((id)=>{
-      const n = ledgerById(id)?.name; if(n) byLedger.set(n,(byLedger.get(n)||0)+val);
+    /* Ledger movement = actual Dr+Cr per entry (v12.2 audit: previously
+       the net incl. GST/TDS was credited to income/expense ledgers, e.g.
+       Service Income showed Rs 2.45L for Rs 2.27L of credits, and tax /
+       multi-line ledgers were missing entirely). */
+    entries.forEach((e)=>{
+      const n = ledgerById(e.ledgerId)?.name;
+      if(n) byLedger.set(n,(byLedger.get(n)||0)+e.debit+e.credit);
     });
   });
   rank([...byProject].map(([name,value])=>({name,value})),"#bentoProjects","#bentoProjectsEmpty");
@@ -929,19 +950,30 @@ function renderBento() {
     <circle cx="64" cy="64" r="52" fill="none" stroke="#262626" stroke-width="11"/>
     <circle cx="64" cy="64" r="52" fill="none" stroke="#fafafa" stroke-width="11" stroke-linecap="round"
       stroke-dasharray="${(circ*shown/100).toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 64 64)"/>
-    <text x="64" y="62" text-anchor="middle" fill="#fafafa" font-size="24" font-weight="700">${margin.toFixed(1)}%</text>
+    <text x="64" y="62" text-anchor="middle" fill="#fafafa" font-size="24" font-weight="700">${fig.income===0 ? "—" : margin.toFixed(1)+"%"}</text>
     <text x="64" y="82" text-anchor="middle" fill="#8a8a8a" font-size="10">MARGIN</text></svg>`;
   $("#bentoRing").setAttribute("aria-label",`Profit margin ${margin.toFixed(1)} percent`);
   $("#bentoRingNote").textContent = fig.income===0 ? "No income in this period yet."
     : `${moneyShort(fig.profit)} profit on ${moneyShort(fig.income)} income`;
 
-  $("#bentoFootprint").textContent = `${state.companies.length} companies · ${state.projects.length} projects`;
+  /* Footprint respects the company/project filter and excludes deleted
+     masters (v12.2 audit: previously always showed global totals). */
+  const fCompany = $("#dashCompanyFilter").value, fProject = $("#dashProjectFilter").value;
+  const footCompanies = state.companies.filter((c)=>!c.deleted && (!fCompany || c.id===fCompany)).length;
+  const footProjects = state.projects.filter((p)=>!p.deleted &&
+    (!fCompany || p.companyId===fCompany) && (!fProject || p.id===fProject)).length;
+  const footLedgers = state.ledgers.filter((l)=>!l.deleted).length;
+  $("#bentoFootprint").textContent = `${footCompanies} companies · ${footProjects} projects`;
   $("#bentoFootStats").innerHTML =
-    `<span><strong>${state.companies.length}</strong> Companies</span>
-     <span><strong>${state.projects.length}</strong> Projects</span>
-     <span><strong>${state.ledgers.length}</strong> Ledgers</span>`;
+    `<span><strong>${footCompanies}</strong> Companies</span>
+     <span><strong>${footProjects}</strong> Projects</span>
+     <span><strong>${footLedgers}</strong> Ledgers</span>`;
 
-  const types = ["Receipt","Payment","Journal","Contra"];
+  /* Mix counts every voucher type present, not only the main four, so
+     shares are of all vouchers in the period (v12.2 audit). */
+  const types = ["Receipt","Payment","Journal","Contra",
+    ...new Set(vouchers.map((v)=>v.type))].filter((t,i,a)=>a.indexOf(t)===i &&
+    (i<4 || vouchers.some((v)=>v.type===t)));
   const counts = types.map((t)=>vouchers.filter((v)=>v.type===t).length);
   const total = Math.max(1,counts.reduce((a,b)=>a+b,0));
   $("#bentoMix").innerHTML = types.map((t,i)=>`<div class="bento-mix-row">
@@ -966,8 +998,9 @@ function renderChart() {
   dashVouchers().forEach((v) => {
     const month = months.find((m) => m.key === String(v.date).slice(0, 7));
     if (!month) return;
-    if (v.type === "Receipt") month.receipts += netOf(v);
-    if (v.type === "Payment") month.payments += netOf(v);
+    const cm = cashMovement(v);
+    if (v.type === "Receipt") month.receipts += cm.inflow;
+    if (v.type === "Payment") month.payments += cm.outflow;
   });
   const max = Math.max(1, ...months.flatMap((m) => [m.receipts, m.payments]));
   const hasData = months.some((m) => m.receipts || m.payments);

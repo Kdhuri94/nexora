@@ -1,3 +1,17 @@
+## v12.2 — Dashboard numbers audit fixes (2026-12-21)
+
+- Top ledgers now use actual Dr+Cr entry movement (was net incl.
+  GST/TDS on income/expense ledgers; tax and multi-line ledgers were
+  missing). Cash-flow trend/bar chart now use real cash/bank entry
+  movement and respect the period filter. Business footprint respects
+  company/project filter and excludes deleted masters. Voucher mix
+  counts all voucher types present. Margin ring shows — when income
+  is zero instead of a misleading 0.0%.
+- Audit evidence: screenshot figures (6M net Rs 2.79L, margin 51.8%,
+  top project Rs 6.12L, mix 6/5/1/1) recomputed exactly from the
+  13 local vouchers; only Top ledgers values change (e.g. Service
+  Income Rs 2.45L -> Rs 2.27L true credits).
+
 ## v12.1 — Bento charts on top of dashboard (2026-12-20)
 
 - Moved the bento finance-overview section (cash-flow trend, top projects, profit margin, footprint, voucher mix, top ledgers) above the KPI cards, directly below the dashboard filters.
