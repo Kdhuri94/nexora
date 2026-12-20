@@ -572,6 +572,12 @@ function p2pSummary(ds, f) {
     .map((g) => [g.ledger.name, g.closingPaise]));
   const docMasters = ds.masters.filter((m) =>
     ["pr", "po", "grn", "vendor-invoice", "purchase"].includes(m.entity));
+  if (ds.p2pDashboard) return { available: true, funnel: ds.p2pDashboard.funnel,
+    kpis: ds.p2pDashboard.kpis, alerts: ds.p2pDashboard.alerts,
+    glBalances: { grniPaise: -(figs["GRNI - Goods Received Not Invoiced"] || 0),
+      tradePayablesPaise: -(figs["Trade Payables"] || figs["Vendor Payable"] || 0),
+      vendorAdvancePaise: figs["Vendor Advance"] || 0 },
+    reason: null };
   return { available: docMasters.length > 0,
     funnel: null,
     glBalances: { grniPaise: -(figs["GRNI - Goods Received Not Invoiced"] || 0),

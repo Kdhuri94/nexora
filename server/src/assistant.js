@@ -45,7 +45,9 @@ function ask(ds,user,question){
  const block=(type,title,data)=>({type,title,...data});
  if(it==="refusal")return{...meta,blocks:[block("status","Read-only",{message:"This assistant is read-only."})]};
  if(it==="unknown")return{...meta,blocks:[block("status","Samajle nahi / I didn't understand",{message:"Try one of these:",chips:CHIPS.slice(0,3)})]};
- if(it==="p2p")return{...meta,blocks:[block("not-available","Not available yet",{message:"P2P documents are not server-side yet (F-29)."})]};
+ if(it==="p2p"){meta.source.push("p2p-dashboard");const d=ds.p2pDashboard;
+   if(d)return{...meta,available:true,blocks:[block("dashboard","P2P dashboard (server-side, F-29 closed for documents)",{data:d})]};
+   return{...meta,available:true,blocks:[block("status","P2P available",{message:"P2P is server-side. Ask with company context for funnel, GRNI, blocked bills and payable ageing."})]};}
  if(it==="project")return{...meta,blocks:[block("not-available","Not available yet",{message:"Project dimension is not on journal lines yet (F-30)."})]};
  if(RESTRICTED.has(it)&&["Maker","Checker"].includes(user.role))
    return{...meta,status:403,blocks:[block("status","Not allowed",{message:"Your role can't view this. Ask an Approver or Auditor."})]};

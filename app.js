@@ -108,7 +108,8 @@ const PURCHASE_TABS = [
   ["serverPr", "Server PR"], ["serverPo", "Server PO"],
   ["serverGrn", "Server GRN"], ["serverSes", "Server SES / RA"], ["serverBills", "Server Bills"],
   ["serverNotes", "Server Notes (DN/CN)"], ["serverPayments", "Server Payments"],
-  ["p2pConfig", "P2P Config"]
+  ["p2pDashboard", "P2P Dashboard"], ["p2pReports", "P2P Reports (17)"],
+  ["p2pWorklists", "P2P Worklists"], ["p2pConfig", "P2P Config"]
 ];
 
 const $ = (sel) => document.querySelector(sel);
@@ -4125,7 +4126,7 @@ function renderPurchase() {
   }
   head.append(actions);
   bodyNode.append(head);
-  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "serverNotes", "serverPayments", "p2pConfig"].includes(purchaseTab)) {
+  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "serverNotes", "serverPayments", "p2pDashboard", "p2pReports", "p2pWorklists", "p2pConfig"].includes(purchaseTab)) {
     renderServerP2P(purchaseTab, bodyNode); return;
   }
   const vendorName = (id) => vendorByIdIn(state, id)?.name || "—";
@@ -4543,6 +4544,124 @@ async function renderServerP2P(tab, bodyNode) {
     return;
   }
 
+
+
+  /* P7: dashboard + 17 reports + worklists + document-flow viewer */
+  if (["p2pDashboard", "p2pReports", "p2pWorklists"].includes(tab)) {
+    const fmtVal = (k, v) => v === null || v === undefined ? "—"
+      : /Paise$/.test(k) && typeof v === "number" ? money(v)
+      : typeof v === "object" ? JSON.stringify(v) : String(v);
+    const genericTable = (rows, empty) => {
+      const cols = [...new Set((rows || []).flatMap((r) => Object.keys(r)))].slice(0, 9);
+      return p2pTable(cols.map((c) => ({ label: c.replace(/([A-Z])/g, " $1").toUpperCase(),
+          right: /Paise$|Percent$|Days$|Qty$/.test(c) })),
+        (rows || []).map((r) => cols.map((c) => fmtVal(c, r[c]))), empty);
+    };
+    if (tab === "p2pDashboard") {
+      const [dR, poR, billR] = await Promise.all([
+        api("/api/p2p/dashboard?companyId=" + encodeURIComponent(companyId), { quiet: true }),
+        api("/api/p2p/po?companyId=" + encodeURIComponent(companyId) + "&pageSize=20", { quiet: true }),
+        api("/api/p2p/bills?companyId=" + encodeURIComponent(companyId) + "&pageSize=20", { quiet: true })]);
+      if (!dR.res.ok) return showErr(dR.data, dR.res);
+      const d = dR.data;
+      status.textContent = "P2P dashboard as of " + d.asOf + " · " + d.booksStatus +
+        " · GRNI tied to GL: " + (d.kpis.grniTied ? "Yes" : "No — see GR/IR report") +
+        " · Payables tied: " + (d.kpis.payableTied ? "Yes" : "No — see vendor ageing");
+      bodyNode.append(el("h3", "", "Funnel PR → PO → GRN/SES → Bill → Payment"));
+      bodyNode.append(genericTable(Object.entries(d.funnel).map(([stage, v]) =>
+        ({ stage: stage.toUpperCase(), count: v.count, amountPaise: v.amountPaise })), "No documents yet."));
+      bodyNode.append(el("h3", "", "KPIs (tie to GL control ledgers)"));
+      bodyNode.append(genericTable(Object.entries(d.kpis).map(([kpi, v]) =>
+        ({ kpi, value: fmtVal(kpi, v) })), "—"));
+      bodyNode.append(el("h3", "", "Alerts"));
+      bodyNode.append(genericTable(Object.entries(d.alerts).map(([alert, count]) =>
+        ({ alert, count })), "No alerts."));
+      bodyNode.append(el("h3", "", "Top vendors by spend"));
+      bodyNode.append(genericTable(d.topVendors, "No bills yet."));
+      bodyNode.append(el("h3", "", "Document flow viewer"));
+      const form = el("div", "form-row");
+      const docOpts = [].concat(
+        (poR.data.rows || []).map((x) => ["PO:" + x.id, "PO " + (x.number || x.tmpNumber)]),
+        (billR.data.rows || []).map((x) => ["BILL:" + x.id, "BILL " + (x.number || x.tmpNumber)]));
+      spField(form, "flowDoc", "Document", "text", "", docOpts.length ? docOpts : [["", "No PO/Bill yet"]]);
+      const btn = el("button", "primary", "Show flow"); btn.type = "button";
+      const out = el("div", "");
+      btn.addEventListener("click", async () => {
+        const [type, id] = spVal("flowDoc").split(":");
+        if (!id) return;
+        const r2 = await api(`/api/p2p/documents/${type}/${id}/flow?companyId=` +
+          encodeURIComponent(companyId), { quiet: true });
+        if (!r2.res.ok) return showErr(r2.data, r2.res);
+        out.innerHTML = "";
+        out.append(el("p", "muted", r2.data.nodes.map((n) =>
+          n.type + " " + n.number + " (" + n.status + ")").join("  →  ")));
+        out.append(genericTable(r2.data.nodes, "No linked documents."));
+        (r2.data.warnings || []).forEach((w) => out.append(el("p", "muted small-note", "⚠ " + w)));
+      });
+      form.append(btn); bodyNode.append(form, out);
+      return;
+    }
+    if (tab === "p2pWorklists") {
+      const r = await api("/api/p2p/worklists?companyId=" + encodeURIComponent(companyId), { quiet: true });
+      if (!r.res.ok) return showErr(r.data, r.res);
+      status.textContent = "My queue (" + r.data.role + "): " + r.data.myQueueCount +
+        " actionable (own documents excluded — SoD)";
+      bodyNode.append(el("h3", "", "Queue counts"));
+      bodyNode.append(genericTable(Object.entries(r.data.counts).map(([queue, count]) =>
+        ({ queue, count })), "All clear."));
+      bodyNode.append(el("h3", "", "My queue"));
+      bodyNode.append(genericTable((r.data.myQueue || []).map((x) => ({
+        kind: x.kind, number: x.number, status: x.status, action: x.action,
+        amountPaise: x.amountPaise })), "Nothing waiting for your role."));
+      for (const [queue, items] of Object.entries(r.data.queues)) {
+        if (!items.length) continue;
+        bodyNode.append(el("h3", "", queue + " (" + items.length + ")"));
+        bodyNode.append(genericTable(items.map((x) => ({ kind: x.kind, number: x.number,
+          status: x.status, action: x.action, amountPaise: x.amountPaise,
+          actionableFor: (x.actionableFor || []).join("/") })), "—"));
+      }
+      return;
+    }
+    /* p2pReports */
+    const listR = await api("/api/p2p/reports?companyId=" + encodeURIComponent(companyId), { quiet: true });
+    if (!listR.res.ok) return showErr(listR.data, listR.res);
+    const form = el("div", "form-row");
+    spField(form, "reportKey", "Report (17)", "text", "po-register",
+      (listR.data.reports || []).map((r) => [r.key, r.title]));
+    spField(form, "reportAsOf", "As of", "date", "");
+    const btn = el("button", "primary", "Run report"); btn.type = "button";
+    const out = el("div", "");
+    const run = async () => {
+      const key = spVal("reportKey");
+      const qs = "?companyId=" + encodeURIComponent(companyId) + "&pageSize=200" +
+        (spVal("reportAsOf") ? "&asOf=" + spVal("reportAsOf") : "");
+      const r2 = await api("/api/p2p/reports/" + key + qs, { quiet: true });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      const d = r2.data;
+      status.textContent = d.title + " · as of " + d.asOf + " · rows " +
+        d.pagination.totalRows + " · " + d.booksStatus;
+      out.innerHTML = "";
+      if (d.tieOut) out.append(el("p", "muted small-note",
+        "GL tie-out: " + d.tieOut.label + " — report " + money(d.tieOut.reportPaise) +
+        " vs GL " + money(d.tieOut.glPaise) + " · " +
+        (d.tieOut.tied ? "TIED ✓" : "difference " + money(d.tieOut.differencePaise))));
+      (d.tieOuts || []).forEach((t) => out.append(el("p", "muted small-note",
+        "GL tie-out: " + t.label + " — " + (t.tied ? "TIED ✓" : "difference " + money(t.differencePaise)))));
+      if (d.note) out.append(el("p", "muted small-note", d.note));
+      out.append(el("h3", "", "Totals"));
+      out.append(genericTable([Object.fromEntries(Object.entries(d.totals || {})
+        .filter(([, v]) => typeof v !== "object"))], "—"));
+      out.append(genericTable(d.rows, "No rows for this report yet."));
+      if (d.vendorPerformance) { out.append(el("h3", "", "Vendor delivery performance"));
+        out.append(genericTable(d.vendorPerformance, "—")); }
+      if (d.byMonth) { out.append(el("h3", "", "By month")); out.append(genericTable(d.byMonth, "—")); }
+      if (d.bySection) { out.append(el("h3", "", "By section")); out.append(genericTable(d.bySection, "—")); }
+    };
+    btn.addEventListener("click", run);
+    form.append(btn); bodyNode.append(form, out);
+    await run();
+    return;
+  }
 
   if (tab === "serverPr" || tab === "serverPo") {
     const isPr = tab === "serverPr";

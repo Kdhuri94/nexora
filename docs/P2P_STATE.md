@@ -162,3 +162,23 @@
   approval. After deploy logs show schema_migrations v8: delete
   MIGRATE_DATABASE_URL + APP_DB_PASSWORD; owner credential rotation
   still pending (deferred by Kiran).
+
+## P7 — Reports / worklists / dashboard / flow / AI (DONE, awaiting P8 approval)
+- `server/src/p2p-reports.js`: all 17 master-spec §17.1 reports server-side, read-only,
+  integer paise, filters company/branch/vendor/from/to/asOf, pagination, CSV (formula-guarded).
+  GL tie-outs: GR/IR vs GRNI, vendor ageing vs Trade Payables, ITC register vs Input GST,
+  TDS vs TDS Payable, retention/advances vs their ledgers — tied flag + difference, never forced.
+- Worklists: vendor/master/PR/PO/SES/blocked-bill/note/payment/overdue/MSME/Rule-37 queues;
+  myQueue by role, own documents excluded (SoD).
+- Dashboard: funnel PR→PO→GRN/SES→Bill→Payment, KPIs (open PO, GRNI+GL tied, payable+GL tied,
+  blocked, MSME overdue, retention, advances, spend, inventory), ageing buckets, top vendors, alerts.
+- Document flow: full connected chain incl. GRN/SES/NOTE/PAYMENT, edges + open-item warnings.
+- AI assistant: P2P intent available:true with server dashboard block (F-29 closed for documents);
+  reports p2p-summary available:true with funnel/KPIs.
+- Frontend v10.2: Purchase → P2P Dashboard / P2P Reports (17) / P2P Worklists + flow viewer.
+- Tests: P2P 154 (16 new), server 36, reports 69, assistant 10, log-redaction 10 — 0 failed.
+  Evidence: GRNI report ₹5,19,600 = GL (tied), payable open ₹65,36,485 = GL (tied).
+- Gaps: reports compute in-process over loaded store (1-lakh perf = P8 EXPLAIN/SQL aggregation);
+  CSV capped 500 rows; MSME/Rule-37 statutory wording VERIFY WITH CA; logged-in browser NOT VERIFIED.
+- Next: P8 ONLY on explicit approval (legacy migration wizard, remove old local forms,
+  perf, full QA, final docs). STOP.

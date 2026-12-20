@@ -15,7 +15,7 @@ async function main(){
  const R=require("./src/reports");const ds=R.datasetFromStore(store,co.id);ds.viewer={id:admin.id,role:"Admin"};
  ok("ebitda both",A.ask(ds,admin,"EBITDA this month").blocks[0].items.length>=2);
  ok("unknown chips",A.ask(ds,admin,"xyzzy").blocks[0].chips.length===3);
- ok("p2p not available F-29",/F-29/.test(A.ask(ds,admin,"P2P funnel").blocks[0].message));
+ ok("p2p available true",A.ask(ds,admin,"P2P funnel").available===true);
  ok("project F-30",/F-30/.test(A.ask(ds,admin,"project-wise profit").blocks[0].message));
  ok("refusal",/read-only/.test(A.ask(ds,admin,"approve voucher").blocks[0].message));
  ok("maker ebitda 403",A.ask(ds,maker,"EBITDA").status===403);

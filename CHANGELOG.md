@@ -120,3 +120,8 @@ npx lighthouse http://localhost:8000/ --only-categories=accessibility --output=j
 # colour-blind: Chrome DevTools > Rendering > Emulate vision deficiencies
 # keyboard: Tab through login, New voucher form, Reports with no mouse
 ```
+
+## v10.2 — P7 P2P reports/dashboard/worklists
+- 17 server P2P reports with GL tie-outs (GRNI, payables, ITC, TDS, retention/advances), CSV export.
+- P2P dashboard funnel/KPIs/alerts, role worklists (SoD own-doc exclusion), full document-flow viewer.
+- AI assistant + reports p2p-summary: P2P available:true (server-side).

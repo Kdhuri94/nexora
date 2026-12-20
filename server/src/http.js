@@ -13,6 +13,7 @@ const reportLib = require("./reports");
 const searchLib = require("./search");
 const assistantLib = require("./assistant");
 const p2pLib = require("./p2p");
+const p2pReports = require("./p2p-reports");
 
 function createUser(store, actor, { email, name, password, role, companyIds = [], mustChangePassword = false }) {
   validatePassword(password);
@@ -236,6 +237,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           ? await reportLib.fetchDataset(pool, companyId, { audit: name === "verify" })
           : reportLib.datasetFromStore(store, companyId);
         ds.viewer = { id: user.id, role: user.role };
+        if (name === "p2p-summary") { try { p2pLib.ensureP2P(store); ds.p2pDashboard = p2pReports.dashboard(store, companyId, {}); } catch (_) {} }
         const result = build(ds, filters);
         const framework = normalizeFramework(ds.framework);
         const meta = { report: name, companyId, source: ds.source,
@@ -294,6 +296,7 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
         const ds = pool ? await reportLib.fetchDataset(pool, companyId, {}) : reportLib.datasetFromStore(store, companyId);
         if (!pool) ds.auditLog = store.auditLog;
         ds.viewer = { id: user.id, role: user.role };
+        try { p2pLib.ensureP2P(store); ds.p2pDashboard = p2pReports.dashboard(store, companyId, {}); } catch (_) {}
         const result = assistantLib.ask(ds, user, String(body.question || ""));
         store.audit(user, "assistant.ask", "assistant", companyId, null, { intent: result.intent, source: result.source });
         return send(req, res, result.status || 200, result);
@@ -815,10 +818,43 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           needCompany(row.companyId);
           return send(req, res, 200, p2pLib.releaseRetention(store, user, row.id, body));
         }
-        if ((m = path.match(/^\/api\/p2p\/documents\/(PR|PO|BILL|NOTE|PAYMENT)\/([^/]+)\/flow$/)) && req.method === "GET") {
-          user = auth(req, "p2p:read"); docGate();
+        /* P7: 17 reports + worklists + dashboard + full doc flow */
+        if (path === "/api/p2p/reports" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          payGate();
+          return send(req, res, 200, { available: true, companyId: cid,
+            reports: p2pReports.REPORTS.map(([key, title]) => ({ key, title,
+              url: `/api/p2p/reports/${key}?companyId=${cid}` })) });
+        }
+        if ((m = path.match(/^\/api\/p2p\/reports\/([a-z0-9-]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          payGate();
+          const q = Object.fromEntries(url.searchParams);
+          if (q.format === "csv") {
+            const csv = p2pReports.reportCsv(store, cid, m[1], q);
+            res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8",
+              "Content-Disposition": `attachment; filename="p2p-${m[1]}.csv"`,
+              "X-Content-Type-Options": "nosniff", ...corsHeaders });
+            return res.end(csv);
+          }
+          return send(req, res, 200, p2pReports.report(store, cid, m[1], q));
+        }
+        if (path === "/api/p2p/worklists" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          payGate();
+          return send(req, res, 200, p2pReports.worklists(store, cid, user,
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/dashboard" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          payGate();
+          return send(req, res, 200, p2pReports.dashboard(store, cid,
+            Object.fromEntries(url.searchParams)));
+        }
+        if ((m = path.match(/^\/api\/p2p\/documents\/(PR|PO|GRN|SES|BILL|NOTE|PAYMENT)\/([^/]+)\/flow$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); payGate();
           const cid = needCompany(url.searchParams.get("companyId"));
-          return send(req, res, 200, p2pLib.docFlow(store, cid, m[1], m[2]));
+          return send(req, res, 200, p2pReports.docFlowFull(store, cid, m[1], m[2]));
         }
         throw new HttpError(404, "Route not found");
       }

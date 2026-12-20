@@ -774,6 +774,76 @@ async function main() {
   r = await call("GET", `/api/p2p/payments/${advId}`, { cookie: auditor.cookie });
   ok("auditor can read payment", r.status === 200);
 
+  /* ===== P7: 17 reports + worklists + dashboard + flow + AI feed ===== */
+  r = await call("GET", "/api/p2p/reports?companyId=co1", { cookie: auditor.cookie });
+  ok("P7 reports list = 17", r.status === 200 && r.json.reports.length === 17);
+  const reportKeys = r.json.reports.map((x) => x.key);
+  let allReportsOk = true; const reportTotals = {};
+  for (const key of reportKeys) {
+    const rr = await call("GET", `/api/p2p/reports/${key}?companyId=co1&asOf=2026-12-20`,
+      { cookie: auditor.cookie });
+    if (rr.status !== 200 || rr.json.available !== true || !Array.isArray(rr.json.rows)) {
+      allReportsOk = false; console.log("REPORT FAIL", key, rr.status, rr.json.error); }
+    reportTotals[key] = rr.json.totals;
+  }
+  ok("P7 all 17 reports 200 available rows[]", allReportsOk);
+  console.log("EVIDENCE P7 totals:", JSON.stringify(reportTotals));
+  r = await call("GET", "/api/p2p/reports/grir-ageing?companyId=co1&asOf=2026-12-20",
+    { cookie: auditor.cookie });
+  ok("GR/IR report has GL tie-out", r.status === 200 && r.json.tieOut
+    && typeof r.json.tieOut.glPaise === "number" && typeof r.json.tieOut.tied === "boolean");
+  r = await call("GET", "/api/p2p/reports/vendor-ledger-ageing?companyId=co1&asOf=2026-12-20",
+    { cookie: auditor.cookie });
+  ok("vendor ageing open includes P6 bill remainder 55000",
+    r.status === 200 && r.json.totals.openPaise >= 5500000 && !!r.json.tieOut);
+  r = await call("GET", "/api/p2p/reports/purchase-itc-register?companyId=co1&asOf=2026-12-20",
+    { cookie: auditor.cookie });
+  ok("ITC register eligible > 0 with tie-out", r.status === 200
+    && r.json.totals.eligibleGstPaise > 0 && !!r.json.tieOut);
+  r = await call("GET", "/api/p2p/reports/tds-deducted?companyId=co1&asOf=2026-12-20",
+    { cookie: auditor.cookie });
+  ok("TDS report tax > 0 by section", r.status === 200 && r.json.totals.taxPaise > 0
+    && r.json.bySection.length >= 1);
+  r = await call("GET", "/api/p2p/reports/blocked-invoices?companyId=co1",
+    { cookie: auditor.cookie });
+  ok("blocked invoices report responds", r.status === 200 && r.json.totals.count >= 0);
+  r = await call("GET", "/api/p2p/reports/nope?companyId=co1", { cookie: auditor.cookie });
+  ok("unknown report 404", r.status === 404);
+  r = await call("GET", "/api/p2p/reports/po-register?companyId=co2", { cookie: maker.cookie });
+  ok("report IDOR other company 404", r.status === 404);
+  r = await call("GET", "/api/p2p/dashboard?companyId=co1&asOf=2026-12-20",
+    { cookie: auditor.cookie });
+  console.log("EVIDENCE P7 dashboard:", JSON.stringify(r.json.funnel), JSON.stringify(r.json.kpis));
+  ok("dashboard available funnel bill+payment > 0", r.status === 200
+    && r.json.available === true && r.json.funnel.bill.count > 0
+    && r.json.funnel.payment.count > 0 && typeof r.json.kpis.grniTied === "boolean");
+  r = await call("GET", "/api/p2p/worklists?companyId=co1", { cookie: checker.cookie });
+  ok("worklists queues+counts, checker queue excludes own", r.status === 200
+    && r.json.queues && typeof r.json.myQueueCount === "number"
+    && r.json.myQueue.every((x) => !x.mine));
+  const flowPo = store.p2pPos.find((x) => x.companyId === "co1" && x.number);
+  r = await call("GET", `/api/p2p/documents/PO/${flowPo.id}/flow?companyId=co1`,
+    { cookie: auditor.cookie });
+  ok("doc flow PO connected nodes+edges+warnings", r.status === 200
+    && r.json.nodes.length >= 2 && r.json.edges.length >= 1
+    && Array.isArray(r.json.warnings));
+  const flowBill = store.p2pBills.find((x) => x.id === p6Bill.id);
+  r = await call("GET", `/api/p2p/documents/BILL/${flowBill.id}/flow?companyId=co1`,
+    { cookie: auditor.cookie });
+  ok("doc flow BILL reaches PAYMENT/NOTE", r.status === 200
+    && r.json.nodes.some((n) => n.type === "PAYMENT" || n.type === "NOTE"));
+  r = await call("GET", "/api/p2p/documents/GRN/nope/flow?companyId=co1",
+    { cookie: auditor.cookie });
+  ok("doc flow unknown 404", r.status === 404);
+  r = await call("POST", "/api/assistant/ask", { cookie: approver.cookie,
+    body: { question: "P2P funnel dashboard", companyId: "co1" } });
+  ok("assistant P2P available:true with dashboard block", r.status === 200
+    && r.json.available === true && r.json.blocks[0].type === "dashboard"
+    && r.json.blocks[0].data.funnel.bill.count > 0);
+  r = await call("GET", "/api/reports/p2p-summary?companyId=co1", { cookie: approver.cookie });
+  ok("reports p2p-summary available:true funnel", r.status === 200
+    && r.json.available === true && !!r.json.funnel);
+
   ok("audit chain verifies incl. P2P events", verifyAuditChain(store.auditLog).ok
     && store.auditLog.some((a) => a.action === "p2p.vendor.create")
     && !JSON.stringify(store.auditLog).includes("50100123456789"));
