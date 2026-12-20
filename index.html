@@ -14,17 +14,17 @@
   <meta property="og:description" content="Calm, audit-safe ERP finance: ledgers, vouchers, GST/TDS summaries, trial balance and profit &amp; loss.">
   <meta property="og:image" content="assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=11.6">
+  <link rel="stylesheet" href="styles.css?v=11.7">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <div class="shell">
   <aside class="sidebar" id="sidebar" aria-label="Sidebar">
-    <div class="brand"><span class="brand-tile" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><defs><linearGradient id="sbLogoGrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#d97757"/><stop offset=".55" stop-color="#c15f3c"/><stop offset="1" stop-color="#9c4a2f"/></linearGradient></defs><path d="M6 19V5l12 14V5" fill="none" stroke="url(#sbLogoGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <div class="brand"><span class="brand-tile" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><defs><linearGradient id="sbLogoGrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2dd4bf"/><stop offset=".55" stop-color="#38bdf8"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><path d="M6 19V5l12 14V5" fill="none" stroke="url(#sbLogoGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <span class="brand-text"><strong>NEXORA</strong><small>ERP Finance</small>
       <span class="sb-branch"><select id="sbCompany" aria-label="Active company / branch"></select></span></span>
       <button class="sb-collapse" id="sbCollapse" type="button" aria-label="Collapse sidebar" aria-expanded="true"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m16 9-3 3 3 3"/></svg></button></div>
-    <div class="sb-search"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input id="sbSearch" type="search" placeholder="Search modules, bills..." aria-label="Search modules" autocomplete="off"><kbd>⌘K</kbd></div>
+    <div class="sb-search"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input id="sbSearch" type="search" placeholder="Search modules, bills..." aria-label="Search modules" autocomplete="off"><kbd id="sbKbd">⌘K</kbd></div>
     <nav class="sb-nav" aria-label="Main">
       <p class="nav-label">OVERVIEW</p>
       <a class="nav" href="#dashboard" data-view="dashboard" data-tip="Dashboard" title="Dashboard"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span class="nav-text">Dashboard</span></a>
@@ -50,7 +50,7 @@
     <div class="sidebar-foot">
       <div class="sidebar-bottom">
         <a class="sb-user" href="#data" data-tip="Account &amp; server login" title="Account &amp; server login"><span class="avatar" id="sbAvatar" aria-hidden="true"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/></svg><span class="sb-presence" id="sbPresence"></span></span><span class="sb-user-text"><strong id="sbUserName">Not signed in</strong><small id="sbUserRole">Local books</small></span></a>
-        <span class="sb-pill sb-pill-storage" id="sbStorage" title="Not signed in to server books"><span class="sb-dot offline" id="sbStorageDot"></span><span id="sbStorageText">Local</span></span>
+        <a class="sb-pill sb-pill-storage" href="#data" id="sbStorage" title="Not signed in to server books"><span class="sb-dot offline" id="sbStorageDot"></span><span id="sbStorageText">Local</span></a>
         <span class="sb-pill" id="sbFy">FY —</span>
       </div>
       <div class="sidebar-note sr-only" id="sbNote"><strong id="sbNoteTitle">Local books</strong><small id="sbNoteText">Data stays in this browser.</small></div>
@@ -617,9 +617,9 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="knowledge-base.js?v=11.6"></script>
-  <script src="knowledge-hub.js?v=11.6"></script>
-  <script src="app.js?v=11.6"></script>
+  <script src="knowledge-base.js?v=11.7"></script>
+  <script src="knowledge-hub.js?v=11.7"></script>
+  <script src="app.js?v=11.7"></script>
 <div id="userPanel" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>User Information</h2>
 <p><strong>Kiran Dhuri (KD)</strong></p><p>Role: Administrator / Finance User</p><p>Company: All companies access</p><p>Timezone: Asia/Kolkata</p><p>Permissions: Dashboard, Vouchers, Purchase, Finance, Reports, AI Assistant, Users & roles, Backup</p><p>Session: API login via Nexora backend when connected</p></div>
 <script>document.getElementById('helpBtn').onclick=()=>openKnowledgeHub();document.getElementById('kdBtn').onclick=()=>{document.getElementById('userPanel').hidden=false};</script><div id="createMenu" class="overlay-panel" hidden><button class="close-x" onclick="this.parentElement.hidden=true">×</button><h2>Create New — All Forms</h2>

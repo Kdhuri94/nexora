@@ -2697,6 +2697,7 @@ function sbFillCompanies(companies, source) {
   });
   if (!sel.options.length) { const o = el("option", "", "No company yet"); o.value = ""; sel.append(o); }
   if ([...sel.options].some((o) => o.value === current)) sel.value = current;
+  sel.classList.toggle("sb-single", sel.options.length <= 1);
   sel.title = source === "server" ? "Server companies (your login access)" : "Local companies in this browser";
 }
 async function sbRefreshContext() {
@@ -2717,19 +2718,19 @@ async function sbRefreshContext() {
   }
   if (serverOk) {
     sbFillCompanies(sbServerCompanies, "server");
-    if (storageText) storageText.textContent = "Server";
+    if (storageText) storageText.textContent = "Hybrid";
     if (storageDot) storageDot.className = "sb-dot online";
-    if (storage) storage.title = "Server books connected; local browser books also present";
-    if (purchasePill) { purchasePill.textContent = "Live"; purchasePill.title = "Purchase (P2P) reads server books"; }
+    if (storage) storage.title = "P2P on Server · Other books Local";
+    if (purchasePill) { purchasePill.hidden = false; purchasePill.textContent = "Live"; purchasePill.title = "Purchase (P2P) reads server books"; }
     if (presence) presence.classList.add("online");
     if (noteT) noteT.textContent = "Server books connected";
     if (noteX) noteX.textContent = "Purchase, AI and reports read server books. Accounts/Ledgers stay local until migrated.";
   } else {
     sbFillCompanies(state.companies, "local");
     if (storageText) storageText.textContent = "Local";
-    if (storageDot) storageDot.className = "sb-dot offline";
+    if (storageDot) storageDot.className = "sb-dot local";
     if (storage) storage.title = "Not signed in to server books";
-    if (purchasePill) { purchasePill.textContent = "Local"; purchasePill.title = "Not signed in — Purchase (P2P) needs server books"; }
+    if (purchasePill) { purchasePill.hidden = true; purchasePill.title = "Not signed in — Purchase (P2P) needs server books"; }
     if (presence) presence.classList.remove("online");
     if (noteT) noteT.textContent = "Local books";
     if (noteX) noteX.textContent = "Data stays in this browser. Export a JSON backup regularly.";
@@ -2755,15 +2756,15 @@ async function sbCheckMcp() {
   if (!dot || !text) return;
   const set = (cls, label, title) => { dot.className = "sb-dot " + cls; text.textContent = label;
     if (pill) pill.title = title; };
-  set("waking", "MCP …", "MCP status: checking");
+  set("waking", "MCP Waking", "MCP status: checking / free tier waking");
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 9000);
   try {
     const r = await fetch("https://erp-finance-dashboard.onrender.com/health", { signal: ctrl.signal });
     if (r.ok) set("online", "MCP Connected", "MCP connector online (read-only)");
-    else set("offline", "MCP Offline", "MCP not responding (HTTP " + r.status + ") — free tier may be waking");
+    else set("idle", "Offline", "MCP not responding (HTTP " + r.status + ") — free tier may be waking");
   } catch {
-    set("offline", "MCP Offline", "MCP unreachable — free tier may be waking (~1 minute)");
+    set("idle", "Offline", "MCP unreachable — free tier may be waking (~1 minute)");
   } finally { clearTimeout(timer); }
 }
 function initSidebar() {
@@ -2774,9 +2775,10 @@ function initSidebar() {
     const btn = $("#sbCollapse");
     if (btn) { btn.setAttribute("aria-expanded", String(!on));
       btn.setAttribute("aria-label", on ? "Expand sidebar" : "Collapse sidebar"); }
-    if (savePref) { try { localStorage.setItem("nexora-sidebar-rail-v116", on ? "1" : "0"); } catch { /* UI pref only */ } }
+    if (savePref) { try { localStorage.setItem("nexora-sidebar-v117", on ? "1" : "0"); } catch { /* UI pref only */ } }
   };
-  try { setCollapsed(localStorage.getItem("nexora-sidebar-rail-v116") !== "0", false); } catch { setCollapsed(true, false); } /* v11.6: Muse icon rail is the default */
+  try { setCollapsed(localStorage.getItem("nexora-sidebar-v117") === "1", false); } catch { setCollapsed(false, false); } /* v11.7: expanded 272px fintech sidebar is the default; 68px rail on collapse */
+  const kbd = $("#sbKbd"); if (kbd && !/Mac|iPhone|iPad/.test(navigator.platform || "")) kbd.textContent = "Ctrl K";
   $("#sbCollapse")?.addEventListener("click", () =>
     setCollapsed(!document.body.classList.contains("sb-collapsed"), true));
   const backdrop = $("#sbBackdrop"), menuBtn = $("#sbMenuBtn");

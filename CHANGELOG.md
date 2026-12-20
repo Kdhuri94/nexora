@@ -1,3 +1,28 @@
+## v11.7 — Premium fintech sidebar (obsidian glass) (2026-12-20)
+- Sidebar per full spec: expanded 272px by default (supersedes
+  rail-only default), 68px collapsed icon rail with tooltips and
+  persisted UI preference, mobile/tablet slide-over drawer with
+  backdrop blur, outside-click and Esc close.
+- Obsidian-navy gradient (#0b101b -> #0e1525), ambient teal/indigo
+  glow behind the 40px gradient-N tile, hairline borders, 37px rows,
+  10.5px uppercase section headers, 13.5px items, Lucide-style SVG
+  icons; active item glass pill with teal border, glow and 3px left
+  accent bar. Light-theme parity tokens.
+- Order: Overview / Procurement / Accounting / Intelligence /
+  Administration; all 14 routes kept. Search filters modules,
+  Ctrl/Cmd+K focuses (keycap label adapts to OS), Enter opens first
+  match.
+- Real-state badges only: company/branch switcher (no chevron when
+  single), Approvals "N Pending" only when local draft vouchers > 0,
+  Purchase "Live" only when server books connected, MCP
+  Connected/Waking/Offline from live /health, footer user/role from
+  session, storage Hybrid (tooltip "P2P on Server - Other books
+  Local") or amber Local, FY pill computed. Nothing hard-coded.
+- Tests: server 36, reports 69, assistant 14, log-redaction 10,
+  MCP token 16 - 0 failed. Headless Chromium verified expanded
+  272 / collapsed 68 / 360px drawer / Esc / search / Cmd+K,
+  0 page errors, no label wrap.
+
 ## v11.6 — Muse dark interface: black bg + icon rail (2026-12-20)
 - Full background flat near-black (#0a0a0a), full-bleed shell (inset
   frame removed); content surfaces flattened to Muse greys
