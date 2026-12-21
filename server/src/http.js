@@ -656,6 +656,88 @@ function createApp(store, { secret = process.env.JWT_SECRET, persist = null, poo
           return send(req, res, 200, p2pLib.updatePO(store, user, row.id, body));
         }
 
+
+        /* Purchase Flow Phase 1 (education): RFQ + Comparative */
+        const rfqGate = () => { docGate();
+          if (pool && store.p2pRfqSchemaReady === false)
+            throw new HttpError(503, "P2P schema v12 (RFQ/Comparative) not migrated yet: owner migration on deploy, then remove MIGRATE env vars"); };
+        if (path === "/api/p2p/rfq/open-pr-items" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          rfqGate();
+          return send(req, res, 200, p2pLib.listPage(
+            p2pLib.openRfqPrItems(store, cid, Object.fromEntries(url.searchParams)),
+            Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/rfq" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          rfqGate();
+          const status = url.searchParams.get("status");
+          const rows = (store.p2pRfqs || []).filter((x) => x.companyId === cid && !x.isDeleted
+            && (!status || x.status === status)).map((x) => p2pLib.rfqView(store, x));
+          return send(req, res, 200, p2pLib.listPage(rows, Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/rfq" && req.method === "POST") {
+          user = auth(req, "p2p:po:create"); const cid = needCompany(body.companyId);
+          rfqGate();
+          const out = p2pLib.createRFQ(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/rfq\/([^/]+)\/(submit|approve|reject|return|cancel)$/)) && req.method === "POST") {
+          user = ["submit", "cancel"].includes(m[2]) ? auth(req, "p2p:po:create") : auth(req);
+          rfqGate();
+          const row = (store.p2pRfqs || []).find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.transitionRFQ(store, user, row.id, m[2], body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/rfq\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); rfqGate();
+          const row = (store.p2pRfqs || []).find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { rfq: p2pLib.rfqView(store, row) });
+        }
+        if (path === "/api/p2p/comparative" && req.method === "GET") {
+          user = auth(req, "p2p:read"); const cid = needCompany(url.searchParams.get("companyId"));
+          rfqGate();
+          const status = url.searchParams.get("status");
+          const rows = (store.p2pComparatives || []).filter((x) => x.companyId === cid && !x.isDeleted
+            && (!status || x.status === status)).map((x) => p2pLib.comparativeView(store, x));
+          return send(req, res, 200, p2pLib.listPage(rows, Object.fromEntries(url.searchParams)));
+        }
+        if (path === "/api/p2p/comparative" && req.method === "POST") {
+          user = auth(req, "p2p:po:create"); const cid = needCompany(body.companyId);
+          rfqGate();
+          const out = p2pLib.createComparative(store, user, cid,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/comparative\/([^/]+)\/create-po$/)) && req.method === "POST") {
+          user = auth(req, "p2p:po:create"); rfqGate();
+          const row = (store.p2pComparatives || []).find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          const out = p2pLib.createPoFromComparative(store, user, row.id,
+            { ...body, idempotencyKey: body.idempotencyKey || req.headers["idempotency-key"] });
+          return send(req, res, out.idempotent ? 200 : 201, out);
+        }
+        if ((m = path.match(/^\/api\/p2p\/comparative\/([^/]+)\/(select|submit|approve|reject|return|cancel)$/)) && req.method === "POST") {
+          user = ["select", "submit", "cancel"].includes(m[2]) ? auth(req, "p2p:po:create") : auth(req);
+          rfqGate();
+          const row = (store.p2pComparatives || []).find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, p2pLib.transitionComparative(store, user, row.id, m[2], body));
+        }
+        if ((m = path.match(/^\/api\/p2p\/comparative\/([^/]+)$/)) && req.method === "GET") {
+          user = auth(req, "p2p:read"); rfqGate();
+          const row = (store.p2pComparatives || []).find((x) => x.id === m[1] && !x.isDeleted);
+          if (!row) throw new HttpError(404, "Not found");
+          needCompany(row.companyId);
+          return send(req, res, 200, { comparative: p2pLib.comparativeView(store, row) });
+        }
+
         /* P4: GRN / SES-RA / inventory */
         const grnGate = () => { docGate();
           if (pool && store.p2pGrnSchemaReady === false)

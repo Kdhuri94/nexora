@@ -309,3 +309,41 @@
   Documents flow/screenshots, production backup/restore. After v11
   logs: delete MIGRATE_DATABASE_URL + APP_DB_PASSWORD; owner
   credential rotation still pending (deferred by Kiran). STOP.
+
+## Purchase Flow education Phase 1 completed (2026-12-22) — RFQ + Comparative
+- Education purpose, dummy/test data only. Kiran approved schema in
+  docs/PURCHASE_FLOW_EDUCATION_SCHEMA.md ("Schema approve, Phase 1 build kar").
+- Schema v12 (idempotent, owner migration on deploy): rfq_header,
+  rfq_item, rfq_supplier, comparative_header, comparative_item;
+  po_header.rfq_id + comparative_id. Wave 1 pattern: app_user
+  SELECT/INSERT only on new tables, updates via p2p_sync_row.
+  RFQ/Comparative APIs return 503 until v12 tables exist on PG.
+- RFQ: create/list/get/submit/approve/reject/return/cancel, SoD
+  creator/submitter cannot approve. Process types RFQ (due date
+  mandatory), Project Transfer (from project/godown mandatory),
+  Direct PO (supplier mandatory), Amend PO (amend PO mandatory).
+  PR Balance = PR Qty − Close PR − already quoted Qty + PO Close Qty;
+  only balance > 0 lines offered; RFQ qty above balance = 422.
+  Close PR qty read from pr_item.closePrQty if present (field not yet
+  in PR UI — Phase 2); PO Close qty from SHORT_CLOSED PO lines.
+- Comparative: create from APPROVED RFQ, supplier rate lines
+  (basic rate, discount %, rate, freight/loading/other, GST %, tax,
+  total, effective rate = total/qty, payment days, delivery days),
+  vendor totals lowest-first, select vendor with mandatory reason,
+  submit/approve/reject/return/cancel with SoD.
+- PO from comparative: selected lines/rates/discount/charges/GST/
+  payment days carried, rfq_id + comparative_id linked, existing PO
+  submit/approve flow unchanged; duplicate PO from same comparative
+  blocked (409) unless allowAnotherPo. Direct PR->PO flow unchanged.
+- Frontend v13.0: Purchase tabs "RFQ" and "Comparative" (no Server
+  prefix), required fields marked *, dark UI matching existing tabs.
+- Tests: P2P 228 passed 0 failed (24 new Phase 1: balance logic,
+  process-type validations, comparative calc, selection+reason,
+  SoD, PO from comparative, direct PR->PO regression); server 36,
+  wave2 41, reports 69, assistant 14 — 0 failed. Note: 6 pre-existing
+  test dates (requiredBy 2026-12-20) had gone past and crashed the
+  suite on HEAD too; moved to 2027-06-20.
+- NOT VERIFIED: live Render PG schema v12 migration + logged-in live
+  RFQ/Comparative flow; GitHub Pages live tabs until deploy checked.
+  MIGRATE env cleanup + credential rotation still Kiran's deferred
+  dashboard steps. Phases 2-4 NOT built, awaiting approval.

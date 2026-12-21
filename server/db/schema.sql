@@ -1182,3 +1182,114 @@ BEGIN
 END $$;
 INSERT INTO schema_migrations(version) VALUES (11) ON CONFLICT DO NOTHING;
 COMMIT;
+
+-- =====================================================================
+-- Schema v12 — Purchase Flow education Phase 1: RFQ + Comparative
+-- (dummy/test data only). Idempotent; owner runs via migration path.
+-- Wave 1 pattern: app_user gets SELECT/INSERT only (app-role.sql);
+-- updates go through p2p_sync_row SECURITY DEFINER.
+-- =====================================================================
+ALTER TABLE po_header ADD COLUMN IF NOT EXISTS rfq_id uuid;
+ALTER TABLE po_header ADD COLUMN IF NOT EXISTS comparative_id uuid;
+
+CREATE TABLE IF NOT EXISTS rfq_header (
+  id uuid PRIMARY KEY,
+  company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid, project_id text,
+  number text, tmp_number text,
+  date date NOT NULL,
+  process_type text NOT NULL DEFAULT 'RFQ'
+    CHECK (process_type IN ('RFQ','PROJECT_TRANSFER','DIRECT_PO','AMEND_PO')),
+  due_date_submission date,
+  from_project_id text, from_godown_id text,
+  amend_po_id uuid REFERENCES po_header(id),
+  delivery_address text, narration text,
+  status text NOT NULL DEFAULT 'DRAFT',
+  created_by uuid, submitted_by uuid, approved_by uuid,
+  reject_reason text, request_hash text, idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS rfq_item (
+  id uuid PRIMARY KEY,
+  company_id uuid NOT NULL REFERENCES companies(id),
+  rfq_id uuid NOT NULL REFERENCES rfq_header(id),
+  item_no int NOT NULL DEFAULT 1,
+  pr_item_id uuid REFERENCES pr_item(id),
+  item_id uuid REFERENCES item_master(id),
+  activity_code text, short_text text NOT NULL,
+  brand text, specification text,
+  unit text, secondary_unit text, secondary_qty numeric(18,3),
+  qty numeric(18,3) NOT NULL CHECK (qty > 0),
+  bal_qty numeric(18,3),
+  required_date date, remarks text,
+  is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS rfq_supplier (
+  id uuid PRIMARY KEY,
+  company_id uuid NOT NULL REFERENCES companies(id),
+  rfq_id uuid NOT NULL REFERENCES rfq_header(id),
+  vendor_id uuid NOT NULL REFERENCES vendor_master(id),
+  sent_date date, due_date date,
+  response_status text NOT NULL DEFAULT 'PENDING',
+  is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS comparative_header (
+  id uuid PRIMARY KEY,
+  company_id uuid NOT NULL REFERENCES companies(id),
+  branch_id uuid,
+  rfq_id uuid NOT NULL REFERENCES rfq_header(id),
+  number text, tmp_number text,
+  date date NOT NULL,
+  status text NOT NULL DEFAULT 'DRAFT',
+  selected_vendor_id uuid REFERENCES vendor_master(id),
+  selection_reason text,
+  created_by uuid, submitted_by uuid, approved_by uuid,
+  reject_reason text, request_hash text, idempotency_key text,
+  is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS comparative_item (
+  id uuid PRIMARY KEY,
+  company_id uuid NOT NULL REFERENCES companies(id),
+  comparative_id uuid NOT NULL REFERENCES comparative_header(id),
+  item_no int NOT NULL DEFAULT 1,
+  rfq_item_id uuid NOT NULL REFERENCES rfq_item(id),
+  vendor_id uuid NOT NULL REFERENCES vendor_master(id),
+  qty numeric(18,3) NOT NULL CHECK (qty > 0),
+  basic_rate_paise bigint NOT NULL,
+  discount_percent numeric(9,4) NOT NULL DEFAULT 0,
+  rate_paise bigint NOT NULL,
+  freight_paise bigint NOT NULL DEFAULT 0,
+  loading_paise bigint NOT NULL DEFAULT 0,
+  other_paise bigint NOT NULL DEFAULT 0,
+  gst_percent numeric(9,4) NOT NULL DEFAULT 0,
+  tax_paise bigint NOT NULL DEFAULT 0,
+  total_paise bigint NOT NULL DEFAULT 0,
+  effective_rate_paise bigint NOT NULL DEFAULT 0,
+  payment_days int NOT NULL DEFAULT 0,
+  delivery_days int NOT NULL DEFAULT 0,
+  is_selected boolean NOT NULL DEFAULT false,
+  is_deleted boolean NOT NULL DEFAULT false,
+  version int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_rfq_header_company ON rfq_header(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_rfq_item_pr ON rfq_item(pr_item_id);
+CREATE INDEX IF NOT EXISTS idx_comparative_rfq ON comparative_header(rfq_id);
+CREATE INDEX IF NOT EXISTS idx_po_comparative ON po_header(comparative_id);
+
+INSERT INTO schema_migrations (version, note) VALUES
+  (12, 'Purchase Flow education Phase 1: rfq_header/item/supplier + comparative_header/item + po rfq/comparative links')
+ON CONFLICT (version) DO NOTHING;

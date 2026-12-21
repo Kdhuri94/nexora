@@ -1,3 +1,19 @@
+## v13.0 — Purchase Flow education Phase 1: RFQ + Comparative (2026-12-22)
+
+- New Purchase tabs RFQ and Comparative. RFQ from open PR balance
+  (PR Qty − Close PR − already quoted + PO Close, balance > 0 only),
+  process types RFQ / Project Transfer / Direct PO / Amend PO with
+  type-wise mandatory fields, supplier list, submit/approve with SoD.
+- Comparative Statement from approved RFQ: supplier rates, discount,
+  freight/loading/other, GST, total, effective rate, payment/delivery
+  days, vendor selection with reason, approval SoD, and Create PO
+  carrying selected rates/payment days with RFQ/Comparative links.
+  Existing direct PR->PO flow unchanged.
+- Schema v12 tables rfq_header/item/supplier +
+  comparative_header/item (education/dummy data only).
+- Tests: P2P 228 passed 0 failed; server 36, wave2 41, reports 69,
+  assistant 14 — 0 failed. Live PG v12 migration NOT VERIFIED yet.
+
 ## v12.2 — Dashboard numbers audit fixes (2026-12-21)
 
 - Top ledgers now use actual Dr+Cr entry movement (was net incl.

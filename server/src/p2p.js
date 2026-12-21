@@ -176,6 +176,10 @@ function ensureP2P(store) {
   store.p2pNotes = store.p2pNotes || []; store.p2pNoteItems = store.p2pNoteItems || [];
   store.p2pPayments = store.p2pPayments || []; store.p2pPaymentAllocs = store.p2pPaymentAllocs || [];
   store.p2pMigrationBatches = store.p2pMigrationBatches || [];
+  store.p2pRfqs = store.p2pRfqs || []; store.p2pRfqItems = store.p2pRfqItems || [];
+  store.p2pRfqSuppliers = store.p2pRfqSuppliers || [];
+  store.p2pComparatives = store.p2pComparatives || [];
+  store.p2pComparativeItems = store.p2pComparativeItems || [];
   wave2.ensureWave2(store);
   return store;
 }
@@ -273,10 +277,10 @@ function resolveBranch(store, companyId, ref) {
 /* ---- numbering master: per company + doc type + FY, gapless allocation
    inside the store transaction (single-process; DB unique constraint is
    the backstop). Draft/final-number split for documents arrives in P3+. */
-const DOC_TYPES = ["VENDOR", "ITEM", "PR", "PO", "GRN", "SES", "BILL", "DN", "CN", "PAYMENT"];
+const DOC_TYPES = ["VENDOR", "ITEM", "PR", "RFQ", "COMPARATIVE", "PO", "GRN", "SES", "BILL", "DN", "CN", "PAYMENT"];
 const DEFAULT_NUMBERING = [
   ["VENDOR", "VND-", null], ["ITEM", "ITM-", null],
-  ["PR", "PR/", "fy"], ["PO", "PO/", "fy"], ["GRN", "GRN/", "fy"],
+  ["PR", "PR/", "fy"], ["RFQ", "RFQ/", "fy"], ["COMPARATIVE", "CS/", "fy"], ["PO", "PO/", "fy"], ["GRN", "GRN/", "fy"],
   ["SES", "SES/", "fy"], ["BILL", "PB/", "fy"], ["DN", "DN/", "fy"],
   ["CN", "CN/", "fy"], ["PAYMENT", "PAY/", "fy"]];
 function numberingRow(store, companyId, docType, fy, branchId = null) {
@@ -1174,6 +1178,7 @@ function createPO(store, actor, companyId, data) {
       placeOfSupplyStateCode: priced[0].placeOfSupplyStateCode,
       posRuleUsed: priced[0].posRuleUsed,
       projectId: str(data.projectId, 80) || null, costCentre: str(data.costCentre, 80) || null,
+      rfqId: str(data.rfqId, 80) || null, comparativeId: str(data.comparativeId, 80) || null,
       headerText: str(data.headerText, 500) || null,
       headerDiscountPaise: fxToInrPaise(headerDiscountPaise, fx.rateScaled),
       ...totals, status: "DRAFT", versionNo: 1, createdBy: actor.id, submittedBy: null,
@@ -3448,6 +3453,395 @@ function importLegacy(store,actor,companyId,data,{dryRun=false,idempotencyKey=nu
   });
 }
 
+/* ===== Purchase Flow Phase 1 (education): RFQ + Comparative =====
+   PR -> RFQ -> Comparative -> PO. Dummy/test data only.
+   RFQ PR Balance = PR Qty - Close PR - already quoted Qty + PO Close Qty. */
+const rfqItemsOf = (store, id) => store.p2pRfqItems.filter((i) => i.rfqId === id && !i.isDeleted)
+  .sort((a, b) => a.itemNo - b.itemNo);
+const rfqSuppliersOf = (store, id) => store.p2pRfqSuppliers.filter((i) => i.rfqId === id && !i.isDeleted);
+const comparativeItemsOf = (store, id) => store.p2pComparativeItems
+  .filter((i) => i.comparativeId === id && !i.isDeleted).sort((a, b) => a.itemNo - b.itemNo);
+function quotedMilli(store, prItemId, excludeRfqId = null) {
+  let total = 0;
+  for (const it of store.p2pRfqItems) {
+    if (it.prItemId !== prItemId || it.isDeleted || it.rfqId === excludeRfqId) continue;
+    const rfq = store.p2pRfqs.find((x) => x.id === it.rfqId);
+    if (!rfq || ["REJECTED", "CANCELLED"].includes(rfq.status)) continue;
+    total += qtyMilli(it.qty);
+  }
+  return total;
+}
+function poCloseMilli(store, prItemId) {
+  let total = 0;
+  for (const it of store.p2pPoItems) {
+    if (it.prItemId !== prItemId || it.isDeleted) continue;
+    const po = store.p2pPos.find((x) => x.id === it.poId);
+    if (!po || po.status !== "SHORT_CLOSED") continue;
+    total += Math.max(0, qtyMilli(it.qty) - Math.round(Number(it.receivedQty || 0) * 1000));
+  }
+  return total;
+}
+function rfqPrBalanceMilli(store, prItem) {
+  const pr = store.p2pPrs.find((x) => x.id === prItem.prId);
+  if (!pr || ["REJECTED", "CANCELLED", "CLOSED"].includes(pr.status)) return 0;
+  const closePr = prItem.closePrQty ? qtyMilliAllowZero(prItem.closePrQty) : 0;
+  return qtyMilli(prItem.qty) - closePr - quotedMilli(store, prItem.id)
+    + poCloseMilli(store, prItem.id);
+}
+function rfqView(store, rfq) {
+  return { ...publicDoc(rfq), items: rfqItemsOf(store, rfq.id),
+    suppliers: rfqSuppliersOf(store, rfq.id).map((x) => {
+      const v = store.p2pVendors.find((y) => y.id === x.vendorId);
+      return { ...x, vendorCode: v && v.code, vendorName: v && v.name };
+    }) };
+}
+function openRfqPrItems(store, companyId, q = {}) {
+  ensureP2P(store);
+  const rows = [];
+  for (const pr of store.p2pPrs) {
+    if (pr.companyId !== companyId || pr.isDeleted) continue;
+    if (!["APPROVED", "PARTIALLY_ORDERED"].includes(pr.status)) continue;
+    if (q.branchId && pr.branchId !== q.branchId) continue;
+    if (q.projectId && pr.projectId !== q.projectId) continue;
+    for (const it of prItemsOf(store, pr.id)) {
+      const bal = rfqPrBalanceMilli(store, it);
+      if (bal <= 0) continue;
+      rows.push({ prId: pr.id, prNumber: pr.number, prItemId: it.id, itemNo: it.itemNo,
+        itemId: it.itemId, shortText: it.shortText, qty: it.qty, uom: it.uom,
+        quotedQty: fmtQty(quotedMilli(store, it.id)),
+        poCloseQty: fmtQty(poCloseMilli(store, it.id)),
+        rfqBalanceQty: fmtQty(bal), requiredBy: it.requiredBy,
+        projectId: it.projectId, branchId: pr.branchId,
+        estimatedPricePaise: it.estimatedPricePaise });
+    }
+  }
+  return rows;
+}
+function createRFQ(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const dup = checkIdempotent(store.p2pRfqs, companyId, data);
+    if (dup) return { rfq: rfqView(store, dup), idempotent: true };
+    const branch = resolveBranch(store, companyId, data.branchId || data.branchCode);
+    const processType = oneOf(data.processType,
+      ["RFQ", "PROJECT_TRANSFER", "DIRECT_PO", "AMEND_PO"], "processType", "RFQ");
+    const date = dateOrNull(data.date, "date") || nowISO().slice(0, 10);
+    const dueDateSubmission = dateOrNull(data.dueDateSubmission, "dueDateSubmission");
+    if (processType === "RFQ" && !dueDateSubmission)
+      throw new HttpError(400, "dueDateSubmission is required for RFQ process type");
+    if (dueDateSubmission && dueDateSubmission < date)
+      throw new HttpError(400, "dueDateSubmission cannot be before RFQ date");
+    const fromProjectId = str(data.fromProjectId, 80) || null;
+    const fromGodownId = str(data.fromGodownId, 80) || null;
+    if (processType === "PROJECT_TRANSFER" && (!fromProjectId || !fromGodownId))
+      throw new HttpError(400, "fromProjectId and fromGodownId are required for Project Transfer");
+    let amendPo = null;
+    if (processType === "AMEND_PO") {
+      amendPo = store.p2pPos.find((x) => x.id === data.amendPoId
+        && x.companyId === companyId && !x.isDeleted);
+      if (!amendPo) throw new HttpError(400, "amendPoId is required and must be a PO of this company for Amend PO");
+    }
+    if (!Array.isArray(data.items) || !data.items.length)
+      throw new HttpError(400, "RFQ needs at least 1 item");
+    const seenPr = new Map();
+    const items = data.items.map((raw, idx) => {
+      let prItem = null, pr = null, balMilli = null;
+      if (raw.prItemId) {
+        prItem = store.p2pPrItems.find((x) => x.id === raw.prItemId
+          && x.companyId === companyId && !x.isDeleted);
+        if (!prItem) throw new HttpError(400, `items[${idx}].prItemId unknown for this company`);
+        pr = store.p2pPrs.find((x) => x.id === prItem.prId);
+        if (!pr || !["APPROVED", "PARTIALLY_ORDERED"].includes(pr.status))
+          throw new HttpError(409, "Linked PR is not approved");
+        balMilli = rfqPrBalanceMilli(store, prItem) - (seenPr.get(prItem.id) || 0);
+        if (balMilli <= 0)
+          throw new HttpError(422, `PR balance qty is 0 for ${prItem.shortText}; nothing to quote`);
+      }
+      const qtyMilliVal = raw.qty === undefined || raw.qty === ""
+        ? balMilli : qtyMilli(raw.qty, `items[${idx}].qty`);
+      if (!qtyMilliVal) throw new HttpError(400, `items[${idx}].qty is required`);
+      if (balMilli !== null && qtyMilliVal > balMilli)
+        throw new HttpError(422,
+          `RFQ qty ${fmtQty(qtyMilliVal)} exceeds PR balance qty ${fmtQty(balMilli)}`);
+      if (prItem) seenPr.set(prItem.id, (seenPr.get(prItem.id) || 0) + qtyMilliVal);
+      const item = raw.itemId ? store.p2pItems.find((x) => x.id === raw.itemId
+        && x.companyId === companyId && !x.isDeleted) : null;
+      if (raw.itemId && !item) throw new HttpError(400, `items[${idx}].itemId unknown for this company`);
+      const shortText = str(raw.shortText, 200) || (prItem && prItem.shortText) || (item && item.name);
+      if (!shortText) throw new HttpError(400, `items[${idx}].shortText is required`);
+      return { prItemId: prItem ? prItem.id : null,
+        itemId: item ? item.id : (prItem && prItem.itemId) || null,
+        activityCode: str(raw.activityCode, 80) || null, shortText,
+        brand: str(raw.brand, 100) || null,
+        specification: str(raw.specification, 500) || null,
+        unit: upper(raw.unit || raw.uom, 10) || (prItem && prItem.uom) || "NOS",
+        secondaryUnit: upper(raw.secondaryUnit, 10) || null,
+        secondaryQty: raw.secondaryQty ? fmtQty(qtyMilli(raw.secondaryQty, "secondaryQty")) : null,
+        qty: fmtQty(qtyMilliVal),
+        balQty: balMilli === null ? null : fmtQty(balMilli - qtyMilliVal),
+        requiredDate: dateOrNull(raw.requiredDate, "requiredDate")
+          || (prItem && prItem.requiredBy) || null,
+        remarks: str(raw.remarks, 500) || null };
+    });
+    const vendorIds = [...new Set((data.vendorIds || data.supplierIds || [])
+      .map((x) => str(x, 80)).filter(Boolean))];
+    if (["RFQ", "DIRECT_PO"].includes(processType) && !vendorIds.length)
+      throw new HttpError(400, "At least 1 supplier is required for RFQ / Direct PO");
+    const vendors = vendorIds.map((id) => {
+      const v = store.p2pVendors.find((x) => x.id === id && x.companyId === companyId && !x.isDeleted);
+      if (!v) throw new HttpError(400, `vendorId ${id} unknown for this company`);
+      if (v.approvalStatus !== "Approved") throw new HttpError(409, `Vendor ${v.code} is not approved`);
+      if (v.status !== "Active" || v.purchasingBlock)
+        throw new HttpError(409, `Vendor ${v.code} is blocked for purchasing`);
+      return v;
+    });
+    const rfq = { id: uid(), companyId, branchId: branch.id,
+      projectId: str(data.projectId, 80) || null,
+      number: null, tmpNumber: "TMP-RFQ-" + uid().slice(0, 8).toUpperCase(),
+      date, processType, dueDateSubmission,
+      fromProjectId, fromGodownId, amendPoId: amendPo ? amendPo.id : null,
+      deliveryAddress: str(data.deliveryAddress, 500) || null,
+      narration: str(data.narration, 500) || null, status: "DRAFT",
+      createdBy: actor.id, submittedBy: null, approvedBy: null, rejectReason: null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      requestHash: data.idempotencyKey ? requestHash(data) : null,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
+    store.p2pRfqs.push(rfq);
+    items.forEach((it, idx) => store.p2pRfqItems.push({ id: uid(), companyId,
+      rfqId: rfq.id, itemNo: idx + 1, ...it,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() }));
+    vendors.forEach((v) => store.p2pRfqSuppliers.push({ id: uid(), companyId,
+      rfqId: rfq.id, vendorId: v.id, sentDate: null,
+      dueDate: dueDateSubmission, responseStatus: "PENDING",
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() }));
+    store.audit(actor, "p2p.rfq.create", "p2p_rfq", rfq.id, null,
+      { tmpNumber: rfq.tmpNumber, processType, items: items.length, suppliers: vendors.length });
+    return { rfq: rfqView(store, rfq) };
+  });
+}
+function transitionRFQ(store, actor, rfqId, action, data = {}) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const rfq = store.p2pRfqs.find((x) => x.id === rfqId && !x.isDeleted);
+    if (!rfq) throw new HttpError(404, "Not found");
+    assertVersion(rfq, data);
+    const old = rfq.status;
+    if (action === "submit") {
+      if (!["DRAFT", "RETURNED"].includes(rfq.status))
+        throw new HttpError(409, `Cannot submit RFQ in ${rfq.status}`);
+      if (!rfq.number) rfq.number = allocateNumber(store, rfq.companyId, "RFQ", rfq.date, rfq.branchId).formatted;
+      rfq.status = "SUBMITTED"; rfq.submittedBy = actor.id; rfq.rejectReason = null;
+      rfqSuppliersOf(store, rfq.id).forEach((x) => { x.sentDate = rfq.date; x.responseStatus = "SENT"; });
+    } else if (action === "approve") {
+      wave2.assertApprovalAuthority(store, actor, rfq, "RFQ", "approve");
+      if (rfq.status !== "SUBMITTED") throw new HttpError(409, `Cannot approve RFQ in ${rfq.status}`);
+      if (rfq.createdBy === actor.id || rfq.submittedBy === actor.id)
+        throw new HttpError(403, "SoD: creator/submitter cannot approve own RFQ");
+      rfq.status = "APPROVED"; rfq.approvedBy = actor.id;
+    } else if (action === "reject" || action === "return") {
+      wave2.assertApprovalAuthority(store, actor, rfq, "RFQ", action);
+      if (rfq.status !== "SUBMITTED") throw new HttpError(409, `Cannot ${action} RFQ in ${rfq.status}`);
+      if (rfq.createdBy === actor.id) throw new HttpError(403, "SoD: creator cannot reject/return own RFQ");
+      rfq.status = action === "reject" ? "REJECTED" : "RETURNED";
+      rfq.rejectReason = str(data.reason, 500) || null;
+    } else if (action === "cancel") {
+      if (["APPROVED", "CANCELLED"].includes(rfq.status)
+          && store.p2pComparatives.some((c) => c.rfqId === rfq.id && !c.isDeleted
+            && !["REJECTED", "CANCELLED"].includes(c.status)))
+        throw new HttpError(409, "RFQ has a comparative statement; cancel that first");
+      if (rfq.status === "CANCELLED") throw new HttpError(409, "RFQ already cancelled");
+      rfq.status = "CANCELLED"; rfq.rejectReason = str(data.reason, 500) || null;
+    } else throw new HttpError(404, "Unknown RFQ action");
+    rfq.version = (rfq.version || 1) + 1; rfq.updatedAt = nowISO();
+    store.audit(actor, "p2p.rfq." + action, "p2p_rfq", rfq.id, { status: old },
+      { status: rfq.status, number: rfq.number });
+    return { rfq: rfqView(store, rfq) };
+  });
+}
+function comparativeView(store, comp) {
+  const rfq = store.p2pRfqs.find((x) => x.id === comp.rfqId);
+  const vendorTotals = {};
+  for (const it of comparativeItemsOf(store, comp.id)) {
+    vendorTotals[it.vendorId] = vendorTotals[it.vendorId]
+      || { vendorId: it.vendorId, totalPaise: 0, paymentDays: it.paymentDays,
+        deliveryDays: it.deliveryDays };
+    vendorTotals[it.vendorId].totalPaise += it.totalPaise;
+  }
+  Object.values(vendorTotals).forEach((t) => {
+    const v = store.p2pVendors.find((x) => x.id === t.vendorId);
+    t.vendorCode = v && v.code; t.vendorName = v && v.name;
+  });
+  return { ...publicDoc(comp), rfqNumber: rfq && (rfq.number || rfq.tmpNumber),
+    items: comparativeItemsOf(store, comp.id),
+    vendorTotals: Object.values(vendorTotals).sort((a, b) => a.totalPaise - b.totalPaise) };
+}
+function priceComparativeLine(store, companyId, rfq, raw, idx) {
+  const rfqItem = store.p2pRfqItems.find((x) => x.id === raw.rfqItemId
+    && x.rfqId === rfq.id && !x.isDeleted);
+  if (!rfqItem) throw new HttpError(400, `items[${idx}].rfqItemId unknown for this RFQ`);
+  const vendor = store.p2pVendors.find((x) => x.id === raw.vendorId
+    && x.companyId === companyId && !x.isDeleted);
+  if (!vendor) throw new HttpError(400, `items[${idx}].vendorId unknown for this company`);
+  const suppliers = rfqSuppliersOf(store, rfq.id);
+  if (suppliers.length && !suppliers.some((x) => x.vendorId === vendor.id))
+    throw new HttpError(400, `Vendor ${vendor.code} was not sent this RFQ`);
+  const qty = fmtQty(qtyMilli(raw.qty || rfqItem.qty, `items[${idx}].qty`));
+  const basicRatePaise = intPaise(raw.basicRatePaise, "basicRatePaise");
+  if (basicRatePaise === null) throw new HttpError(400, `items[${idx}].basicRatePaise is required`);
+  const discountPercent = decimal(raw.discountPercent ?? "0", "discountPercent", { max: 100 });
+  const ratePaise = basicRatePaise
+    - roundHalfUpDiv(basicRatePaise * Math.round(Number(discountPercent) * 10000), 1000000);
+  const freightPaise = intPaise(raw.freightPaise, "freightPaise") || 0;
+  const loadingPaise = intPaise(raw.loadingPaise, "loadingPaise") || 0;
+  const otherPaise = intPaise(raw.otherPaise, "otherPaise") || 0;
+  const item = rfqItem.itemId ? store.p2pItems.find((x) => x.id === rfqItem.itemId) : null;
+  const gstPercent = decimal(raw.gstPercent ?? (item ? String(item.gstRatePercent) : "0"),
+    "gstPercent", { max: 100 });
+  const basicPaise = roundHalfUpDiv(qtyMilli(qty) * ratePaise, 1000);
+  const taxablePaise = basicPaise + freightPaise + loadingPaise + otherPaise;
+  const taxPaise = roundHalfUpDiv(taxablePaise * Math.round(Number(gstPercent) * 10000), 1000000);
+  const totalPaise = taxablePaise + taxPaise;
+  const effectiveRatePaise = roundHalfUpDiv(totalPaise * 1000, qtyMilli(qty));
+  const paymentDays = raw.paymentDays === undefined ? vendor.paymentTermsDays : Number(raw.paymentDays);
+  const deliveryDays = raw.deliveryDays === undefined ? 0 : Number(raw.deliveryDays);
+  if (!Number.isInteger(paymentDays) || paymentDays < 0)
+    throw new HttpError(400, `items[${idx}].paymentDays invalid`);
+  if (!Number.isInteger(deliveryDays) || deliveryDays < 0)
+    throw new HttpError(400, `items[${idx}].deliveryDays invalid`);
+  return { rfqItemId: rfqItem.id, vendorId: vendor.id, qty, basicRatePaise,
+    discountPercent, ratePaise, freightPaise, loadingPaise, otherPaise,
+    gstPercent, taxPaise, totalPaise, effectiveRatePaise,
+    paymentDays, deliveryDays, isSelected: false };
+}
+function createComparative(store, actor, companyId, data) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const dup = checkIdempotent(store.p2pComparatives, companyId, data);
+    if (dup) return { comparative: comparativeView(store, dup), idempotent: true };
+    const rfq = store.p2pRfqs.find((x) => x.id === data.rfqId
+      && x.companyId === companyId && !x.isDeleted);
+    if (!rfq) throw new HttpError(400, "rfqId unknown for this company");
+    if (rfq.status !== "APPROVED")
+      throw new HttpError(409, `Comparative needs an APPROVED RFQ (current ${rfq.status})`);
+    if (!Array.isArray(data.items) || !data.items.length)
+      throw new HttpError(400, "Comparative needs at least 1 supplier rate line");
+    const lines = data.items.map((raw, idx) => priceComparativeLine(store, companyId, rfq, raw, idx));
+    const comp = { id: uid(), companyId, branchId: rfq.branchId, rfqId: rfq.id,
+      number: null, tmpNumber: "TMP-CS-" + uid().slice(0, 8).toUpperCase(),
+      date: dateOrNull(data.date, "date") || nowISO().slice(0, 10),
+      status: "DRAFT", selectedVendorId: null, selectionReason: null,
+      createdBy: actor.id, submittedBy: null, approvedBy: null, rejectReason: null,
+      idempotencyKey: str(data.idempotencyKey, 100) || null,
+      requestHash: data.idempotencyKey ? requestHash(data) : null,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
+    store.p2pComparatives.push(comp);
+    lines.forEach((l, idx) => store.p2pComparativeItems.push({ id: uid(), companyId,
+      comparativeId: comp.id, itemNo: idx + 1, ...l,
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() }));
+    if (data.selectedVendorId)
+      selectComparativeVendor(store, comp, data.selectedVendorId, data.selectionReason);
+    store.audit(actor, "p2p.comparative.create", "p2p_comparative", comp.id, null,
+      { tmpNumber: comp.tmpNumber, rfqId: rfq.id, lines: lines.length });
+    return { comparative: comparativeView(store, comp) };
+  });
+}
+function selectComparativeVendor(store, comp, vendorId, reason) {
+  const lines = comparativeItemsOf(store, comp.id);
+  if (!lines.some((l) => l.vendorId === vendorId))
+    throw new HttpError(400, "selectedVendorId has no rate lines in this comparative");
+  if (!str(reason, 500)) throw new HttpError(400, "selectionReason is required");
+  comp.selectedVendorId = vendorId;
+  comp.selectionReason = str(reason, 500);
+  lines.forEach((l) => { l.isSelected = l.vendorId === vendorId; });
+}
+function transitionComparative(store, actor, compId, action, data = {}) {
+  ensureP2P(store);
+  return store.transaction(() => {
+    const comp = store.p2pComparatives.find((x) => x.id === compId && !x.isDeleted);
+    if (!comp) throw new HttpError(404, "Not found");
+    assertVersion(comp, data);
+    const old = comp.status;
+    if (action === "select") {
+      if (!["DRAFT", "SUBMITTED"].includes(comp.status))
+        throw new HttpError(409, `Cannot select vendor in ${comp.status}`);
+      selectComparativeVendor(store, comp, data.selectedVendorId, data.selectionReason);
+    } else if (action === "submit") {
+      if (!["DRAFT", "RETURNED"].includes(comp.status))
+        throw new HttpError(409, `Cannot submit comparative in ${comp.status}`);
+      if (!comp.selectedVendorId)
+        throw new HttpError(400, "Select a vendor with reason before submit");
+      if (!comp.number)
+        comp.number = allocateNumber(store, comp.companyId, "COMPARATIVE", comp.date, comp.branchId).formatted;
+      comp.status = "SUBMITTED"; comp.submittedBy = actor.id; comp.rejectReason = null;
+    } else if (action === "approve") {
+      wave2.assertApprovalAuthority(store, actor, comp, "COMPARATIVE", "approve");
+      if (comp.status !== "SUBMITTED") throw new HttpError(409, `Cannot approve comparative in ${comp.status}`);
+      if (comp.createdBy === actor.id || comp.submittedBy === actor.id)
+        throw new HttpError(403, "SoD: creator/submitter cannot approve own comparative");
+      comp.status = "APPROVED"; comp.approvedBy = actor.id;
+    } else if (action === "reject" || action === "return") {
+      wave2.assertApprovalAuthority(store, actor, comp, "COMPARATIVE", action);
+      if (comp.status !== "SUBMITTED") throw new HttpError(409, `Cannot ${action} comparative in ${comp.status}`);
+      if (comp.createdBy === actor.id) throw new HttpError(403, "SoD: creator cannot reject/return own comparative");
+      comp.status = action === "reject" ? "REJECTED" : "RETURNED";
+      comp.rejectReason = str(data.reason, 500) || null;
+    } else if (action === "cancel") {
+      if (comp.status === "CANCELLED") throw new HttpError(409, "Comparative already cancelled");
+      if (store.p2pPos.some((po) => po.comparativeId === comp.id && !po.isDeleted
+          && po.status !== "CANCELLED"))
+        throw new HttpError(409, "Comparative already has a PO; cancel the PO first");
+      comp.status = "CANCELLED"; comp.rejectReason = str(data.reason, 500) || null;
+    } else throw new HttpError(404, "Unknown comparative action");
+    comp.version = (comp.version || 1) + 1; comp.updatedAt = nowISO();
+    store.audit(actor, "p2p.comparative." + action, "p2p_comparative", comp.id,
+      { status: old }, { status: comp.status, number: comp.number,
+        selectedVendorId: comp.selectedVendorId });
+    return { comparative: comparativeView(store, comp) };
+  });
+}
+function createPoFromComparative(store, actor, compId, data = {}) {
+  ensureP2P(store);
+  const comp = store.p2pComparatives.find((x) => x.id === compId && !x.isDeleted);
+  if (!comp) throw new HttpError(404, "Not found");
+  if (comp.status !== "APPROVED")
+    throw new HttpError(409, `PO needs an APPROVED comparative (current ${comp.status})`);
+  const existing = store.p2pPos.find((po) => po.comparativeId === comp.id
+    && !po.isDeleted && po.status !== "CANCELLED");
+  if (existing && !data.allowAnotherPo)
+    throw new HttpError(409, `Comparative already has PO ${existing.number || existing.tmpNumber}`);
+  const rfq = store.p2pRfqs.find((x) => x.id === comp.rfqId);
+  const selected = comparativeItemsOf(store, comp.id).filter((l) => l.isSelected);
+  if (!selected.length) throw new HttpError(400, "No selected vendor lines in comparative");
+  const items = selected.map((l) => {
+    const rfqItem = store.p2pRfqItems.find((x) => x.id === l.rfqItemId);
+    const prItem = rfqItem && rfqItem.prItemId
+      ? store.p2pPrItems.find((x) => x.id === rfqItem.prItemId) : null;
+    const delivery = new Date((data.date || nowISO().slice(0, 10)) + "T00:00:00Z");
+    delivery.setUTCDate(delivery.getUTCDate() + (l.deliveryDays || 0));
+    return { prItemId: rfqItem && rfqItem.prItemId, itemId: rfqItem && rfqItem.itemId,
+      shortText: rfqItem && rfqItem.shortText, qty: l.qty,
+      uom: rfqItem && rfqItem.unit, deliveryDate: data.deliveryDate
+        || delivery.toISOString().slice(0, 10),
+      netPricePaise: l.basicRatePaise, discountPercent: l.discountPercent,
+      freightPaise: l.freightPaise + l.loadingPaise + l.otherPaise,
+      gstRatePercent: l.gstPercent,
+      accountAssignmentCat: prItem ? prItem.accountAssignmentCat : "STOCK",
+      projectId: (prItem && prItem.projectId) || (rfq && rfq.projectId) || null,
+      costCentre: prItem && prItem.costCentre };
+  });
+  const out = createPO(store, actor, comp.companyId, {
+    companyId: comp.companyId, branchId: comp.branchId,
+    vendorId: comp.selectedVendorId, date: data.date,
+    paymentTermsDays: selected[0].paymentDays,
+    projectId: rfq && rfq.projectId, rfqId: comp.rfqId, comparativeId: comp.id,
+    headerText: `From comparative ${comp.number || comp.tmpNumber} / RFQ ${rfq ? (rfq.number || rfq.tmpNumber) : ""}`,
+    items, idempotencyKey: data.idempotencyKey });
+  store.audit(actor, "p2p.comparative.create_po", "p2p_comparative", comp.id, null,
+    { poId: out.po.id, poTmpNumber: out.po.tmpNumber, vendorId: comp.selectedVendorId });
+  return out;
+}
+
+
 module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   createBranch, updateBranch, resolveBranch,
   createVendor, createItem, requestChange, decideChange, approveVendor,
@@ -3458,4 +3852,6 @@ module.exports = { PLANT, DOC_TYPES, ensureP2P, seedDefaults, allocateNumber,
   upsertTdsSection, simulateBill, createBill, postBill, transitionBill, billView, openBillableItems,
   createReturn, postReturn, createNote, transitionNote, noteView,
   createPayment, transitionPayment, paymentView, openAdvances, releaseRetention, importLegacy, legacyCollections,
+  createRFQ, transitionRFQ, rfqView, openRfqPrItems, rfqPrBalanceMilli,
+  createComparative, transitionComparative, comparativeView, createPoFromComparative,
   bankHmac, revealVendorBank, wave2 };

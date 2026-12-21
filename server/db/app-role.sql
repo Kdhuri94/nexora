@@ -108,3 +108,14 @@ BEGIN
     EXECUTE 'GRANT EXECUTE ON FUNCTION public.p2p_assert_session(uuid) TO app_user';
   END IF;
 END $$;
+
+-- Schema v12 tables: Wave 1 pattern (SELECT/INSERT only; updates via p2p_sync_row).
+DO $$
+BEGIN
+  IF to_regclass('public.rfq_header') IS NOT NULL THEN
+    GRANT SELECT, INSERT ON rfq_header, rfq_item, rfq_supplier,
+      comparative_header, comparative_item TO app_user;
+    REVOKE UPDATE, DELETE ON rfq_header, rfq_item, rfq_supplier,
+      comparative_header, comparative_item FROM app_user;
+  END IF;
+END $$;

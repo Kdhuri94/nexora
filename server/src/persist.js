@@ -69,7 +69,7 @@ const P2P_TABLES = [
   ["p2pBudgets", "p2p_budgets", ["id","companyId","branchId","projectId","costCentre","fy","amountPaise","hardStop","active","createdBy","isDeleted","version","createdAt","updatedAt"]],
   ["p2pPrs", "pr_header", ["id","companyId","branchId","docType","number","tmpNumber","date","department","costCentre","projectId","priority","headerText","status","totalEstimatedPaise","createdBy","submittedBy","approvedBy","approvalLevel","rejectReason","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pPrItems", "pr_item", ["id","companyId","prId","itemNo","itemId","shortText","qty","uom","requiredBy","materialGroup","storageLocation","accountAssignmentCat","glLedgerId","costCentre","projectId","assetId","estimatedPricePaise","currency","desiredVendorId","itemText","orderedQty","openQty","status","isDeleted","version","createdAt","updatedAt"]],
-  ["p2pPos", "po_header", ["id","companyId","branchId","vendorId","docType","number","tmpNumber","date","currency","exchangeRate","freightPaise","plannedFreightPaise","paymentTermsDays","incoterms","shipToBranchId","placeOfSupplyStateCode","posRuleUsed","projectId","costCentre","headerText","headerDiscountPaise","taxablePaise","cgstPaise","sgstPaise","igstPaise","totalPaise","status","versionNo","createdBy","submittedBy","approvedBy","approvalLevel","rejectReason","shortCloseReason","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pPos", "po_header", ["id","companyId","branchId","vendorId","docType","number","tmpNumber","date","currency","exchangeRate","freightPaise","plannedFreightPaise","paymentTermsDays","incoterms","shipToBranchId","placeOfSupplyStateCode","posRuleUsed","projectId","costCentre","rfqId","comparativeId","headerText","headerDiscountPaise","taxablePaise","cgstPaise","sgstPaise","igstPaise","totalPaise","status","versionNo","createdBy","submittedBy","approvedBy","approvalLevel","rejectReason","shortCloseReason","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pPoItems", "po_item", ["id","companyId","poId","itemNo","prItemId","itemId","shortText","qty","uom","deliveryDate","netPricePaise","priceUnit","isFoc","discountPercent","discountPaise","freightPaise","plannedFreightPaise","taxInclusive","foreignNetPricePaise","headerDiscountSharePaise","taxablePaise","gstRatePercent","cgstPaise","sgstPaise","igstPaise","totalPaise","hsnSac","accountAssignmentCat","glLedgerId","costCentre","projectId","assetId","storageLocation","overDeliveryTolPercent","underDeliveryTolPercent","grRequired","grBasedIv","receivedQty","invoicedQty","status","releasePrQty","isDeleted","version","createdAt","updatedAt"]],
   ["p2pPoVersions", "po_versions", ["id","companyId","poId","versionNo","reason","snapshot","createdBy","isDeleted","version","createdAt","updatedAt"]],
   ["p2pGrns", "grn_header", ["id","companyId","branchId","poId","vendorId","docType","number","tmpNumber","docDate","postingDate","challanNo","challanDate","vehicleNo","transporter","lrNo","ewayBillNo","gateEntryNo","headerText","status","totalValuePaise","voucherId","reversalOfId","reversedById","createdBy","postedBy","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
@@ -89,6 +89,11 @@ const P2P_TABLES = [
   ["p2pPayments", "payment_header", ["id","companyId","branchId","vendorId","docType","number","tmpNumber","postingDate","paymentDate","mode","bankLedgerId","bankLedgerName","utrNo","instrumentDate","currency","exchangeRate","foreignAmountPaise","fxGainLossPaise","amountPaise","tdsSection","tdsPaise","tdsBaseCoveredPaise","netCashPaise","advanceBalancePaise","poId","status","voucherId","reversalOfId","reversedById","clearedDate","createdBy","submittedBy","checkedBy","approvedBy","postedBy","narration","input","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pPaymentAllocs", "payment_alloc", ["id","companyId","paymentId","billId","advancePaymentId","amountPaise","isDeleted","version","createdAt","updatedAt"]],
   ["p2pMigrationBatches", "p2p_migration_batches", ["id","companyId","idempotencyKey","payloadHash","counts","documentCount","vendorsImported","itemsImported","vendorsSkippedExisting","itemsSkippedExisting","errors","warnings","isLegacy","unlinkedLegacyDocuments","glPosting","tbUnchanged","createdBy","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pRfqs", "rfq_header", ["id","companyId","branchId","projectId","number","tmpNumber","date","processType","dueDateSubmission","fromProjectId","fromGodownId","amendPoId","deliveryAddress","narration","status","createdBy","submittedBy","approvedBy","rejectReason","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pRfqItems", "rfq_item", ["id","companyId","rfqId","itemNo","prItemId","itemId","activityCode","shortText","brand","specification","unit","secondaryUnit","secondaryQty","qty","balQty","requiredDate","remarks","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pRfqSuppliers", "rfq_supplier", ["id","companyId","rfqId","vendorId","sentDate","dueDate","responseStatus","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pComparatives", "comparative_header", ["id","companyId","branchId","rfqId","number","tmpNumber","date","status","selectedVendorId","selectionReason","createdBy","submittedBy","approvedBy","rejectReason","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
+  ["p2pComparativeItems", "comparative_item", ["id","companyId","comparativeId","itemNo","rfqItemId","vendorId","qty","basicRatePaise","discountPercent","ratePaise","freightPaise","loadingPaise","otherPaise","gstPercent","taxPaise","totalPaise","effectiveRatePaise","paymentDays","deliveryDays","isSelected","isDeleted","version","createdAt","updatedAt"]],
   ["p2pAttachments", "p2p_attachments", ["id","companyId","docType","docId","filename","mimeType","sizeBytes","sha256","storageKey","contentBase64","uploadedBy","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
   ["p2pDelegations", "p2p_delegations", ["id","companyId","delegatorId","delegateId","docTypes","actions","validFrom","validTo","reason","status","revokedBy","revokedAt","requestHash","idempotencyKey","isDeleted","version","createdAt","updatedAt"]],
 ];
@@ -96,7 +101,7 @@ const snake = (k) => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())
   .replace("gstin", "gstin").replace("ifsc", "ifsc");
 const UUID_FIELDS = new Set(["id","companyId","branchId","reconciliationLedgerId","advanceLedgerId",
   "createdBy","approvedBy","defaultGlLedgerId","preferredVendorId","entityId",
-  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId","grnId","originalGrnItemId","sesId","sesItemId","voucherId","reversalOfId","reversedById","certifiedBy","acceptedBy","postedBy","docId","billId","grnItemId","releasedBy","originalBillId","noteId","originalBillItemId","poItemId","bankLedgerId","checkedBy","paymentId","advancePaymentId","docId","uploadedBy","delegatorId","delegateId","revokedBy","storageKey"]);
+  "requestedBy","decidedBy","prId","poId","prItemId","vendorId","itemId","desiredVendorId","shipToBranchId","submittedBy","glLedgerId","grnId","originalGrnItemId","sesId","sesItemId","voucherId","reversalOfId","reversedById","certifiedBy","acceptedBy","postedBy","docId","billId","grnItemId","releasedBy","originalBillId","noteId","originalBillItemId","poItemId","bankLedgerId","checkedBy","paymentId","advancePaymentId","docId","uploadedBy","delegatorId","delegateId","revokedBy","storageKey","rfqId","comparativeId","rfqItemId","selectedVendorId","amendPoId"]);
 async function loadP2P(pool, store) {
   const exists = await pool.query(
     "SELECT to_regclass('public.p2p_branches') AS t").catch(() => null);
@@ -116,6 +121,9 @@ async function loadP2P(pool, store) {
   const wave2Exists = await pool.query(
     "SELECT to_regclass('public.p2p_attachments') AS t").catch(() => null);
   store.p2pWave2SchemaReady = !!(wave2Exists && wave2Exists.rows[0].t);
+  const rfqExists = await pool.query(
+    "SELECT to_regclass('public.rfq_header') AS t").catch(() => null);
+  store.p2pRfqSchemaReady = !!(rfqExists && rfqExists.rows[0].t);
   const fnExists = await pool.query(
     "SELECT to_regprocedure('public.p2p_sync_row(text,jsonb)') AS f").catch(() => null);
   store.p2pSyncFnReady = !!(fnExists && fnExists.rows[0].f);
@@ -128,7 +136,7 @@ async function loadP2P(pool, store) {
     store[key] = rows.map((r) => Object.fromEntries(fields.map((f) => {
       let v = r[snake(f)];
       if (v instanceof Date) v = f.endsWith("At") ? v.toISOString() : v.toISOString().slice(0, 10);
-      if (typeof v === "string" && /^-?\d+$/.test(v) && /Paise$|nextNumber|versionNo|approvalLevel|itemNo|paymentTermsDays|priceUnit|raSeq/.test(f)) v = Number(v);
+      if (typeof v === "string" && /^-?\d+$/.test(v) && /Paise$|nextNumber|versionNo|approvalLevel|itemNo|paymentTermsDays|priceUnit|raSeq|paymentDays|deliveryDays/.test(f)) v = Number(v);
       return [f, v === undefined ? null : v];
     })));
   }
@@ -161,6 +169,8 @@ async function syncP2P(client, store, ctx = {}) {
       && !(store[key] || []).length) continue;
     if (store.p2pWave2SchemaReady === false
       && ["p2p_attachments","p2p_delegations"].includes(table)) continue;
+    if (store.p2pRfqSchemaReady === false
+      && ["rfq_header","rfq_item","rfq_supplier","comparative_header","comparative_item"].includes(table)) continue;
     const cols = fields.map(snake);
     const updates = cols.slice(1).map((c) => `${c}=EXCLUDED.${c}`).join(",");
     for (const row of store[key] || []) {
@@ -171,7 +181,7 @@ async function syncP2P(client, store, ctx = {}) {
         let v = row[f] === undefined ? null : row[f];
         /* NOT NULL boolean columns: domain rows may omit flags (isLegacy,
            bankChangeHold, taxInclusive...); explicit NULL would violate. */
-        if (v === null && /^(is|has|bankChangeHold$|postingBlock|purchasingBlock|msme$|tdsApplicable|panMissing|grBasedIv|approvedVendor|batchManaged|serialManaged|active$|hardStop$|gstRegistered|isDefault|overDeliveryOverrideApproved|paymentHold|affectsQty|glPosting|tbUnchanged|unlinkedLegacyDocuments)/.test(f)) v = false;
+        if (v === null && /^(isSelected$|is|has|bankChangeHold$|postingBlock|purchasingBlock|msme$|tdsApplicable|panMissing|grBasedIv|approvedVendor|batchManaged|serialManaged|active$|hardStop$|gstRegistered|isDefault|overDeliveryOverrideApproved|paymentHold|affectsQty|glPosting|tbUnchanged|unlinkedLegacyDocuments)/.test(f)) v = false;
         if (UUID_FIELDS.has(f)) v = uuidify(v);
         if (["changes","snapshot","input","blockReasons","warnings","advanceAllocations","counts","errors","docTypes","actions"].includes(f))
           v = v===null||v===undefined ? null : typeof v === "string" ? v : JSON.stringify(v);

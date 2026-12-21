@@ -968,10 +968,10 @@ async function main() {
   const buyer = await login("buyer@x.in"), storeUser = await login("store@x.in"),
     apUser = await login("ap@x.in");
   r = await call("POST", "/api/p2p/pr", { cookie: buyer.cookie, body: {
-    companyId: "co1", items: [{ itemId: steelId, qty: "5", requiredBy: "2026-12-20" }] } });
+    companyId: "co1", items: [{ itemId: steelId, qty: "5", requiredBy: "2027-06-20" }] } });
   ok("QA-07 Buyer can create PR", r.status === 201);
   r = await call("POST", "/api/p2p/pr", { cookie: apUser.cookie, body: {
-    companyId: "co1", items: [{ itemId: steelId, qty: "5", requiredBy: "2026-12-20" }] } });
+    companyId: "co1", items: [{ itemId: steelId, qty: "5", requiredBy: "2027-06-20" }] } });
   ok("QA-07 AP cannot create PR 403", r.status === 403);
   r = await call("POST", "/api/p2p/po", { cookie: apUser.cookie, body: {
     companyId: "co1", vendorId, branchId: puneId,
@@ -1164,7 +1164,7 @@ async function main() {
   const mkPr = async (tag, qty) => {
     let x = await call("POST", "/api/p2p/pr", { cookie: maker.cookie, body: {
       companyId: "co1", idempotencyKey: "pr-" + tag,
-      items: [{ itemId: steelId, qty: String(qty), requiredBy: "2026-12-20" }] } });
+      items: [{ itemId: steelId, qty: String(qty), requiredBy: "2027-06-20" }] } });
     const id = x.json.pr.id, item = x.json.pr.items[0].id;
     await call("POST", `/api/p2p/pr/${id}/submit`, { cookie: maker.cookie, body: {} });
     await call("POST", `/api/p2p/pr/${id}/approve`, { cookie: approver.cookie, body: {} });
@@ -1175,7 +1175,7 @@ async function main() {
     r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
       companyId: "co1", vendorId, branchId: puneId,
       items: [{ prItemId: splitPr.item, itemId: steelId, qty: String(q),
-        deliveryDate: "2026-12-20", netPricePaise: 40000, gstRatePercent: "18" }] } });
+        deliveryDate: "2027-06-20", netPricePaise: 40000, gstRatePercent: "18" }] } });
     if (r.status !== 201) break;
   }
   ok("T057 split PR 100 into PO 40+60", r.status === 201);
@@ -1183,9 +1183,9 @@ async function main() {
   r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
     companyId: "co1", vendorId, branchId: puneId,
     items: [{ prItemId: combA.item, itemId: steelId, qty: "10",
-        deliveryDate: "2026-12-20", netPricePaise: 40000, gstRatePercent: "18" },
+        deliveryDate: "2027-06-20", netPricePaise: 40000, gstRatePercent: "18" },
       { prItemId: combB.item, itemId: steelId, qty: "15",
-        deliveryDate: "2026-12-20", netPricePaise: 40000, gstRatePercent: "18" }] } });
+        deliveryDate: "2027-06-20", netPricePaise: 40000, gstRatePercent: "18" }] } });
   ok("T057 combine 2 PR items into 1 PO", r.status === 201 && r.json.po.items.length === 2);
 
   /* T060 FOC */
@@ -1285,6 +1285,119 @@ async function main() {
     r.status === 200 && r.json.bill.advanceRecoveryPaise === 3000000
     && r.json.bill.netPayablePaise === 7000000
     && store.p2pPayments.find((x) => x.id === t078AdvId).advanceBalancePaise === 0);
+
+
+  /* ===== Purchase Flow Phase 1 (education): RFQ + Comparative ===== */
+  r = await call("POST", "/api/p2p/vendors", { cookie: maker.cookie, body: {
+    ...vendorBody, idempotencyKey: "vend-rfq2", name: "Second Supplier" } });
+  const vendor2Id = r.json.vendor.id;
+  r = await call("POST", `/api/p2p/vendors/${vendor2Id}/approve`, { cookie: checker.cookie, body: {} });
+  ok("RFQ test second vendor approved", r.status === 200);
+  r = await call("POST", "/api/p2p/pr", { cookie: maker.cookie, body: {
+    companyId: "co1", docType: "PR-PRJ", projectId: "proj-classique", idempotencyKey: "pr-rfq",
+    items: [{ itemId, qty: "100", uom: "BAG", requiredBy: "2027-02-15",
+      accountAssignmentCat: "PROJECT", estimatedPricePaise: 40000 }] } });
+  const rfqPrId = r.json.pr.id, rfqPrItemId = r.json.pr.items[0].id;
+  await call("POST", `/api/p2p/pr/${rfqPrId}/submit`, { cookie: maker.cookie, body: {} });
+  r = await call("POST", `/api/p2p/pr/${rfqPrId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("RFQ test PR approved qty 100", r.status === 200 && r.json.pr.status === "APPROVED");
+  const rfqBase = { companyId: "co1", date: "2027-01-05", vendorIds: [vendorId, vendor2Id],
+    items: [{ prItemId: rfqPrItemId, qty: "60" }] };
+  r = await call("POST", "/api/p2p/rfq", { cookie: maker.cookie, body: { ...rfqBase } });
+  ok("RFQ without due date rejected", r.status === 400 && /dueDateSubmission/.test(r.json.error));
+  r = await call("POST", "/api/p2p/rfq", { cookie: maker.cookie, body: {
+    ...rfqBase, processType: "PROJECT_TRANSFER" } });
+  ok("Project Transfer without from project/godown rejected",
+    r.status === 400 && /Project Transfer/.test(r.json.error));
+  r = await call("POST", "/api/p2p/rfq", { cookie: maker.cookie, body: {
+    ...rfqBase, processType: "AMEND_PO" } });
+  ok("Amend PO without amend PO rejected", r.status === 400 && /Amend PO/.test(r.json.error));
+  r = await call("POST", "/api/p2p/rfq", { cookie: maker.cookie, body: {
+    ...rfqBase, dueDateSubmission: "2027-01-20", items: [{ prItemId: rfqPrItemId, qty: "101" }] } });
+  ok("RFQ qty above PR balance rejected", r.status === 422 && /PR balance/.test(r.json.error));
+  r = await call("POST", "/api/p2p/rfq", { cookie: maker.cookie, body: {
+    ...rfqBase, dueDateSubmission: "2027-01-20", idempotencyKey: "rfq-1" } });
+  console.log("EVIDENCE RFQ create:", r.status, JSON.stringify(r.json.rfq));
+  ok("RFQ draft from PR balance with 2 suppliers", r.status === 201
+    && r.json.rfq.status === "DRAFT" && r.json.rfq.items[0].qty === "60"
+    && r.json.rfq.items[0].balQty === "40" && r.json.rfq.suppliers.length === 2);
+  const rfqId = r.json.rfq.id, rfqItemId = r.json.rfq.items[0].id;
+  r = await call("GET", "/api/p2p/rfq/open-pr-items?companyId=co1", { cookie: maker.cookie });
+  const openRow = (r.json.rows || []).find((x) => x.prItemId === rfqPrItemId);
+  ok("RFQ balance = 100 - 0 close - 60 quoted + 0 PO close = 40",
+    !!openRow && openRow.rfqBalanceQty === "40" && openRow.quotedQty === "60");
+  r = await call("POST", "/api/p2p/rfq", { cookie: maker.cookie, body: {
+    ...rfqBase, dueDateSubmission: "2027-01-20", items: [{ prItemId: rfqPrItemId, qty: "41" }] } });
+  ok("second RFQ above remaining balance rejected", r.status === 422);
+  r = await call("POST", `/api/p2p/rfq/${rfqId}/submit`, { cookie: maker.cookie, body: {} });
+  ok("RFQ submit allocates RFQ number", r.status === 200
+    && /^RFQ\/\d{4}-\d{2}\/00001$/.test(r.json.rfq.number), r.json.rfq.number);
+  r = await call("POST", `/api/p2p/rfq/${rfqId}/approve`, { cookie: maker.cookie, body: {} });
+  ok("RFQ creator cannot approve (SoD/role) 403", r.status === 403);
+  r = await call("POST", `/api/p2p/rfq/${rfqId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("approver approves RFQ", r.status === 200 && r.json.rfq.status === "APPROVED");
+
+  r = await call("POST", "/api/p2p/comparative", { cookie: maker.cookie, body: {
+    companyId: "co1", rfqId, date: "2027-01-08", idempotencyKey: "cs-1",
+    items: [
+      { rfqItemId, vendorId, qty: "60", basicRatePaise: 40000, discountPercent: "10",
+        freightPaise: 50000, loadingPaise: 10000, otherPaise: 5000, gstPercent: "18",
+        paymentDays: 45, deliveryDays: 7 },
+      { rfqItemId, vendorId: vendor2Id, qty: "60", basicRatePaise: 38000,
+        discountPercent: "0", gstPercent: "18", paymentDays: 30, deliveryDays: 5 }] } });
+  console.log("EVIDENCE comparative create:", r.status, JSON.stringify(r.json.comparative));
+  const csLine1 = r.json.comparative && r.json.comparative.items.find((x) => x.vendorId === vendorId);
+  ok("comparative rate/total/effective: 36000 rate, total 2625500, eff 43758",
+    r.status === 201 && csLine1.ratePaise === 36000 && csLine1.taxPaise === 400500
+    && csLine1.totalPaise === 2625500 && csLine1.effectiveRatePaise === 43758);
+  ok("comparative vendor totals sorted lowest first",
+    r.json.comparative.vendorTotals[0].vendorId === vendorId
+    && r.json.comparative.vendorTotals[0].totalPaise === 2625500);
+  const csId = r.json.comparative.id;
+  r = await call("POST", `/api/p2p/comparative/${csId}/submit`, { cookie: maker.cookie, body: {} });
+  ok("comparative submit without selection rejected", r.status === 400 && /Select a vendor/.test(r.json.error));
+  r = await call("POST", `/api/p2p/comparative/${csId}/select`, { cookie: maker.cookie,
+    body: { selectedVendorId: vendorId } });
+  ok("vendor selection without reason rejected", r.status === 400 && /selectionReason/.test(r.json.error));
+  r = await call("POST", `/api/p2p/comparative/${csId}/select`, { cookie: maker.cookie,
+    body: { selectedVendorId: vendorId, selectionReason: "Lowest effective rate, 45 days payment" } });
+  ok("vendor selected with reason, lines flagged", r.status === 200
+    && r.json.comparative.selectedVendorId === vendorId
+    && r.json.comparative.items.filter((x) => x.isSelected).length === 1);
+  r = await call("POST", `/api/p2p/comparative/${csId}/submit`, { cookie: maker.cookie, body: {} });
+  ok("comparative submit allocates CS number", r.status === 200
+    && /^CS\/\d{4}-\d{2}\/00001$/.test(r.json.comparative.number), r.json.comparative.number);
+  r = await call("POST", `/api/p2p/comparative/${csId}/approve`, { cookie: maker.cookie, body: {} });
+  ok("comparative creator cannot approve (SoD/role) 403", r.status === 403);
+  r = await call("POST", `/api/p2p/comparative/${csId}/create-po`, { cookie: maker.cookie,
+    body: { date: "2027-01-10" } });
+  ok("PO from unapproved comparative rejected", r.status === 409);
+  r = await call("POST", `/api/p2p/comparative/${csId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("approver approves comparative", r.status === 200 && r.json.comparative.status === "APPROVED");
+  r = await call("POST", `/api/p2p/comparative/${csId}/create-po`, { cookie: maker.cookie,
+    body: { date: "2027-01-10", idempotencyKey: "po-from-cs" } });
+  console.log("EVIDENCE PO from comparative:", r.status, JSON.stringify(r.json.po));
+  ok("PO from comparative: vendor/rates/payment days/links preserved",
+    r.status === 201 && r.json.po.vendorId === vendorId
+    && r.json.po.paymentTermsDays === 45 && r.json.po.rfqId === rfqId
+    && r.json.po.comparativeId === csId && r.json.po.taxablePaise === 2225000
+    && r.json.po.totalPaise === 2625500
+    && r.json.po.items[0].prItemId === rfqPrItemId);
+  const csPoId = r.json.po.id;
+  r = await call("POST", `/api/p2p/comparative/${csId}/create-po`, { cookie: maker.cookie,
+    body: { date: "2027-01-10" } });
+  ok("duplicate PO from same comparative blocked", r.status === 409);
+  r = await call("POST", `/api/p2p/po/${csPoId}/submit`, { cookie: maker.cookie, body: {} });
+  ok("PO from comparative submits via existing PO flow", r.status === 200 && !!r.json.po.number);
+  r = await call("POST", `/api/p2p/po/${csPoId}/approve`, { cookie: approver.cookie, body: {} });
+  ok("PO from comparative approves via existing PO flow",
+    r.status === 200 && ["APPROVED", "SUBMITTED"].includes(r.json.po.status), r.json.po.status);
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, idempotencyKey: "po-direct-after-cs",
+    items: [{ prItemId: rfqPrItemId, itemId, qty: "10", uom: "BAG",
+      deliveryDate: "2027-02-01", netPricePaise: 40000, gstRatePercent: "18",
+      accountAssignmentCat: "PROJECT" }] } });
+  ok("existing direct PR->PO flow still works after comparative PO", r.status === 201);
 
   /* T023 rate limit 429 (fresh session, invalid writes still count) */
   const rlLogin = await login("maker@x.in");

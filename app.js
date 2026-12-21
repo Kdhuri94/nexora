@@ -95,7 +95,7 @@ const PURCHASE_TABS = [
   ["p2pDashboard", "P2P Dashboard"], ["p2pReports", "P2P Reports (17)"],
   ["p2pWorklists", "P2P Worklists"],
   ["serverBranches", "Branches"], ["serverVendors", "Vendors"], ["serverItems", "Items"],
-  ["serverPr", "PR"], ["serverPo", "PO"],
+  ["serverPr", "PR"], ["serverRfq", "RFQ"], ["serverComparative", "Comparative"], ["serverPo", "PO"],
   ["serverGrn", "GRN"], ["serverSes", "SES / RA"], ["serverBills", "Bills"],
   ["serverNotes", "Notes (DN/CN)"], ["serverPayments", "Payments"],
   ["documents", "Documents"], ["legacyMigration", "Legacy Migration"], ["p2pConfig", "P2P Config"]
@@ -4277,7 +4277,7 @@ function renderPurchase() {
   head.append(titleWrap);
   bodyNode.append(head);
   /* QA-12: every Purchase tab is server-rendered, Legacy Migration included. */
-  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverPo", "serverGrn", "serverSes", "serverBills", "serverNotes", "serverPayments", "p2pDashboard", "p2pReports", "p2pWorklists", "documents", "legacyMigration", "p2pConfig"].includes(purchaseTab)) {
+  if (["serverBranches", "serverVendors", "serverItems", "serverPr", "serverRfq", "serverComparative", "serverPo", "serverGrn", "serverSes", "serverBills", "serverNotes", "serverPayments", "p2pDashboard", "p2pReports", "p2pWorklists", "documents", "legacyMigration", "p2pConfig"].includes(purchaseTab)) {
     renderServerP2P(purchaseTab, bodyNode); return;
   }
   purchaseTab = "p2pDashboard";
@@ -4624,6 +4624,189 @@ async function renderServerP2P(tab, bodyNode) {
     btn.addEventListener("click", run);
     form.append(btn); bodyNode.append(form, out);
     await run();
+    return;
+  }
+
+
+  /* Purchase Flow Phase 1 (education): RFQ + Comparative */
+  if (tab === "serverRfq" || tab === "serverComparative") {
+    const act = (path, body) => async () => {
+      const r2 = await api(path, { method: "POST", quiet: true, body: JSON.stringify(body || {}) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      renderPurchase();
+    };
+    const transitionBtns = (basePath, d, actions) => actionCell(actions.map((a) =>
+      smallBtn(a[0].toUpperCase() + a.slice(1), act(basePath + "/" + d.id + "/" + a))));
+    if (tab === "serverRfq") {
+      const [listR, openR, vendorsR] = await Promise.all([
+        api("/api/p2p/rfq?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+        api("/api/p2p/rfq/open-pr-items?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+        api("/api/p2p/vendors?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true })]);
+      if (!listR.res.ok) return showErr(listR.data, listR.res);
+      const docs = listR.data.rows || [];
+      const openRows = openR.data.rows || [];
+      status.textContent = docs.length + " RFQs · PR Balance = PR Qty − Close PR − already quoted Qty + PO Close Qty (fakt balance > 0)";
+      bodyNode.append(dataTable(
+        [{ label: "RFQ" }, { label: "PROCESS" }, { label: "DATE" }, { label: "DUE DATE" },
+         { label: "ITEMS" }, { label: "SUPPLIERS" }, { label: "STATUS" }, { label: "" }],
+        docs.map((d) => [d.number || d.tmpNumber, d.processType, d.date, d.dueDateSubmission || "—",
+          (d.items || []).map((i) => i.shortText + " " + i.qty + " " + i.unit).join("; "),
+          (d.suppliers || []).map((x) => x.vendorCode || "").join(", "), d.status,
+          transitionBtns("/api/p2p/rfq", d,
+            ["DRAFT", "RETURNED"].includes(d.status) ? ["submit", "cancel"]
+            : d.status === "SUBMITTED" ? ["approve", "reject", "return"]
+            : d.status === "APPROVED" ? ["cancel"] : [])]),
+        "No RFQ yet. Approved PR pasun khali RFQ banva."));
+      const form = el("div", "form-row");
+      spField(form, "rfqProcess", "Process Type *", "text", "RFQ",
+        [["RFQ", "Request For Quotation"], ["PROJECT_TRANSFER", "Project Transfer"],
+         ["DIRECT_PO", "Direct PO"], ["AMEND_PO", "Amend PO"]]);
+      spField(form, "rfqBranch", "Branch *", "text", "", branchOptions);
+      spField(form, "rfqDate", "RFQ Date *", "date", new Date().toISOString().slice(0, 10));
+      spField(form, "rfqDue", "Due Date of Submission * (RFQ)", "date");
+      spField(form, "rfqFromProject", "From Project * (Project Transfer)");
+      spField(form, "rfqFromGodown", "From Godown * (Project Transfer)");
+      spField(form, "rfqAmendPo", "Amend PO ID * (Amend PO)");
+      const prSel = spField(form, "rfqPrItem", "PR Item (balance > 0) *", "text", "",
+        openRows.length ? openRows.map((o) => [o.prItemId,
+          (o.prNumber || "") + " · " + o.shortText + " · Bal " + o.rfqBalanceQty + " " + (o.uom || "")])
+          : [["", "No open PR balance"]]);
+      const qtyInp = spField(form, "rfqQty", "Qty *", "number",
+        openRows.length ? openRows[0].rfqBalanceQty : "");
+      prSel.addEventListener("change", () => {
+        const o = openRows.find((x) => x.prItemId === prSel.value);
+        if (o) qtyInp.value = o.rfqBalanceQty; });
+      const supWrap = el("label", "", "Suppliers * (Ctrl/Cmd click)");
+      const supSel = document.createElement("select");
+      supSel.id = "sp-rfqVendors"; supSel.multiple = true; supSel.size = 4;
+      (vendorsR.data.rows || []).filter((v) => v.approvalStatus === "Approved")
+        .forEach((v) => { const o = document.createElement("option");
+          o.value = v.id; o.textContent = v.code + " · " + v.name; supSel.append(o); });
+      supWrap.append(supSel); form.append(supWrap);
+      spField(form, "rfqAddr", "Delivery Address");
+      spField(form, "rfqNarr", "Narration");
+      const btn = el("button", "primary", "Create RFQ (Draft)"); btn.type = "button";
+      btn.addEventListener("click", async () => {
+        const r2 = await api("/api/p2p/rfq", { method: "POST", quiet: true, body: JSON.stringify({
+          companyId, branchId: spVal("rfqBranch") || undefined,
+          processType: spVal("rfqProcess"), date: spVal("rfqDate"),
+          dueDateSubmission: spVal("rfqDue") || null,
+          fromProjectId: spVal("rfqFromProject") || null,
+          fromGodownId: spVal("rfqFromGodown") || null,
+          amendPoId: spVal("rfqAmendPo") || null,
+          deliveryAddress: spVal("rfqAddr") || null, narration: spVal("rfqNarr") || null,
+          vendorIds: [...supSel.selectedOptions].map((o) => o.value),
+          items: [{ prItemId: spVal("rfqPrItem") || null, qty: spVal("rfqQty") }] }) });
+        if (!r2.res.ok) return showErr(r2.data, r2.res);
+        status.textContent = "RFQ draft " + r2.data.rfq.tmpNumber + " banla. Submit kara, dusra user approve karel.";
+        renderPurchase();
+      });
+      form.append(btn); bodyNode.append(form);
+      return;
+    }
+    /* Comparative */
+    const [listR, rfqR, vendorsR] = await Promise.all([
+      api("/api/p2p/comparative?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true }),
+      api("/api/p2p/rfq?companyId=" + encodeURIComponent(companyId) + "&status=APPROVED&pageSize=100", { quiet: true }),
+      api("/api/p2p/vendors?companyId=" + encodeURIComponent(companyId) + "&pageSize=100", { quiet: true })]);
+    if (!listR.res.ok) return showErr(listR.data, listR.res);
+    const docs = listR.data.rows || [];
+    const rfqs = rfqR.data.rows || [];
+    const vendorLabel = (id) => { const v = (vendorsR.data.rows || []).find((x) => x.id === id);
+      return v ? v.code + " " + v.name : "—"; };
+    status.textContent = docs.length + " comparative statements · Effective Rate = Total ÷ Qty (discount + freight/loading/other + GST sahit)";
+    bodyNode.append(dataTable(
+      [{ label: "CS" }, { label: "RFQ" }, { label: "DATE" }, { label: "SELECTED VENDOR" },
+       { label: "REASON" }, { label: "VENDOR TOTALS" }, { label: "STATUS" }, { label: "" }],
+      docs.map((d) => [d.number || d.tmpNumber, d.rfqNumber || "—", d.date,
+        d.selectedVendorId ? vendorLabel(d.selectedVendorId) : "—", d.selectionReason || "—",
+        (d.vendorTotals || []).map((t) => (t.vendorCode || "") + ": " + money(t.totalPaise)).join(" | "),
+        d.status,
+        actionCell([].concat(
+          ["DRAFT", "RETURNED"].includes(d.status)
+            ? [smallBtn("Submit", act("/api/p2p/comparative/" + d.id + "/submit")),
+               smallBtn("Cancel", act("/api/p2p/comparative/" + d.id + "/cancel"))] : [],
+          d.status === "SUBMITTED"
+            ? [smallBtn("Approve", act("/api/p2p/comparative/" + d.id + "/approve")),
+               smallBtn("Reject", act("/api/p2p/comparative/" + d.id + "/reject")),
+               smallBtn("Return", act("/api/p2p/comparative/" + d.id + "/return"))] : [],
+          d.status === "APPROVED"
+            ? [smallBtn("Create PO", async () => {
+                const r2 = await api("/api/p2p/comparative/" + d.id + "/create-po",
+                  { method: "POST", quiet: true, body: JSON.stringify({ date: new Date().toISOString().slice(0, 10) }) });
+                if (!r2.res.ok) return showErr(r2.data, r2.res);
+                status.textContent = "PO draft " + r2.data.po.tmpNumber + " banla. PO tab madhe submit/approve kara.";
+                renderPurchase(); })] : []))]),
+      "No comparative yet. RFQ approve zhalyavar khali banva."));
+    /* vendor selection with reason (per comparative) */
+    docs.filter((d) => ["DRAFT", "RETURNED", "SUBMITTED"].includes(d.status)).forEach((d) => {
+      const form = el("div", "form-row");
+      spField(form, "csSelVendor-" + d.id, "Select vendor for " + (d.number || d.tmpNumber) + " *",
+        "text", d.selectedVendorId || "",
+        (d.vendorTotals || []).map((t) => [t.vendorId, (t.vendorCode || "") + " · " + money(t.totalPaise)]));
+      spField(form, "csSelReason-" + d.id, "Selection reason *", "text", d.selectionReason || "");
+      const btn = el("button", "secondary", "Select vendor"); btn.type = "button";
+      btn.addEventListener("click", async () => {
+        const r2 = await api("/api/p2p/comparative/" + d.id + "/select", { method: "POST", quiet: true,
+          body: JSON.stringify({ selectedVendorId: spVal("csSelVendor-" + d.id),
+            selectionReason: spVal("csSelReason-" + d.id) }) });
+        if (!r2.res.ok) return showErr(r2.data, r2.res);
+        renderPurchase();
+      });
+      form.append(btn); bodyNode.append(form);
+    });
+    /* create comparative from approved RFQ */
+    const form = el("div", "form-row");
+    const rfqSel = spField(form, "csRfq", "Approved RFQ *", "text", "",
+      rfqs.length ? rfqs.map((r) => [r.id, (r.number || r.tmpNumber) + " · " +
+        (r.items || []).map((i) => i.shortText).join(", ")]) : [["", "No approved RFQ"]]);
+    spField(form, "csDate", "Date *", "date", new Date().toISOString().slice(0, 10));
+    bodyNode.append(form);
+    const linesBox = el("div", ""); bodyNode.append(linesBox);
+    const drawLines = () => {
+      linesBox.innerHTML = "";
+      const rfq = rfqs.find((r) => r.id === rfqSel.value);
+      if (!rfq) return;
+      (rfq.items || []).forEach((it) => (rfq.suppliers || []).forEach((sup) => {
+        const row = el("div", "form-row");
+        row.dataset.csLine = "1"; row.dataset.rfqItem = it.id; row.dataset.vendor = sup.vendorId;
+        const tag = "cs-" + it.id.slice(0, 8) + "-" + sup.vendorId.slice(0, 8) + "-";
+        spField(row, tag + "label", "Item / Supplier", "text",
+          it.shortText + " · " + (sup.vendorCode || "") + " " + (sup.vendorName || ""));
+        spField(row, tag + "qty", "Qty *", "number", it.qty);
+        spField(row, tag + "basicRate", "Basic Rate ₹ *", "number");
+        spField(row, tag + "discount", "Discount %", "number", "0");
+        spField(row, tag + "freight", "Freight ₹", "number", "0");
+        spField(row, tag + "loading", "Loading ₹", "number", "0");
+        spField(row, tag + "other", "Other ₹", "number", "0");
+        spField(row, tag + "gst", "GST %", "number", "18");
+        spField(row, tag + "payDays", "Payment Days", "number", "30");
+        spField(row, tag + "delDays", "Delivery Days", "number", "7");
+        row.dataset.tag = tag;
+        linesBox.append(row);
+      }));
+    };
+    rfqSel.addEventListener("change", drawLines); drawLines();
+    const btn = el("button", "primary", "Create Comparative (Draft)"); btn.type = "button";
+    btn.addEventListener("click", async () => {
+      const items = [...linesBox.querySelectorAll("[data-cs-line]")].map((row) => {
+        const f = (n) => spVal(row.dataset.tag + n);
+        return { rfqItemId: row.dataset.rfqItem, vendorId: row.dataset.vendor,
+          qty: f("qty"), basicRatePaise: toPaise(f("basicRate")),
+          discountPercent: f("discount") || "0", freightPaise: toPaise(f("freight")),
+          loadingPaise: toPaise(f("loading")), otherPaise: toPaise(f("other")),
+          gstPercent: f("gst") || "0", paymentDays: Number(f("payDays") || 0),
+          deliveryDays: Number(f("delDays") || 0) };
+      }).filter((x) => x.basicRatePaise > 0);
+      if (!items.length) { status.textContent = "Kiman 1 supplier cha Basic Rate taka."; return; }
+      const r2 = await api("/api/p2p/comparative", { method: "POST", quiet: true,
+        body: JSON.stringify({ companyId, rfqId: spVal("csRfq"), date: spVal("csDate"), items }) });
+      if (!r2.res.ok) return showErr(r2.data, r2.res);
+      status.textContent = "Comparative draft " + r2.data.comparative.tmpNumber +
+        " banla. Vendor select + reason taka, submit kara, dusra user approve karel.";
+      renderPurchase();
+    });
+    bodyNode.append(btn);
     return;
   }
 
