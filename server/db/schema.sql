@@ -1364,3 +1364,67 @@ ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS grn_stock_qty numeric(18,3);
 INSERT INTO schema_migrations (version, note) VALUES
   (13, 'Purchase Flow education Phase 2: PR/PO/GRN field controls + item tolerance/lead/expiry; v12 FK names corrected to p2p_items/p2p_vendors')
 ON CONFLICT (version) DO NOTHING;
+
+/* ===== v13 deploy fix (2026-12-22): p2p_sync_row allowlist + guard triggers
+   for the v12 RFQ/comparative tables. The v11 definition above predates
+   them, so RFQ/comparative saves would have failed with 42501 after
+   migration. This block runs on every migrate (idempotent OR REPLACE),
+   so databases already at v13 pick it up without a version bump.
+   Key columns are id (PK, ON CONFLICT) + company_id (session check),
+   same as every other P2P table. */
+CREATE OR REPLACE FUNCTION p2p_sync_row(p_table text, p_row jsonb)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public AS $$
+DECLARE
+  v_allowed text[] := ARRAY['p2p_branches','p2p_vendors','p2p_items','p2p_numbering',
+    'p2p_tolerances','p2p_approval_rules','p2p_master_changes','p2p_budgets',
+    'pr_header','pr_item','po_header','po_item','po_versions','grn_header','grn_item',
+    'ses_header','ses_item','ses_measurements','inventory_stock_summary',
+    'inventory_ledger','p2p_tds_sections','bill_header','bill_item',
+    'bill_tds_breakup','retention_ledger','note_header','note_item',
+    'payment_header','payment_alloc','p2p_migration_batches',
+    'p2p_attachments','p2p_delegations',
+    'rfq_header','rfq_item','rfq_supplier','comparative_header','comparative_item'];
+  v_id uuid := (p_row->>'id')::uuid;
+  v_company uuid := (p_row->>'company_id')::uuid;
+  v_existing jsonb; v_cols text; v_updates text; k text;
+BEGIN
+  IF NOT (p_table = ANY(v_allowed)) THEN
+    RAISE EXCEPTION 'p2p_sync_row table not allowed: %', p_table USING ERRCODE = '42501';
+  END IF;
+  PERFORM public.p2p_assert_session(v_company);
+  EXECUTE format('SELECT to_jsonb(t) FROM public.%I t WHERE t.id = $1', p_table)
+    INTO v_existing USING v_id;
+  IF v_existing IS NOT NULL THEN
+    FOREACH k IN ARRAY ARRAY['id','company_id','idempotency_key','request_hash'] LOOP
+      IF (p_row ? k) AND (v_existing->k) IS DISTINCT FROM (p_row->k)
+         AND NOT (v_existing->k IS NULL AND p_row->k = 'null'::jsonb) THEN
+        RAISE EXCEPTION 'immutable column % on % cannot change', k, p_table
+          USING ERRCODE = '42501';
+      END IF;
+    END LOOP;
+  END IF;
+  SELECT string_agg(quote_ident(column_name), ','),
+         string_agg(format('%I = EXCLUDED.%I', column_name, column_name), ',')
+           FILTER (WHERE column_name <> 'id')
+    INTO v_cols, v_updates
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = p_table AND p_row ? column_name;
+  EXECUTE format(
+    'INSERT INTO public.%I (%s) SELECT %s FROM jsonb_populate_record(NULL::public.%I, $1) '
+    || 'ON CONFLICT (id) DO UPDATE SET %s',
+    p_table, v_cols, v_cols, p_table, v_updates) USING p_row;
+END $$;
+REVOKE ALL ON FUNCTION p2p_sync_row(text, jsonb) FROM PUBLIC;
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['rfq_header','rfq_item','rfq_supplier',
+    'comparative_header','comparative_item'] LOOP
+    IF to_regclass('public.' || t) IS NOT NULL THEN
+      EXECUTE format('DROP TRIGGER IF EXISTS trg_p2p_%s_guard ON public.%I', t, t);
+      EXECUTE format('CREATE TRIGGER trg_p2p_%s_guard BEFORE UPDATE OR DELETE ON public.%I '
+        || 'FOR EACH ROW EXECUTE FUNCTION p2p_guard_row()', t, t);
+    END IF;
+  END LOOP;
+END $$;

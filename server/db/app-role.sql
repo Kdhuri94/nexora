@@ -118,4 +118,10 @@ BEGIN
     REVOKE UPDATE, DELETE ON rfq_header, rfq_item, rfq_supplier,
       comparative_header, comparative_item FROM app_user;
   END IF;
+  -- schema.sql redefines p2p_sync_row (v13 deploy fix); re-grant execute
+  -- explicitly so app_user can always call the current definition.
+  IF to_regprocedure('public.p2p_sync_row(text,jsonb)') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON FUNCTION public.p2p_sync_row(text,jsonb) FROM PUBLIC';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION public.p2p_sync_row(text,jsonb) TO app_user';
+  END IF;
 END $$;

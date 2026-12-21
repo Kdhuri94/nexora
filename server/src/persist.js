@@ -361,5 +361,5 @@ async function syncOnce(pool, store, ctx = {}) {
   } finally { client.release(); }
 }
 
-const EXPECTED_SCHEMA_VERSION = 11;
+const EXPECTED_SCHEMA_VERSION = 13;
 module.exports = { connect, ensureSchema, ensureAppRole, loadState, makeSync, uuidify, EXPECTED_SCHEMA_VERSION };

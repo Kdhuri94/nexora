@@ -1591,6 +1591,19 @@ async function main() {
   const rep = reports(store, "co1");
   ok("whole-DB Dr = Cr after GRN/SES/Bill GL postings",
     rep.trialBalance.totalDebitPaise === rep.trialBalance.totalCreditPaise);
+
+  /* Deploy-blocker regression (2026-12-22): boot check must expect the
+     current schema (v13) and the LAST p2p_sync_row definition in
+     schema.sql must allow the v12 RFQ/comparative tables, else Render
+     deploys fail / RFQ saves 42501 after migration. */
+  const fs = require("node:fs"), path = require("node:path");
+  ok("EXPECTED_SCHEMA_VERSION is 13",
+    require("./src/persist").EXPECTED_SCHEMA_VERSION === 13);
+  const schemaSql = fs.readFileSync(path.join(__dirname, "db/schema.sql"), "utf8");
+  const lastSync = schemaSql.slice(schemaSql.lastIndexOf("CREATE OR REPLACE FUNCTION p2p_sync_row"));
+  ok("p2p_sync_row allowlist includes RFQ/comparative tables",
+    ["rfq_header","rfq_item","rfq_supplier","comparative_header","comparative_item"]
+      .every((t) => lastSync.includes(`'${t}'`)));
   server.close();
   console.log(`\n${pass} passed, ${failures.length} failed`);
   if (failures.length) { console.log("FAILING:", failures.join(", ")); process.exit(1); }

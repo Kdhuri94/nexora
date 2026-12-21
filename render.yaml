@@ -14,6 +14,7 @@ services:
     region: singapore
     plan: free   # FREE only - sleeps when idle
     rootDir: server
+    autoDeploy: true   # deploy on push to main; if a deploy fails, old version keeps serving
     buildCommand: npm install
     startCommand: node migrate-schema.js && node index.js
     healthCheckPath: /health

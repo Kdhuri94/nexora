@@ -1,3 +1,22 @@
+## v13.1.1 — Backend deploy-blocker fix (2026-12-22)
+
+- Live check found frontend v13.1 live but backend still pre-Phase-1
+  (RFQ/Comparative routes 404, health + old PR route OK): Render
+  deploys were failing and the old version kept serving.
+- Bug 1: boot/migration check still expected schema v11
+  (`EXPECTED_SCHEMA_VERSION`); now v13, with v11/v12 booting in
+  degraded mode (newer steps disabled) instead of crashing.
+- Bug 2: `p2p_sync_row` allowlist (v11 definition) missing the v12
+  RFQ/comparative tables; schema.sql now redefines it with
+  rfq_header/rfq_item/rfq_supplier/comparative_header/comparative_item
+  plus guard triggers on those tables. Runs on every migrate, so
+  databases already at v13 pick it up. app-role.sql re-grants
+  EXECUTE on the redefined function.
+- render.yaml: `autoDeploy: true` made explicit.
+- Tests: P2P 252 passed 0 failed (2 new deploy-blocker regressions);
+  server 36, wave2 41, reports 69, assistant 14 — 0 failed.
+- Phase 3 NOT built (awaiting deploy verification first).
+
 ## v13.1 — Purchase Flow education Phase 2: PR/PO/GRN field controls (2026-12-22)
 
 - PR: Activity Code, Brand, Est/Extra Received/Extra Adjust/Close PR

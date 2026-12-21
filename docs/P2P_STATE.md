@@ -403,3 +403,22 @@
   live PR/PO/GRN Phase 2 flow. MIGRATE env cleanup + credential
   rotation still Kiran's deferred dashboard steps. Phases 3-4 NOT
   built, awaiting approval.
+
+## Backend deploy-blocker fix v13.1.1 (2026-12-22)
+- Live check 00:32 IST: frontend v13.1 live, backend pre-Phase-1
+  (health 200, PR route 401, RFQ/comparative 404). Root cause: Render
+  deploy failing, old version keeps serving. Phase 1 deploy likely
+  failed on v12 FK names; Phase 2 deploy would fail migrate check.
+- Bug 1 fixed: EXPECTED_SCHEMA_VERSION 11 -> 13 (persist.js);
+  index.js boots degraded on v11/v12 instead of crashing, migrate
+  check now expects v13.
+- Bug 2 fixed: p2p_sync_row allowlist lacked rfq_header/rfq_item/
+  rfq_supplier/comparative_header/comparative_item (RFQ saves would
+  42501 after migration). schema.sql appends idempotent OR REPLACE
+  with full allowlist + guard triggers on the 5 tables; app-role.sql
+  re-grants EXECUTE. app_user SELECT/INSERT grants already present.
+- render.yaml autoDeploy: true explicit.
+- Tests: P2P 252/0 (2 new regressions), server 36/0, wave2 41/0,
+  reports 69/0, assistant 14/0. No local PG; schema SQL not run
+  locally (copied v11 function body + allowlist only).
+- Phase 3 NOT built; awaiting live backend verification.
