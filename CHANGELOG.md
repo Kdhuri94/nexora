@@ -1,3 +1,36 @@
+## v13.1 — Purchase Flow education Phase 2: PR/PO/GRN field controls (2026-12-22)
+
+- PR: Activity Code, Brand, Est/Extra Received/Extra Adjust/Close PR
+  Qty, Lead Period, Required Date, Secondary Unit/Qty, Estimated Rate.
+  Ind Qty = sum(previous PR Qty + Extra Adjust − Close PR) same
+  activity+item (cancelled/rejected/current excluded); Bal Qty =
+  Est − Ind − Extra Adjust − Qty + Close PR (Est 0 => Bal = Qty).
+  Duplicate PR line (Activity+Item+Required Date+Brand) blocked.
+- PO: Activity Code, Estimated Rate (from PR), Previous Rate (last
+  approved PO), Open Y/N with PO Open Till Date mandatory for Y
+  (GRN cutoff date, not unlimited qty), Due On, Purchase Category
+  Material/Asset, Close PO Qty. Cur PO Qty = Approved − GRN Received
+  − Close PO Qty shown in PO list/API/open-items.
+- GRN: Form Type GRN/QC, E-Way Bill No/Date, Gate Pass No/DateTime,
+  Transporter, Vehicle Measure (Height mandatory if Yes) with Volume
+  Brass = (L/12 x B/12 x H/12)/100, Weight In/Out/Net/Avg, Weight
+  Difference, Allow Wt Difference (default 0.050), Net Wt Difference,
+  Secondary Qty weight adjustment. Item: Challan Qty, Balance
+  Quantity Allowed (Open Y = Challan Qty; Open N = (100+Tolerance%)
+  x GRN Balance/100, received above allowed blocked), QC fields
+  editable only on QC form, Bin/Godown, Expiry Date mandatory for
+  expiry items, Test Report No, Direct Issue Y => GRN Stock 0 and
+  value debited to Material Consumption (stock unchanged, GRNI same).
+  GRN after PO Open Till Date blocked; open-items selection applies
+  balance >= 0.0005 or Open Y, till date and PO date filters.
+- Item master: Tolerance Limit %, Lead Period Days, Expiry Item flag.
+- Schema v13 idempotent columns; also corrected v12 FK names
+  item_master/vendor_master -> p2p_items/p2p_vendors (v12 migration
+  could not apply on PG with wrong names).
+- Tests: P2P 250 passed 0 failed (22 new Phase 2); server 36,
+  wave2 41, reports 69, assistant 14 — 0 failed.
+  Live Render PG schema v13 migration NOT VERIFIED.
+
 ## v13.0 — Purchase Flow education Phase 1: RFQ + Comparative (2026-12-22)
 
 - New Purchase tabs RFQ and Comparative. RFQ from open PR balance

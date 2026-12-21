@@ -536,10 +536,15 @@ function validateItemInput(store, companyId, data, existing = null) {
     plant: resolveBranch(store, companyId, v.branchId || v.branchCode || v.plant).code,
     storageLocation: str(v.storageLocation, 80)
       || resolveBranch(store, companyId, v.branchId || v.branchCode || v.plant).defaultStorageLocation || "MAIN",
-    leadTimeDays: v.leadTimeDays == null || v.leadTimeDays === "" ? null
-      : (() => { const n = Number(v.leadTimeDays);
+    leadTimeDays: (v.leadTimeDays ?? v.leadPeriodDays) == null || (v.leadTimeDays ?? v.leadPeriodDays) === "" ? null
+      : (() => { const n = Number(v.leadTimeDays ?? v.leadPeriodDays);
           if (!Number.isInteger(n) || n < 0) throw new HttpError(400, "leadTimeDays invalid"); return n; })(),
     preferredVendorId: str(v.preferredVendorId, 80) || null,
+    toleranceLimitPercent: decimal(v.toleranceLimitPercent ?? "5", "toleranceLimitPercent", { max: 100 }),
+    leadPeriodDays: (v.leadPeriodDays ?? v.leadTimeDays) == null || (v.leadPeriodDays ?? v.leadTimeDays) === "" ? null
+      : (() => { const n = Number(v.leadPeriodDays ?? v.leadTimeDays);
+          if (!Number.isInteger(n) || n < 0) throw new HttpError(400, "leadPeriodDays invalid"); return n; })(),
+    expiryItem: bool(v.expiryItem),
     lastPoPricePaise: intPaise(v.lastPoPricePaise, "lastPoPricePaise"),
     status: oneOf(v.status, ["Active", "Blocked", "Inactive"], "status", "Active") };
   if (Number(fields.conversionNumerator) <= 0 || Number(fields.conversionDenominator) <= 0)
@@ -859,9 +864,85 @@ function refreshPrStatus(store, pr) {
   }
   pr.status = all ? "FULLY_ORDERED" : any ? "PARTIALLY_ORDERED" : "APPROVED";
 }
+
+/* ===== Purchase Flow Phase 2 (education): PR/PO/GRN field controls ===== */
+const qtyAllowZeroMilli = (v, field = "qty") => {
+  if (v === undefined || v === null || v === "") return 0;
+  const t = String(v).trim();
+  if (!/^\d+(\.\d{1,3})?$/.test(t)) throw new HttpError(400, `${field} must be a quantity (max 3 decimals)`);
+  const [a, b = ""] = t.split("."); return Number(a) * 1000 + Number((b + "000").slice(0, 3));
+};
+const fmtQtySigned = (milli) => (milli < 0 ? "-" : "") + fmtQty(Math.abs(milli));
+/* Ind Qty = sum(previous PR Quantity + Extra Adjust Qty - Close PR)
+   for same activity + item; cancelled/rejected and current PR excluded. */
+function indQtyMilli(store, companyId, { activityCode, itemId, shortText, excludePrId }) {
+  let total = 0;
+  for (const it of store.p2pPrItems) {
+    if (it.companyId !== companyId || it.isDeleted || it.prId === excludePrId) continue;
+    if ((it.activityCode || "") !== (activityCode || "")) continue;
+    const sameItem = itemId ? it.itemId === itemId
+      : !it.itemId && (it.shortText || "").toLowerCase() === String(shortText || "").toLowerCase();
+    if (!sameItem) continue;
+    const pr = store.p2pPrs.find((x) => x.id === it.prId);
+    if (!pr || ["CANCELLED", "REJECTED"].includes(pr.status)) continue;
+    total += qtyMilli(it.qty) + qtyAllowZeroMilli(it.extraAdjustQty)
+      - qtyAllowZeroMilli(it.closePrQty);
+  }
+  return total;
+}
+/* Bal Qty = Est - Ind - Extra Adjust - Quantity + Close PR; Est 0 => Quantity. */
+function prBalQtyMilli(store, companyId, line, excludePrId) {
+  const est = qtyAllowZeroMilli(line.estQty);
+  if (!est) return { indMilli: indQtyMilli(store, companyId, { ...line, excludePrId }),
+    balMilli: qtyMilli(line.qty) };
+  const ind = indQtyMilli(store, companyId, { ...line, excludePrId });
+  return { indMilli: ind, balMilli: est - ind - qtyAllowZeroMilli(line.extraAdjustQty)
+    - qtyMilli(line.qty) + qtyAllowZeroMilli(line.closePrQty) };
+}
+function previousPoRatePaise(store, companyId, itemId, excludePoId) {
+  if (!itemId) return 0;
+  let best = null;
+  for (const it of store.p2pPoItems) {
+    if (it.companyId !== companyId || it.isDeleted || it.itemId !== itemId || it.poId === excludePoId) continue;
+    const po = store.p2pPos.find((x) => x.id === it.poId);
+    if (!po || !["APPROVED", "SENT", "ACKNOWLEDGED", "SHORT_CLOSED", "CLOSED"].includes(po.status)) continue;
+    if (!best || String(it.createdAt || "") >= String(best.createdAt || "")) best = it;
+  }
+  if (best) return best.netPricePaise || 0;
+  const item = store.p2pItems.find((x) => x.id === itemId && x.companyId === companyId);
+  return (item && item.lastPoPricePaise) || 0;
+}
+/* Cur PO Qty = Approved - GRN Received - Close PO Qty. */
+const curPoQtyMilli = (it) => qtyMilli(it.qty)
+  - qtyAllowZeroMilli(it.receivedQty) - qtyAllowZeroMilli(it.closePoQty);
+/* Goods return qty posted against a PO item (GRN-RET). receivedQty on the
+   PO item is already net of posted returns, so balance below does not
+   add returns again (that would double-count). */
+function returnQtyMilli(store, poItemId) {
+  let total = 0;
+  for (const gi of store.p2pGrnItems) {
+    if (gi.poItemId !== poItemId || gi.isDeleted) continue;
+    const g = store.p2pGrns.find((x) => x.id === gi.grnId);
+    if (g && g.docType === "GRN-RET" && g.status === "POSTED")
+      total += qtyAllowZeroMilli(gi.acceptedQty);
+  }
+  return total;
+}
+/* GRN Balance = Approved - GRN Received (net of returns) - GRN Closing. */
+const grnBalanceMilli = (it) => curPoQtyMilli(it);
+/* Balance Quantity Allowed: Open Y -> Challan Qty (till-date cutoff only,
+   not unlimited); Open N -> (100 + Tolerance %) x GRN Balance / 100. */
+function balanceQtyAllowedMilli(store, poItem, challanMilli) {
+  if ((poItem.openFlag || "N") === "Y") return challanMilli;
+  const item = poItem.itemId
+    ? store.p2pItems.find((x) => x.id === poItem.itemId) : null;
+  const tol = Number((item && item.toleranceLimitPercent)
+    ?? poItem.overDeliveryTolPercent ?? 5);
+  return Math.floor(grnBalanceMilli(poItem) * (100 + tol) / 100);
+}
 function validatePrItems(store, companyId, items, header) {
   if (!Array.isArray(items) || !items.length) throw new HttpError(400, "PR needs at least 1 item (R01)");
-  return items.map((raw, idx) => {
+  const mapped = items.map((raw, idx) => {
     const item = raw.itemId ? store.p2pItems.find((x) => x.id === raw.itemId
       && x.companyId === companyId && !x.isDeleted) : null;
     if (raw.itemId && !item) throw new HttpError(400, `items[${idx}].itemId unknown for this company`);
@@ -885,11 +966,37 @@ function validatePrItems(store, companyId, items, header) {
       storageLocation: str(raw.storageLocation, 80) || null,
       accountAssignmentCat: cat, glLedgerId: str(raw.glLedgerId, 80) || (item && item.defaultGlLedgerId) || null,
       costCentre, projectId, assetId: str(raw.assetId, 80) || null,
-      estimatedPricePaise: intPaise(raw.estimatedPricePaise, "estimatedPricePaise") || 0,
+      estimatedPricePaise: intPaise(raw.estimatedRatePaise ?? raw.estimatedPricePaise, "estimatedPricePaise") || 0,
+      estimatedRatePaise: intPaise(raw.estimatedRatePaise ?? raw.estimatedPricePaise, "estimatedRatePaise") || 0,
       currency: upper(raw.currency, 3) || "INR",
       desiredVendorId: str(raw.desiredVendorId, 80) || null,
+      activityCode: str(raw.activityCode, 80) || null,
+      brand: str(raw.brand, 80) || null,
+      estQty: fmtQty(qtyAllowZeroMilli(raw.estQty, "estQty")),
+      extraReceivedQty: fmtQty(qtyAllowZeroMilli(raw.extraReceivedQty, "extraReceivedQty")),
+      extraAdjustQty: fmtQty(qtyAllowZeroMilli(raw.extraAdjustQty, "extraAdjustQty")),
+      closePrQty: fmtQty(qtyAllowZeroMilli(raw.closePrQty, "closePrQty")),
+      leadPeriodDays: raw.leadPeriodDays === undefined || raw.leadPeriodDays === null || raw.leadPeriodDays === ""
+        ? (item && (item.leadPeriodDays ?? item.leadTimeDays)) ?? null
+        : (() => { const n = Number(raw.leadPeriodDays);
+            if (!Number.isInteger(n) || n < 0) throw new HttpError(400, "leadPeriodDays invalid"); return n; })(),
+      requiredDate: requiredBy,
+      secondaryUnit: upper(raw.secondaryUnit, 10) || null,
+      secondaryQty: raw.secondaryQty === undefined || raw.secondaryQty === null || raw.secondaryQty === ""
+        ? null : fmtQty(qtyAllowZeroMilli(raw.secondaryQty, "secondaryQty")),
       itemText: str(raw.itemText, 1000) || null };
   });
+  /* Duplicate PR line: Activity + Item + Required Date + Brand. */
+  const seen = new Set();
+  for (const it of mapped) {
+    if (!it.activityCode) continue;
+    const key = [it.activityCode, it.itemId || it.shortText.toLowerCase(),
+      it.requiredBy, (it.brand || "").toLowerCase()].join("|");
+    if (seen.has(key)) throw new HttpError(400,
+      "Duplicate PR line: same Activity + Item + Required Date + Brand");
+    seen.add(key);
+  }
+  return mapped;
 }
 function createPR(store, actor, companyId, data) {
   ensureP2P(store);
@@ -913,9 +1020,11 @@ function createPR(store, actor, companyId, data) {
       idempotencyKey: str(data.idempotencyKey, 100) || null, requestHash: data.idempotencyKey ? requestHash(data) : null,
       isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() };
     store.p2pPrs.push(pr);
-    items.forEach((it, idx) => store.p2pPrItems.push({ id: uid(), companyId, prId: pr.id,
-      itemNo: idx + 1, ...it, orderedQty: "0", openQty: it.qty, status: "OPEN",
-      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() }));
+    items.forEach((it, idx) => { const c = prBalQtyMilli(store, companyId, it, pr.id);
+      store.p2pPrItems.push({ id: uid(), companyId, prId: pr.id,
+      itemNo: idx + 1, ...it, indQty: fmtQtySigned(c.indMilli), balQty: fmtQtySigned(c.balMilli),
+      orderedQty: "0", openQty: it.qty, status: "OPEN",
+      isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() }); });
     store.audit(actor, "p2p.pr.create", "p2p_pr", pr.id, null,
       { tmpNumber: pr.tmpNumber, items: items.length, totalEstimatedPaise: total });
     return { pr: prView(store, pr) };
@@ -923,9 +1032,11 @@ function createPR(store, actor, companyId, data) {
 }
 const publicDoc=(row)=>{ const {requestHash,input,...rest}=row; return rest; };
 function prView(store, pr) {
-  return { ...publicDoc(pr), items: prItemsOf(store, pr.id).map((i) => ({ ...i,
-    orderedQty: fmtQty(reservedMilli(store, i.id)),
-    openQty: fmtQty(Math.max(0, qtyMilli(i.qty) - reservedMilli(store, i.id))) })) };
+  return { ...publicDoc(pr), items: prItemsOf(store, pr.id).map((i) => {
+    const c = prBalQtyMilli(store, pr.companyId, i, pr.id);
+    return { ...i, indQty: fmtQtySigned(c.indMilli), balQty: fmtQtySigned(c.balMilli),
+      orderedQty: fmtQty(reservedMilli(store, i.id)),
+      openQty: fmtQty(Math.max(0, qtyMilli(i.qty) - reservedMilli(store, i.id))) }; }) };
 }
 function transitionDoc(store, actor, doc, action, chain, amountPaise) {
   if (action === "approve") {
@@ -997,7 +1108,11 @@ function openPrItems(store, companyId, q = {}) {
         itemId: it.itemId, shortText: it.shortText, qty: it.qty, uom: it.uom,
         orderedQty: fmtQty(reservedMilli(store, it.id)), openQty: fmtQty(open),
         requiredBy: it.requiredBy, projectId: it.projectId, costCentre: it.costCentre,
-        branchId: pr.branchId, estimatedPricePaise: it.estimatedPricePaise });
+        activityCode: it.activityCode || null, brand: it.brand || null,
+        estQty: it.estQty || "0", balQty: fmtQtySigned(prBalQtyMilli(store, companyId, it, pr.id).balMilli),
+        indQty: fmtQtySigned(indQtyMilli(store, companyId, { ...it, excludePrId: pr.id })),
+        branchId: pr.branchId, estimatedPricePaise: it.estimatedPricePaise,
+        estimatedRatePaise: it.estimatedRatePaise ?? it.estimatedPricePaise });
     }
   }
   return rows;
@@ -1128,6 +1243,24 @@ function buildPoItems(store, companyId, po, priced) {
       underDeliveryTolPercent: decimal(raw.underDeliveryTolPercent ?? "5", "underDeliveryTolPercent", { max: 100 }),
       grRequired: raw.grRequired === undefined ? true : bool(raw.grRequired),
       grBasedIv: raw.grBasedIv === undefined ? true : bool(raw.grBasedIv),
+      activityCode: str(raw.activityCode, 80) || (l.prItem && l.prItem.activityCode) || null,
+      estimatedRatePaise: intPaise(raw.estimatedRatePaise, "estimatedRatePaise")
+        ?? (l.prItem ? (l.prItem.estimatedRatePaise ?? l.prItem.estimatedPricePaise ?? 0)
+          : (l.item && l.item.lastPoPricePaise) || 0),
+      previousRatePaise: previousPoRatePaise(store, companyId,
+        l.item ? l.item.id : (l.prItem && l.prItem.itemId) || null, po.id),
+      openFlag: (() => { const f = upper(raw.openFlag ?? raw.open, 1) || "N";
+        if (!["Y", "N"].includes(f)) throw new HttpError(400, "openFlag must be Y or N"); return f; })(),
+      poOpenTillDate: (() => { const f = upper(raw.openFlag ?? raw.open, 1) || "N";
+        const d = dateOrNull(raw.poOpenTillDate, "poOpenTillDate");
+        if (f === "Y" && !d) throw new HttpError(400,
+          "poOpenTillDate is required when Open = Y (GRN cutoff date)");
+        return f === "Y" ? d : null; })(),
+      dueOn: dateOrNull(raw.dueOn, "dueOn") || l.deliveryDate,
+      purchaseCategory: (() => { const c = str(raw.purchaseCategory, 20) || "Material";
+        const norm = c.toLowerCase() === "asset" ? "Asset" : c.toLowerCase() === "material" ? "Material" : null;
+        if (!norm) throw new HttpError(400, "purchaseCategory must be Material or Asset"); return norm; })(),
+      closePoQty: fmtQty(qtyAllowZeroMilli(raw.closePoQty, "closePoQty")),
       receivedQty: "0", invoicedQty: "0", status: "OPEN", releasePrQty: true,
       isDeleted: false, version: 1, createdAt: nowISO(), updatedAt: nowISO() });
   });
@@ -1199,7 +1332,10 @@ function createPO(store, actor, companyId, data) {
 function poView(store, po) {
   const vendor = store.p2pVendors.find((x) => x.id === po.vendorId);
   return { ...publicDoc(po), vendorCode: vendor && vendor.code, vendorName: vendor && vendor.name,
-    items: poItemsOf(store, po.id) };
+    items: poItemsOf(store, po.id).map((i) => ({ ...i,
+      curPoQty: fmtQtySigned(curPoQtyMilli(i)),
+      grnBalanceQty: fmtQtySigned(grnBalanceMilli(i)),
+      returnQty: fmtQty(returnQtyMilli(store, i.id)) })) };
 }
 function updatePO(store, actor, poId, data) {
   ensureP2P(store);
@@ -1307,6 +1443,7 @@ function updatePO(store, actor, poId, data) {
       if (!old) return;
       const keep = { id: old.id, receivedQty: old.receivedQty,
         invoicedQty: old.invoicedQty, status: old.status,
+        closePoQty: fresh.closePoQty !== "0" ? fresh.closePoQty : (old.closePoQty || "0"),
         releasePrQty: old.releasePrQty, createdAt: old.createdAt,
         version: (old.version || 1) + 1 };
       Object.assign(old, fresh, keep, { isDeleted: false, updatedAt: nowISO() });
@@ -1374,6 +1511,8 @@ function transitionPO(store, actor, poId, action, data = {}) {
       const release = data.releasePrQty === undefined ? true : bool(data.releasePrQty);
       for (const it of poItemsOf(store, po.id)) {
         it.releasePrQty = release; it.status = "SHORT_CLOSED";
+        it.closePoQty = fmtQty(Math.max(0, qtyMilli(it.qty)
+          - qtyAllowZeroMilli(it.receivedQty)));
         if (it.prItemId) {
           const prItem = store.p2pPrItems.find((x) => x.id === it.prItemId);
           const pr = prItem && store.p2pPrs.find((x) => x.id === prItem.prId);
@@ -1405,12 +1544,25 @@ function openPoItems(store, companyId, q = {}) {
     if (!["APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status)) continue;
     if (q.vendorId && po.vendorId !== q.vendorId) continue;
     if (q.branchId && po.branchId !== q.branchId) continue;
+    const grnDate = q.grnDate || q.date || null;
+    if (grnDate && po.date > grnDate) continue; // PO date must be <= GRN date
     for (const it of poItemsOf(store, po.id)) {
-      const open = qtyMilli(it.qty) - Math.round(Number(it.receivedQty || 0) * 1000);
-      if (open <= 0) continue;
-      rows.push({ poId: po.id, poNumber: po.number, poItemId: it.id, itemNo: it.itemNo,
+      const balance = grnBalanceMilli(it); // Approved - Received(net) - Closing
+      const isOpen = (it.openFlag || "N") === "Y";
+      if (balance < 1 && !isOpen) continue; // balance >= 0.0005 or Open Y
+      if (isOpen && it.poOpenTillDate && grnDate && it.poOpenTillDate < grnDate) continue;
+      rows.push({ poId: po.id, poNumber: po.number, poDate: po.date, poItemId: it.id, itemNo: it.itemNo,
         vendorId: po.vendorId, branchId: po.branchId, itemId: it.itemId,
-        shortText: it.shortText, qty: it.qty, uom: it.uom, openQty: fmtQty(open),
+        shortText: it.shortText, qty: it.qty, uom: it.uom,
+        openQty: fmtQtySigned(balance), grnBalanceQty: fmtQtySigned(balance),
+        curPoQty: fmtQtySigned(curPoQtyMilli(it)),
+        closePoQty: it.closePoQty || "0", returnQty: fmtQty(returnQtyMilli(store, it.id)),
+        openFlag: it.openFlag || "N", poOpenTillDate: it.poOpenTillDate || null,
+        activityCode: it.activityCode || null, dueOn: it.dueOn || it.deliveryDate,
+        purchaseCategory: it.purchaseCategory || "Material",
+        estimatedRatePaise: it.estimatedRatePaise || 0,
+        previousRatePaise: it.previousRatePaise || 0,
+        balanceQtyAllowed: fmtQtySigned(balanceQtyAllowedMilli(store, it, Math.max(balance, 0))),
         receivedQty: it.receivedQty, invoicedQty: it.invoicedQty,
         netPricePaise: it.netPricePaise, deliveryDate: it.deliveryDate,
         grRequired: it.grRequired, grBasedIv: it.grBasedIv, projectId: it.projectId,
@@ -1628,10 +1780,36 @@ function createGRN(store, actor, companyId, data) {
         throw new HttpError(400,"acceptedQty + rejectedQty must equal receivedQty (G03)");
       if (rejected>0 && !str(raw.rejectionReason,500))
         throw new HttpError(400,"rejectionReason required when rejectedQty > 0 (G03)");
+      /* Phase 2 GRN controls (balance-allowed checked first for clear error) */
+      /* PO date <= GRN date is a selection-list filter (openPoItems);
+         backdated GRN entry against an approved PO stays allowed. */
+      if ((it.openFlag || "N") === "Y" && it.poOpenTillDate && it.poOpenTillDate < docDate)
+        throw new HttpError(422,
+          `PO Open Till Date ${it.poOpenTillDate} crossed; GRN cannot be done after till date`);
+      const challan = raw.challanQty === undefined || raw.challanQty === null || raw.challanQty === ""
+        ? received : qtyAllowZeroMilli(raw.challanQty, `items[${idx}].challanQty`);
+      const allowed = balanceQtyAllowedMilli(store, it, challan);
+      if (received > allowed) {
+        if (!bool(raw.overDeliveryOverrideApproved)) throw new HttpError(422,
+          `Received qty ${fmtQty(received)} exceeds Balance Quantity Allowed ${fmtQtySigned(allowed)} (Open ${it.openFlag || "N"}, tolerance applied)`);
+        if (!["Approver","Admin"].includes(actor.role))
+          throw new HttpError(403, "Over-delivery override needs Approver/Admin (G02)");
+        if (!str(raw.overrideReason,500)) throw new HttpError(400, "Over-delivery override reason is required");
+      }
       const cumulative = qtyMilliAllowZero(it.receivedQty)+accepted;
       checkOverDelivery(actor,it,cumulative,bool(raw.overDeliveryOverrideApproved),
         raw.overrideReason);
-      return {raw,po,it,received,accepted,rejected,
+      const item = it.itemId ? store.p2pItems.find((x)=>x.id===it.itemId && x.companyId===companyId) : null;
+      const expiryDate = dateOrNull(raw.expiryDate, "expiryDate");
+      if (item && item.expiryItem && !expiryDate)
+        throw new HttpError(400, "expiryDate is required for expiry item");
+      const formType = oneOf(data.formType, ["GRN","QC"], "formType", "GRN");
+      if (formType !== "QC" && (raw.qcApprovedQty !== undefined && raw.qcApprovedQty !== null && raw.qcApprovedQty !== ""
+          || str(raw.qcRemarks,500) || (raw.deviation !== undefined && raw.deviation !== null && raw.deviation !== "")))
+        throw new HttpError(400, "QC fields are read-only unless form type is QC");
+      const directIssue = (() => { const f = upper(raw.directIssue,1) || "N";
+        if (!["Y","N"].includes(f)) throw new HttpError(400, "directIssue must be Y or N"); return f; })();
+      return {raw,po,it,received,accepted,rejected,challan,allowed,expiryDate,formType,directIssue,
         valuePaise: lineValuePaise(it,accepted),
         plannedFreightPaise: plannedFreightShare(it,accepted)};
     });
@@ -1642,14 +1820,55 @@ function createGRN(store, actor, companyId, data) {
     if (store.p2pGrns.some((g)=>g.companyId===companyId && g.vendorId===firstPo.vendorId
         && g.challanNo===challanNo && g.status!=="REVERSED"))
       warnings.push("Duplicate challan number for this vendor (G06)");
+    /* Phase 2 header: vehicle measure + weight */
+    const numOrNull = (v, field) => { if (v===undefined||v===null||v==="") return null;
+      const n = Number(v); if (!Number.isFinite(n) || n < 0)
+        throw new HttpError(400, `${field} must be a non-negative number`); return n; };
+    const fmt3 = (n) => n===null ? null : String(Math.round(n*1000)/1000);
+    const vehicleMeasureRequired = bool(data.vehicleMeasureRequired);
+    const lengthInches = numOrNull(data.lengthInches,"lengthInches");
+    const breadthInches = numOrNull(data.breadthInches,"breadthInches");
+    const heightInches = numOrNull(data.heightInches,"heightInches");
+    if (vehicleMeasureRequired && !heightInches)
+      throw new HttpError(400, "heightInches is required when vehicle measure = Yes");
+    const volumeBrass = (lengthInches && breadthInches && heightInches)
+      ? fmt3((lengthInches/12)*(breadthInches/12)*(heightInches/12)/100) : null;
+    const weightRequired = bool(data.weightRequired);
+    const inWt1 = numOrNull(data.inWt1 ?? data.inWt,"inWt1");
+    const outWt1 = numOrNull(data.outWt1 ?? data.outWt,"outWt1");
+    const inWt2 = numOrNull(data.inWt2,"inWt2");
+    const outWt2 = numOrNull(data.outWt2,"outWt2");
+    const netWt1 = inWt1!==null && outWt1!==null ? inWt1-outWt1 : numOrNull(data.netWt,"netWt");
+    const netWt2 = inWt2!==null && outWt2!==null ? inWt2-outWt2 : null;
+    const avgWt = netWt1!==null && netWt2!==null ? (netWt1+netWt2)/2 : netWt1;
+    const grnWeight = lines.reduce((sum,l)=>sum+l.challan,0)/1000;
+    const allowWtDifference = numOrNull(data.allowWtDifference,"allowWtDifference") ?? 0.05;
+    const weightDifference = weightRequired && avgWt!==null ? avgWt-grnWeight : null;
+    const netWtDifference = weightDifference===null ? null
+      : weightDifference > allowWtDifference ? weightDifference-allowWtDifference
+      : weightDifference < -allowWtDifference ? weightDifference+allowWtDifference : 0;
     const grn={ id:uid(), companyId, branchId:firstPo.branchId, poId:firstPo.id,
       vendorId:firstPo.vendorId, docType: oneOf(data.docType,["GRN-STD"],"docType","GRN-STD"),
       number:null, tmpNumber:"TMP-GRN-"+uid().slice(0,8).toUpperCase(),
       docDate, postingDate, challanNo,
       challanDate: dateOrNull(data.challanDate,"challanDate")||docDate,
       vehicleNo: upper(data.vehicleNo,20).replace(/\s/g,"")||null,
-      transporter: str(data.transporter,200)||null, lrNo: str(data.lrNo,100)||null,
-      ewayBillNo: str(data.ewayBillNo,20)||null, gateEntryNo: str(data.gateEntryNo,100)||null,
+      transporter: str(data.transporterName ?? data.transporter,200)||null, lrNo: str(data.lrNo,100)||null,
+      ewayBillNo: str(data.ewayBillNo,20)||null, gateEntryNo: str(data.gateEntryNo ?? data.gatePassNo,100)||null,
+      formType: oneOf(data.formType,["GRN","QC"],"formType","GRN"),
+      ewayBillDate: dateOrNull(data.ewayBillDate,"ewayBillDate"),
+      gatePassNo: str(data.gatePassNo ?? data.gateEntryNo,100)||null,
+      gatePassDateTime: str(data.gatePassDateTime,40)||null,
+      transporterName: str(data.transporterName ?? data.transporter,200)||null,
+      vehicleMeasureRequired, lengthInches: fmt3(lengthInches),
+      breadthInches: fmt3(breadthInches), heightInches: fmt3(heightInches),
+      volumeBrass, weightRequired,
+      inWt1: fmt3(inWt1), outWt1: fmt3(outWt1), netWt1: fmt3(netWt1),
+      inWt2: fmt3(inWt2), outWt2: fmt3(outWt2), netWt2: fmt3(netWt2),
+      avgWt: fmt3(avgWt), grnWeight: fmt3(grnWeight),
+      weightDifference: fmt3(weightDifference),
+      allowWtDifference: fmt3(allowWtDifference),
+      netWtDifference: fmt3(netWtDifference),
       headerText: str(data.headerText,500)||null, status:"DRAFT",
       totalValuePaise: lines.reduce((s,l)=>s+l.valuePaise,0), voucherId:null,
       reversalOfId:null, reversedById:null, createdBy:actor.id, postedBy:null,
@@ -1668,6 +1887,21 @@ function createGRN(store, actor, companyId, data) {
       valuePaise:l.valuePaise, plannedFreightPaise:l.plannedFreightPaise||0, invoicedQty:"0",
       overDeliveryOverrideApproved: bool(l.raw.overDeliveryOverrideApproved),
       overrideReason: str(l.raw.overrideReason,500)||null,
+      challanQty: fmtQty(l.challan),
+      secondaryUnit: upper(l.raw.secondaryUnit,10)||null,
+      secondaryQty: fmtQty(Math.round(weightRequired && grnWeight > 0 && netWtDifference!==null
+        ? l.challan*(1+netWtDifference/grnWeight) : l.challan)),
+      balanceQtyAllowed: fmtQtySigned(l.allowed),
+      qcApprovedQty: l.formType==="QC" && l.raw.qcApprovedQty!==undefined && l.raw.qcApprovedQty!==null && l.raw.qcApprovedQty!==""
+        ? fmtQty(qtyAllowZeroMilli(l.raw.qcApprovedQty,"qcApprovedQty")) : null,
+      deviation: l.formType==="QC" ? str(l.raw.deviation,100)||null : null,
+      qcRemarks: l.formType==="QC" ? str(l.raw.qcRemarks,500)||null : null,
+      binName: str(l.raw.binName,80)||null,
+      godownCode: str(l.raw.godownCode,80)||null,
+      expiryDate: l.expiryDate,
+      testReportNo: str(l.raw.testReportNo,100)||null,
+      directIssue: l.directIssue,
+      grnStockQty: l.directIssue==="Y" ? "0" : fmtQty(l.accepted),
       remarks:str(l.raw.remarks,500)||null,
       isDeleted:false, version:1, createdAt:nowISO(), updatedAt:nowISO() }));
     store.audit(actor,"p2p.grn.create","p2p_grn",grn.id,null,
@@ -1692,7 +1926,11 @@ function postGRN(store, actor, grnId, data = {}) {
     const drByLedger=new Map();
     for (const gi of items) { if (!gi.valuePaise) continue;
       const it=store.p2pPoItems.find((x)=>x.id===gi.poItemId);
-      const led=debitLedgerFor(store,grn.companyId,it);
+      /* Direct Issue Y: GRN Stock 0, value debited to Material Consumption
+         instead of Inventory; GRNI credit unchanged. */
+      const led = gi.directIssue==="Y" && (it.accountAssignmentCat||"STOCK")==="STOCK"
+        ? ensureLedger(store,grn.companyId,"Material Consumption","Direct Expenses","Expenses",false)
+        : debitLedgerFor(store,grn.companyId,it);
       drByLedger.set(led.id,(drByLedger.get(led.id)||0)+gi.valuePaise); }
     let voucher=null;
     if (grn.totalValuePaise>0) {
@@ -1717,7 +1955,7 @@ function postGRN(store, actor, grnId, data = {}) {
       const it=store.p2pPoItems.find((x)=>x.id===gi.poItemId);
       it.receivedQty=fmtQty(qtyMilliAllowZero(it.receivedQty)+qtyMilliAllowZero(gi.acceptedQty));
       refreshPoItemReceipt(it); it.version=(it.version||1)+1; it.updatedAt=nowISO();
-      if (qtyMilliAllowZero(gi.acceptedQty)>0 && (it.accountAssignmentCat||"STOCK")==="STOCK")
+      if (qtyMilliAllowZero(gi.acceptedQty)>0 && gi.directIssue!=="Y" && (it.accountAssignmentCat||"STOCK")==="STOCK")
         inventoryMove(store,actor,{companyId:grn.companyId,branchId:grn.branchId,
           storageLocation:gi.storageLocation,itemId:gi.itemId,
           itemKey:gi.itemId||("TXT:"+gi.shortText.toUpperCase()),shortText:gi.shortText,
@@ -1758,7 +1996,7 @@ function reverseGRN(store, actor, grnId, data={}) {
       const it=store.p2pPoItems.find((x)=>x.id===gi.poItemId);
       it.receivedQty=fmtQty(Math.max(0,qtyMilliAllowZero(it.receivedQty)-qtyMilliAllowZero(gi.acceptedQty)));
       refreshPoItemReceipt(it); it.version=(it.version||1)+1; it.updatedAt=nowISO();
-      if (qtyMilliAllowZero(gi.acceptedQty)>0 && (it.accountAssignmentCat||"STOCK")==="STOCK")
+      if (qtyMilliAllowZero(gi.acceptedQty)>0 && gi.directIssue!=="Y" && (it.accountAssignmentCat||"STOCK")==="STOCK")
         inventoryMove(store,actor,{companyId:grn.companyId,branchId:grn.branchId,
           storageLocation:gi.storageLocation,itemId:gi.itemId,
           itemKey:gi.itemId||("TXT:"+gi.shortText.toUpperCase()),shortText:gi.shortText,
@@ -2817,7 +3055,7 @@ function postReturn(store, actor, grnId, data = {}) {
       const it = store.p2pPoItems.find((x)=>x.id===gi.poItemId);
       it.receivedQty = fmtQty(Math.max(0,qtyMilliAllowZero(it.receivedQty)-qtyMilliAllowZero(gi.acceptedQty)));
       refreshPoItemReceipt(it); it.version=(it.version||1)+1; it.updatedAt=nowISO();
-      if (qtyMilliAllowZero(gi.acceptedQty)>0 && (it.accountAssignmentCat||"STOCK")==="STOCK")
+      if (qtyMilliAllowZero(gi.acceptedQty)>0 && gi.directIssue!=="Y" && (it.accountAssignmentCat||"STOCK")==="STOCK")
         inventoryMove(store,actor,{companyId:ret.companyId,branchId:ret.branchId,
           storageLocation:gi.storageLocation,itemId:gi.itemId,
           itemKey:gi.itemId||("TXT:"+gi.shortText.toUpperCase()),shortText:gi.shortText,

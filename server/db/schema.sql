@@ -1218,7 +1218,7 @@ CREATE TABLE IF NOT EXISTS rfq_item (
   rfq_id uuid NOT NULL REFERENCES rfq_header(id),
   item_no int NOT NULL DEFAULT 1,
   pr_item_id uuid REFERENCES pr_item(id),
-  item_id uuid REFERENCES item_master(id),
+  item_id uuid REFERENCES p2p_items(id),
   activity_code text, short_text text NOT NULL,
   brand text, specification text,
   unit text, secondary_unit text, secondary_qty numeric(18,3),
@@ -1234,7 +1234,7 @@ CREATE TABLE IF NOT EXISTS rfq_supplier (
   id uuid PRIMARY KEY,
   company_id uuid NOT NULL REFERENCES companies(id),
   rfq_id uuid NOT NULL REFERENCES rfq_header(id),
-  vendor_id uuid NOT NULL REFERENCES vendor_master(id),
+  vendor_id uuid NOT NULL REFERENCES p2p_vendors(id),
   sent_date date, due_date date,
   response_status text NOT NULL DEFAULT 'PENDING',
   is_deleted boolean NOT NULL DEFAULT false,
@@ -1250,7 +1250,7 @@ CREATE TABLE IF NOT EXISTS comparative_header (
   number text, tmp_number text,
   date date NOT NULL,
   status text NOT NULL DEFAULT 'DRAFT',
-  selected_vendor_id uuid REFERENCES vendor_master(id),
+  selected_vendor_id uuid REFERENCES p2p_vendors(id),
   selection_reason text,
   created_by uuid, submitted_by uuid, approved_by uuid,
   reject_reason text, request_hash text, idempotency_key text,
@@ -1265,7 +1265,7 @@ CREATE TABLE IF NOT EXISTS comparative_item (
   comparative_id uuid NOT NULL REFERENCES comparative_header(id),
   item_no int NOT NULL DEFAULT 1,
   rfq_item_id uuid NOT NULL REFERENCES rfq_item(id),
-  vendor_id uuid NOT NULL REFERENCES vendor_master(id),
+  vendor_id uuid NOT NULL REFERENCES p2p_vendors(id),
   qty numeric(18,3) NOT NULL CHECK (qty > 0),
   basic_rate_paise bigint NOT NULL,
   discount_percent numeric(9,4) NOT NULL DEFAULT 0,
@@ -1292,4 +1292,75 @@ CREATE INDEX IF NOT EXISTS idx_po_comparative ON po_header(comparative_id);
 
 INSERT INTO schema_migrations (version, note) VALUES
   (12, 'Purchase Flow education Phase 1: rfq_header/item/supplier + comparative_header/item + po rfq/comparative links')
+ON CONFLICT (version) DO NOTHING;
+
+/* ===== v13: Purchase Flow education Phase 2 — PR/PO/GRN field controls =====
+   Idempotent ADD COLUMN IF NOT EXISTS. app_user already has SELECT/INSERT
+   on these tables; updates flow through p2p_sync_row (Wave 1 pattern). */
+ALTER TABLE p2p_items ADD COLUMN IF NOT EXISTS tolerance_limit_percent numeric(9,4) NOT NULL DEFAULT 5;
+ALTER TABLE p2p_items ADD COLUMN IF NOT EXISTS lead_period_days int;
+ALTER TABLE p2p_items ADD COLUMN IF NOT EXISTS expiry_item boolean NOT NULL DEFAULT false;
+
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS activity_code text;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS brand text;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS est_qty numeric(18,3) NOT NULL DEFAULT 0;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS ind_qty numeric(18,3) NOT NULL DEFAULT 0;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS extra_received_qty numeric(18,3) NOT NULL DEFAULT 0;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS extra_adjust_qty numeric(18,3) NOT NULL DEFAULT 0;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS close_pr_qty numeric(18,3) NOT NULL DEFAULT 0;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS bal_qty numeric(18,3) NOT NULL DEFAULT 0;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS lead_period_days int;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS required_date date;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS secondary_unit text;
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS secondary_qty numeric(18,3);
+ALTER TABLE pr_item ADD COLUMN IF NOT EXISTS estimated_rate_paise bigint NOT NULL DEFAULT 0;
+
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS activity_code text;
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS estimated_rate_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS previous_rate_paise bigint NOT NULL DEFAULT 0;
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS open_flag text NOT NULL DEFAULT 'N' CHECK (open_flag IN ('Y','N'));
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS po_open_till_date date;
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS due_on date;
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS purchase_category text NOT NULL DEFAULT 'Material' CHECK (purchase_category IN ('Material','Asset'));
+ALTER TABLE po_item ADD COLUMN IF NOT EXISTS close_po_qty numeric(18,3) NOT NULL DEFAULT 0;
+
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS form_type text NOT NULL DEFAULT 'GRN' CHECK (form_type IN ('GRN','QC'));
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS eway_bill_date date;
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS gate_pass_no text;
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS gate_pass_date_time text;
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS transporter_name text;
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS vehicle_measure_required boolean NOT NULL DEFAULT false;
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS length_inches numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS breadth_inches numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS height_inches numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS volume_brass numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS weight_required boolean NOT NULL DEFAULT false;
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS in_wt1 numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS out_wt1 numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS net_wt1 numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS in_wt2 numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS out_wt2 numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS net_wt2 numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS avg_wt numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS grn_weight numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS weight_difference numeric(18,3);
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS allow_wt_difference numeric(18,3) NOT NULL DEFAULT 0.050;
+ALTER TABLE grn_header ADD COLUMN IF NOT EXISTS net_wt_difference numeric(18,3);
+
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS challan_qty numeric(18,3);
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS secondary_unit text;
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS secondary_qty numeric(18,3);
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS balance_qty_allowed numeric(18,3);
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS qc_approved_qty numeric(18,3);
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS deviation text;
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS qc_remarks text;
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS bin_name text;
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS godown_code text;
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS expiry_date date;
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS test_report_no text;
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS direct_issue text NOT NULL DEFAULT 'N' CHECK (direct_issue IN ('Y','N'));
+ALTER TABLE grn_item ADD COLUMN IF NOT EXISTS grn_stock_qty numeric(18,3);
+
+INSERT INTO schema_migrations (version, note) VALUES
+  (13, 'Purchase Flow education Phase 2: PR/PO/GRN field controls + item tolerance/lead/expiry; v12 FK names corrected to p2p_items/p2p_vendors')
 ON CONFLICT (version) DO NOTHING;

@@ -1399,6 +1399,174 @@ async function main() {
       accountAssignmentCat: "PROJECT" }] } });
   ok("existing direct PR->PO flow still works after comparative PO", r.status === 201);
 
+
+  /* ===== Purchase Flow Phase 2 (education): PR/PO/GRN field controls ===== */
+  store._p2pHits && store._p2pHits.clear();
+  const p2Today = new Date().toISOString().slice(0, 10);
+  const p2Yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  r = await call("POST", "/api/p2p/items", { cookie: maker.cookie, body: {
+    companyId: "co1", name: "Phase2 Cement", type: "stock", materialGroup: "CEMENT",
+    hsnSac: "252329", gstRatePercent: "18", baseUom: "BAG", purchaseUom: "BAG",
+    toleranceLimitPercent: "5", leadPeriodDays: 7, expiryItem: true,
+    storageLocation: "SITE-STORE", idempotencyKey: "item-phase2" } });
+  const p2ItemId = r.json.item.id;
+  ok("Phase2 item tolerance/lead/expiry saved", r.status === 201
+    && r.json.item.toleranceLimitPercent === "5"
+    && r.json.item.leadPeriodDays === 7 && r.json.item.expiryItem === true);
+  const p2Pr = (key, qty, extra = {}) => call("POST", "/api/p2p/pr",
+    { cookie: maker.cookie, body: { companyId: "co1", docType: "PR-PRJ",
+      projectId: "proj-classique", idempotencyKey: key,
+      items: [{ itemId: p2ItemId, qty: String(qty), uom: "BAG",
+        requiredBy: "2027-03-01", activityCode: "A.1", brand: "Ultra",
+        accountAssignmentCat: "PROJECT", estimatedRatePaise: 45000, ...extra }] } });
+  r = await p2Pr("pr-p2-1", 400, { estQty: "1000" });
+  ok("Phase2 PR1 ind 0 bal 1000-0-400=600", r.status === 201
+    && r.json.pr.items[0].indQty === "0" && r.json.pr.items[0].balQty === "600");
+  r = await p2Pr("pr-p2-2", 200, { estQty: "1000", extraAdjustQty: "10", closePrQty: "50" });
+  ok("Phase2 PR2 ind 400 bal 1000-400-10-200+50=440", r.status === 201
+    && r.json.pr.items[0].indQty === "400" && r.json.pr.items[0].balQty === "440");
+  r = await p2Pr("pr-p2-3", 200, { estQty: "1000" });
+  const p2PrItemId = r.json.pr.items[0].id;
+  ok("Phase2 PR3 ind 400+(200+10-50)=560 bal 1000-560-200=240", r.status === 201
+    && r.json.pr.items[0].indQty === "560" && r.json.pr.items[0].balQty === "240"
+    && r.json.pr.items[0].leadPeriodDays === 7);
+  r = await call("POST", "/api/p2p/pr", { cookie: maker.cookie, body: {
+    companyId: "co1", docType: "PR-PRJ", projectId: "proj-classique",
+    items: [{ itemId: p2ItemId, qty: "10", requiredBy: "2027-03-01", activityCode: "A.9", brand: "Ultra" },
+      { itemId: p2ItemId, qty: "20", requiredBy: "2027-03-01", activityCode: "A.9", brand: "Ultra" }] } });
+  ok("Phase2 duplicate PR line activity+item+date+brand blocked",
+    r.status === 400 && /Duplicate PR line/.test(r.json.error));
+  r = await p2Pr("pr-p2-est0", 25, { activityCode: "A.2" });
+  ok("Phase2 Est Qty 0 => Bal Qty = Quantity", r.status === 201
+    && r.json.pr.items[0].balQty === "25");
+
+  const p2Po = async (key, qty, rate, extra = {}, approve = true) => {
+    const x = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+      companyId: "co1", vendorId, branchId: puneId, idempotencyKey: key,
+      items: [{ itemId: p2ItemId, qty: String(qty), uom: "BAG",
+        deliveryDate: "2027-03-10", netPricePaise: rate, gstRatePercent: "18",
+        accountAssignmentCat: "STOCK", storageLocation: "SITE-STORE", ...extra }] } });
+    if (approve && x.status === 201) {
+      await call("POST", `/api/p2p/po/${x.json.po.id}/submit`, { cookie: maker.cookie, body: {} });
+      await call("POST", `/api/p2p/po/${x.json.po.id}/approve`, { cookie: approver.cookie, body: {} });
+    }
+    return x;
+  };
+  r = await call("GET", "/api/p2p/pr?companyId=co1&pageSize=50", { cookie: maker.cookie });
+  const p2Pr3 = (r.json.rows || []).find((x) => (x.items || []).some((i) => i.id === p2PrItemId));
+  await call("POST", `/api/p2p/pr/${p2Pr3.id}/submit`, { cookie: maker.cookie, body: {} });
+  await call("POST", `/api/p2p/pr/${p2Pr3.id}/approve`, { cookie: approver.cookie, body: {} });
+  r = await p2Po("po-p2-prev", 10, 40000);
+  ok("Phase2 first PO previous rate 0", r.status === 201
+    && r.json.po.items[0].previousRatePaise === 0);
+  r = await call("POST", "/api/p2p/po", { cookie: maker.cookie, body: {
+    companyId: "co1", vendorId, branchId: puneId, idempotencyKey: "po-p2-est",
+    items: [{ prItemId: p2PrItemId, itemId: p2ItemId, qty: "10", uom: "BAG",
+      deliveryDate: "2027-03-10", netPricePaise: 42000, gstRatePercent: "18",
+      accountAssignmentCat: "STOCK", storageLocation: "SITE-STORE" }] } });
+  ok("Phase2 PO estimated rate from PR 45000, previous rate last approved 40000",
+    r.status === 201 && r.json.po.items[0].estimatedRatePaise === 45000
+    && r.json.po.items[0].previousRatePaise === 40000
+    && r.json.po.items[0].activityCode === "A.1"
+    && r.json.po.items[0].curPoQty === "10");
+  r = await p2Po("po-p2-open-bad", 10, 40000, { openFlag: "Y" }, false);
+  ok("Phase2 Open Y without till date blocked", r.status === 400
+    && /poOpenTillDate is required/.test(r.json.error));
+  r = await p2Po("po-p2-open", 100, 40000,
+    { openFlag: "Y", poOpenTillDate: p2Yesterday, purchaseCategory: "Asset" });
+  const p2OpenPoItemId = r.json.po.items[0].id;
+  ok("Phase2 Open Y PO with till date + Asset category", r.status === 201
+    && r.json.po.items[0].openFlag === "Y"
+    && r.json.po.items[0].purchaseCategory === "Asset");
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+    companyId: "co1", challanNo: "CH-P2-TILL", docDate: p2Today, postingDate: p2Today,
+    items: [{ poItemId: p2OpenPoItemId, receivedQty: "10", expiryDate: "2027-12-31" }] } });
+  ok("Phase2 GRN after PO Open Till Date blocked", r.status === 422
+    && /Open Till Date/.test(r.json.error));
+  r = await call("GET", `/api/p2p/po/open-items?companyId=co1&grnDate=${p2Today}`,
+    { cookie: maker.cookie });
+  ok("Phase2 open-items excludes till-date crossed PO",
+    !(r.json.rows || []).some((x) => x.poItemId === p2OpenPoItemId));
+
+  r = await p2Po("po-p2-tol", 100, 40000);
+  const p2TolPoItemId = r.json.po.items[0].id;
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+    companyId: "co1", challanNo: "CH-P2-106", docDate: p2Today, postingDate: p2Today,
+    items: [{ poItemId: p2TolPoItemId, receivedQty: "106", expiryDate: "2027-12-31" }] } });
+  ok("Phase2 tolerance: balance 100 tol 5% allowed 105, 106 blocked",
+    r.status === 422 && /Balance Quantity Allowed 105/.test(r.json.error));
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+    companyId: "co1", challanNo: "CH-P2-NOEXP", docDate: p2Today, postingDate: p2Today,
+    items: [{ poItemId: p2TolPoItemId, receivedQty: "10" }] } });
+  ok("Phase2 expiry date mandatory for expiry item", r.status === 400
+    && /expiryDate is required/.test(r.json.error));
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+    companyId: "co1", challanNo: "CH-P2-QCRO", docDate: p2Today, postingDate: p2Today,
+    items: [{ poItemId: p2TolPoItemId, receivedQty: "10", expiryDate: "2027-12-31",
+      qcApprovedQty: "10" }] } });
+  ok("Phase2 QC fields read-only when form type GRN", r.status === 400
+    && /QC fields are read-only/.test(r.json.error));
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+    companyId: "co1", challanNo: "CH-P2-105", docDate: p2Today, postingDate: p2Today,
+    formType: "QC", vehicleNo: "MH12AB1234", transporterName: "Test Transport",
+    ewayBillNo: "EWB123", ewayBillDate: p2Today, gatePassNo: "GP-1",
+    vehicleMeasureRequired: true, lengthInches: 120, breadthInches: 96, heightInches: 72,
+    weightRequired: true, inWt1: 1100.2, outWt1: 1000, inWt2: 1100.2, outWt2: 1000,
+    items: [{ poItemId: p2TolPoItemId, challanQty: "100", receivedQty: "105",
+      acceptedQty: "105", rejectedQty: "0", expiryDate: "2027-12-31",
+      qcApprovedQty: "105", qcRemarks: "ok", binName: "B1", godownCode: "GD1",
+      testReportNo: "TR-1" }] } });
+  console.log("EVIDENCE Phase2 GRN:", r.status, JSON.stringify(r.json.grn));
+  ok("Phase2 GRN 105 within allowed, volume brass 4.8, weight diff 0.2 net 0.15 secondary 100.15",
+    r.status === 201 && r.json.grn.volumeBrass === "4.8"
+    && r.json.grn.weightDifference === "0.2" && r.json.grn.netWtDifference === "0.15"
+    && r.json.grn.allowWtDifference === "0.05"
+    && r.json.grn.items[0].balanceQtyAllowed === "105"
+    && r.json.grn.items[0].secondaryQty === "100.15"
+    && r.json.grn.items[0].qcApprovedQty === "105");
+  const p2GrnId = r.json.grn.id;
+  r = await call("POST", `/api/p2p/grn/${p2GrnId}/post`, { cookie: maker.cookie, body: {} });
+  ok("Phase2 GRN 105 posted", r.status === 200 && r.json.grn.status === "POSTED");
+  r = await call("GET", "/api/p2p/po/open-items?companyId=co1", { cookie: maker.cookie });
+  ok("Phase2 Cur PO Qty after 105 GRN = 100-105-0 = -5 in open items or excluded",
+    !(r.json.rows || []).some((x) => x.poItemId === p2TolPoItemId));
+
+  r = await p2Po("po-p2-cur", 100, 40000, { closePoQty: "10" });
+  const p2CurPoId = r.json.po.id, p2CurPoItemId = r.json.po.items[0].id;
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+    companyId: "co1", challanNo: "CH-P2-CUR", docDate: p2Today, postingDate: p2Today,
+    items: [{ poItemId: p2CurPoItemId, receivedQty: "60", expiryDate: "2027-12-31" }] } });
+  const p2CurGrnId = r.json.grn.id;
+  await call("POST", `/api/p2p/grn/${p2CurGrnId}/post`, { cookie: maker.cookie, body: {} });
+  r = await call("GET", `/api/p2p/po/${p2CurPoId}?companyId=co1`, { cookie: maker.cookie });
+  ok("Phase2 Cur PO Qty = Approved 100 - GRN 60 - Close 10 = 30",
+    r.status === 200 && r.json.po.items[0].curPoQty === "30"
+    && r.json.po.items[0].closePoQty === "10");
+
+  r = await p2Po("po-p2-direct", 10, 40000);
+  const p2DirectPoItemId = r.json.po.items[0].id;
+  const invBefore = (store.p2pInventory.find((x) => x.itemId === p2ItemId) || {}).qtyOnHand;
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+    companyId: "co1", challanNo: "CH-P2-DIRECT", docDate: p2Today, postingDate: p2Today,
+    items: [{ poItemId: p2DirectPoItemId, receivedQty: "10",
+      expiryDate: "2027-12-31", directIssue: "Y" }] } });
+  const p2DirectGrnId = r.json.grn.id;
+  ok("Phase2 Direct Issue Y => GRN Stock 0", r.status === 201
+    && r.json.grn.items[0].grnStockQty === "0");
+  r = await call("POST", `/api/p2p/grn/${p2DirectGrnId}/post`, { cookie: maker.cookie, body: {} });
+  const invAfter = (store.p2pInventory.find((x) => x.itemId === p2ItemId) || {}).qtyOnHand;
+  const directJl = store.journalLines.filter((l) => l.voucherId === r.json.grn.voucherId);
+  const consumption = store.ledgers.find((l) => l.companyId === "co1" && l.name === "Material Consumption");
+  ok("Phase2 Direct Issue post: stock unchanged, Dr Material Consumption",
+    r.status === 200 && invAfter === invBefore && !!consumption
+    && directJl.some((l) => l.ledgerId === consumption.id && l.debitPaise === 400000));
+  r = await call("POST", "/api/p2p/grn", { cookie: maker.cookie, body: {
+    companyId: "co1", challanNo: "CH-P2-VEH", docDate: p2Today, postingDate: p2Today,
+    vehicleMeasureRequired: true, lengthInches: 120, breadthInches: 96,
+    items: [{ poItemId: p2CurPoItemId, receivedQty: "1", expiryDate: "2027-12-31" }] } });
+  ok("Phase2 vehicle measure Yes without height blocked", r.status === 400
+    && /heightInches is required/.test(r.json.error));
+
   /* T023 rate limit 429 (fresh session, invalid writes still count) */
   const rlLogin = await login("maker@x.in");
   let rlStatus = 0;

@@ -347,3 +347,59 @@
   RFQ/Comparative flow; GitHub Pages live tabs until deploy checked.
   MIGRATE env cleanup + credential rotation still Kiran's deferred
   dashboard steps. Phases 2-4 NOT built, awaiting approval.
+
+## Purchase Flow education Phase 2 completed (2026-12-22) — PR/PO/GRN field controls
+- Education purpose, dummy/test data only. Kiran: "Phase 2 build kar".
+- Schema v13 (idempotent ADD COLUMN IF NOT EXISTS): pr_item activity/
+  brand/est/ind/extra-received/extra-adjust/close-pr/bal/lead/
+  required-date/secondary/estimated-rate; po_item activity/estimated/
+  previous rate/open_flag/po_open_till_date/due_on/purchase_category/
+  close_po_qty; grn_header form_type/eway date/gate pass/transporter/
+  vehicle measure+dimensions/volume_brass/weight fields; grn_item
+  challan/secondary/balance-qty-allowed/QC/bin/godown/expiry/test
+  report/direct_issue/grn_stock_qty; p2p_items tolerance_limit_percent/
+  lead_period_days/expiry_item. Wave 1 pattern unchanged (existing
+  tables, app_user SELECT/INSERT, updates via p2p_sync_row).
+- IMPORTANT correction: v12 FKs referenced item_master/vendor_master
+  which do not exist; corrected to p2p_items/p2p_vendors so v12+v13
+  migration can actually apply on Render PG.
+- Logic: Ind Qty = sum(prev PR Qty + Extra Adjust − Close PR) same
+  activity+item, cancelled/rejected/current excluded. Bal Qty =
+  Est − Ind − Extra Adjust − Qty + Close PR; Est 0 => Bal = Qty.
+  Duplicate PR line Activity+Item+Required Date+Brand blocked.
+  PO Estimated Rate from PR estimated rate; Previous Rate = last
+  approved PO rate for item. Open Y => PO Open Till Date mandatory
+  (GRN cutoff, NOT unlimited qty); Open N till date cleared.
+  Cur PO Qty = Approved − GRN Received − Close PO Qty (API/UI/open
+  items). Short-close stamps closePoQty = qty − received.
+- GRN selection (open-items): balance = Approved − Received(net of
+  posted returns) − Closing; shown if balance >= 0.0005 or Open Y;
+  till date >= GRN date or null; PO date <= GRN date filter. Create
+  GRN hard-blocks after till date; PO-date rule is selection-only so
+  backdated GRN entry keeps working (existing tests).
+- Balance Quantity Allowed: Open Y = Challan Qty; Open N =
+  (100 + item Tolerance %) x GRN Balance / 100; received above
+  allowed blocked 422 (Approver override with reason still works).
+  Vehicle Volume Brass = (L/12 x B/12 x H/12)/100, Height mandatory
+  if measure Yes. Weight Net = In − Out, Avg of two, Weight
+  Difference = Avg − GRN Weight (challan total), Net Wt Difference
+  beyond Allow (default 0.050); Secondary Qty = Challan (weight No)
+  or Challan x (1 + Net Wt Difference / GRN Weight) (weight Yes).
+  Expiry Date mandatory if item expiry flag. QC fields editable only
+  form_type QC. Direct Issue Y => GRN Stock 0, no inventory move,
+  Dr Material Consumption instead of Inventory, Cr GRNI unchanged;
+  reversal/return also skip stock for direct-issue lines.
+- Frontend v13.1: PR/PO/GRN forms show new fields, required marked *,
+  Ind/Bal/Cur PO Qty/Balance Allowed visible, dark UI, no Server
+  prefix in tab labels.
+- Tests: P2P 250 passed 0 failed (22 new Phase 2: Ind 560/Bal example,
+  duplicate line, Est 0, estimated/previous rate, Open till mandatory
+  + GRN after till blocked + selection exclusion, tolerance 105 ok /
+  106 blocked, expiry mandatory, QC read-only, volume 4.8, weight
+  diff 0.2/net 0.15/secondary 100.15, Cur PO Qty 30, direct issue
+  stock/GL, vehicle height mandatory); server 36, wave2 41,
+  reports 69, assistant 14 — 0 failed.
+- NOT VERIFIED: live Render PG schema v12+v13 migration, logged-in
+  live PR/PO/GRN Phase 2 flow. MIGRATE env cleanup + credential
+  rotation still Kiran's deferred dashboard steps. Phases 3-4 NOT
+  built, awaiting approval.
